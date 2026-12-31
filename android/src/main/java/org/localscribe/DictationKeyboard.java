@@ -110,6 +110,26 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         session = new Session(this, this, true);
         root = new Design(this, compact ? 5 : 9, Design.PAPER);
         root.setSaveFromParentEnabled(false);
+        // A bottom-anchored IME can draw behind the navigation bar on API 35.
+        // Consume only the space this window still needs, once per insets update.
+        int padding = root.getPaddingBottom();
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            int left, right, bottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(
+                        android.view.WindowInsets.Type.navigationBars() |
+                        android.view.WindowInsets.Type.displayCutout());
+                left = bars.left;
+                right = bars.right;
+                bottom = bars.bottom;
+            } else {
+                left = insets.getSystemWindowInsetLeft();
+                right = insets.getSystemWindowInsetRight();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            view.setPadding(padding + left, padding, padding + right, padding + bottom);
+            return insets;
+        });
         info = row(root, 0);
         route = label(info, 13, 1);
         route.setMaxLines(2);
@@ -322,9 +342,9 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         record.setKeepScreenOn(live);
         Design.paint(record, true, live);
         record.setAlpha(record.isEnabled() ? 1f : .54f);
-        String control = busy ? "取消" : expanded ? "收起" : privateInput ? "模式" : "模式与预设";
+        String control = busy ? "取消" : expanded ? "收起" : "模式";
         secondary.setText(control);
-        secondary.setContentDescription(control);
+        secondary.setContentDescription(!busy && !expanded && !privateInput ? "模式与预设" : control);
         edits.setVisibility(!enabled || review ? View.GONE : View.VISIBLE);
         for (int i = 0; i < edits.getChildCount(); ++i) {
             View button = edits.getChildAt(i);
