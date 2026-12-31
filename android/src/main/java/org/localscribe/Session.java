@@ -20,6 +20,7 @@ final class Session {
     static { System.loadLibrary("localscribe"); }
     private static native void warm(boolean enabled);
     private static native void unload();
+    private static native int packageKind(byte[] path);
     private static final AtomicBoolean releasing = new AtomicBoolean();
 
     static void releaseWeights() {
@@ -406,14 +407,16 @@ final class Session {
             File dir = app.getNoBackupFilesDir();
             File staging = new File(dir, "model.partial");
             try {
+                String magic;
                 try (InputStream src = app.getContentResolver().openInputStream(uri);
                      FileOutputStream dst = new FileOutputStream(staging)) {
                     if (src == null) throw new IOException();
                     byte[] header = new byte[4];
                     new DataInputStream(src).readFully(header);
-                    String magic = new String(header, UTF_8);
+                    magic = new String(header, UTF_8);
                     boolean valid = ASR.equals(name)
-                            ? magic.equals("lmgg") || magic.equals("LSA1") : magic.equals("GGUF");
+                            ? magic.equals("lmgg") || magic.equals("LSA1") || magic.equals("LSA2")
+                            : magic.equals("GGUF");
                     if (!valid) throw new IOException();
                     MessageDigest hash = item == null ? null : MessageDigest.getInstance("SHA-256");
                     if (hash != null) hash.update(header);
@@ -423,8 +426,15 @@ final class Session {
                     int n, lastPercent = 0;
                     while ((n = src.read(buf)) >= 0) {
                         if (task != generation) return;
+                        long previous = bytes;
+                        bytes += n;
+                        if (item == null && (previous >> 25) != (bytes >> 25)) {
+                            long mib = bytes >> 20;
+                            MAIN.post(() -> {
+                                if (generation == task && busy) ui.state("已复制 " + mib + " MiB", 0);
+                            });
+                        }
                         if (item != null) {
-                            bytes += n;
                             if (bytes > item.bytes) throw new IOException();
                             hash.update(buf, 0, n);
                             int percent = (int) (bytes * 100 / item.bytes);
@@ -441,10 +451,22 @@ final class Session {
                     if (item != null && !item.matches(bytes, hash.digest())) throw new IOException();
                 }
                 if (task != generation) return;
-                if (staging.length() < 1024 || !staging.renameTo(new File(dir, name)))
+                String slot = name;
+                String label = item == null ? "自选模型" : item.name;
+                if (ASR.equals(name)) {
+                    MAIN.post(() -> {
+                        if (generation == task && busy) ui.state("正在核验语音模型包…", 0);
+                    });
+                    int kind = packageKind(staging.getAbsolutePath().getBytes(UTF_8));
+                    SpeechModel model = SpeechModel.verified(kind, magic);
+                    slot = model.slot;
+                    if (item == null) label = model.label;
+                }
+                if (task != generation) return;
+                if (staging.length() < 1024 || !staging.renameTo(new File(dir, slot)))
                     throw new IOException();
                 unload();
-                prefs.edit().putString("model." + name, item == null ? "自选模型" : item.name).apply();
+                prefs.edit().putString("model." + slot, label).apply();
                 MAIN.post(() -> {
                     if (generation == task && LLM.equals(name) && engine() == 0) {
                         settingsVersion++;
@@ -452,9 +474,9 @@ final class Session {
                         ui.editorInstalled();
                     }
                 });
-                finish(task, item == null ? "模型已导入" : "校验通过，已导入 " + item.name, null);
+                finish(task, "已导入 " + label, null);
             } catch (IOException | NoSuchAlgorithmException | RuntimeException e) {
-                finish(task, item == null ? "导入失败，请检查模型格式和空间"
+                finish(task, item == null ? "导入失败，请核对文件完整性、模型格式和可用空间"
                         : "导入失败，请核对清单、下载完整性与可用空间", null);
             } finally { staging.delete(); }
         });

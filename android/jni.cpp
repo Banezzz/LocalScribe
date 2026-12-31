@@ -147,3 +147,8 @@ Java_org_localscribe_Connections_unseal(JNIEnv* env, jclass, jbyteArray password
     }
     return output;
 }
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_localscribe_Session_packageKind(JNIEnv* env, jclass, jbyteArray path) {
+    return ls_package_kind(bytes(env, path).c_str(), 1);
+}

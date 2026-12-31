@@ -109,7 +109,9 @@ public final class Studio extends Activity implements Session.Display {
         row = config.row();
         voice = config.button(row, "导入语音模型", false, () -> choose(1));
         editor = config.button(row, "导入 .gguf", false, () -> choose(2));
-        config.title("语音支持 Whisper .bin 和 .lsasr，改写支持 .gguf。自选文件不做清单校验，会替换同类模型。", 13);
+        config.title("语音模型可导入 .bin 和 .lsasr，文字改写导入 .gguf。经典、X-ASR 和两种校对模型分别保留。导入后替换同一栏的旧模型。", 13);
+        config.title("请在电脑的项目根目录运行下列命令，依次导入需要的 .lsasr。要使用 480 ms 的版本，请将 x-asr-160 替换为 x-asr-480。", 13);
+        config.title("python3 models/download.py x-asr-160 qwen3-asr-0.6b qwen3-asr-1.7b", 13);
         config.title("在电脑的项目根目录运行 python3 models/download.py sensevoice-int8 或 python3 models/download.py paraformer-int8，再导入生成的 .lsasr。", 13);
         CheckBox previewSetting = config.add(new CheckBox(this), 10);
         previewSetting.setText("主应用和键盘中显示本机实时预览");
@@ -471,7 +473,11 @@ public final class Studio extends Activity implements Session.Display {
             browser.setEnabled(!session.busy());
             verify.setEnabled(!session.busy());
         }
-        models.setText("语音  " + session.modelName(ASR) + "\n改写  " + session.modelName(LLM));
+        models.setText("经典  ·  " + session.modelName(ASR)
+                + "\n实时  ·  " + session.modelName(SpeechModel.X160.slot)
+                + "\n校对 0.6B  ·  " + session.modelName(SpeechModel.SMALL.slot)
+                + "\n校对 1.7B  ·  " + session.modelName(SpeechModel.LARGE.slot)
+                + "\n文字改写  ·  " + session.modelName(LLM));
     }
 
     @Override public void editorInstalled() { engine.setSelection(session.engine()); }
