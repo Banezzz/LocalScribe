@@ -1,0 +1,10 @@
+X-ASR-zh-en
+https://github.com/Gilgamesh-J/X-ASR
+https://huggingface.co/GilgameshWind/X-ASR-zh-en
+
+The optional Android trial embeds the 160 ms Chinese-English streaming model
+from the X-ASR project, via the INT8 sherpa-onnx distribution dated 2026-06-05.
+Source and archive digest are in models/dual.json. LocalScribe repackages the
+unmodified ONNX files, token table and BPE model as a single LSA2 container.
+The model is licensed under Apache License 2.0. See the accompanying full
+license in sherpa-onnx.txt. Model weights retain their original terms.

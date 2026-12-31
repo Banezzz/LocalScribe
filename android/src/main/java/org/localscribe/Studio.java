@@ -16,20 +16,28 @@ import android.widget.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.localscribe.Design.*;
 import static org.localscribe.Session.*;
+import static org.localscribe.StudioLayout.*;
 
 public final class Studio extends Activity implements Session.Display {
     private Session session;
     private Button record, cancel, voice, editor;
     private SpeechSwitch modes;
-    private Design center, config, page;
-    private TextView welcome;
+    private StudioLayout shell;
+    private Design center, config, setup, keyboardTest;
+    private TextView welcome, latency, keyboardState;
+    private final TextView[] steps = new TextView[3];
+    private Button retry, copy, undo, clear, authorizeStep, keyboardButton, runEdit;
+    private EditText testField;
+    private boolean starterTried, hadPermissionRequest, interrupted;
+    private boolean triedVoice;
     private static final int CATALOG_REQUEST = 100;
     private CatalogItem[] catalog;
+    private AdvancedModels advanced;
+    private Design packs;
     private Spinner pickModel;
     private Button browser, verify;
     private EditText output, terms, prompt;
     private Spinner recognition, language, mode, engine, preset;
-    private ScrollView scroll;
     private Button applyRecognition;
     private EditText custom, endpoint, remoteModel, token;
     private TextView active;
@@ -48,38 +56,63 @@ public final class Studio extends Activity implements Session.Display {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         session = new Session(this, this, false);
-        Design window = new Design(this, 0, PAPER);
-        scroll = new ScrollView(this);
-        window.setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-            return insets;
-        });
-        page = new Design(this, 14, PAPER);
-        scroll.addView(page);
+        if (android.os.Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
+        starterTried = saved != null && saved.getBoolean("starterTried");
+        triedVoice = saved != null && saved.getBoolean("triedVoice");
+        shell = new StudioLayout(this, this::navigate);
+        hadPermissionRequest = session.prefs.getBoolean("micRequested", false);
+        buildHome(shell.pages[HOME], shell.dock);
+        buildModels(shell.pages[MODELS]);
+        buildSettings(shell.pages[SETTINGS]);
+        refreshAccess();
+        state(initialStatus(), 0);
+        setContentView(shell.window);
+        if (saved != null) navigate(saved.getInt("section", HOME));
+    }
 
-        Design dock = window.add(new Design(this, 12, -1), 0);
-        dock.setElevation(dock.px(3));
-        window.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    private void buildHome(Design page, Design dock) {
         active = dock.title("", 14);
+        active.setSingleLine(true);
+        active.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         modes = new SpeechSwitch(page, session, this::quickMode);
-        Design mic = page.add(new Design(this, 16, -1), 18);
+        setup = page.add(new Design(this, 14, -1), 12);
+        setup.title("第一次听写", 19);
+        LinearLayout progress = setup.row();
+        for (int i = 0; i < steps.length; ++i) {
+            TextView step = steps[i] = new TextView(this);
+            step.setGravity(Gravity.CENTER);
+            step.setTextSize(14);
+            step.setPadding(0, setup.px(7), 0, setup.px(7));
+            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i > 0) slot.leftMargin = setup.px(5);
+            progress.addView(step, slot);
+        }
+        setup.title("试说「明天下午三点开会」，再点停止。键盘可以稍后设置。", 14);
+        authorizeStep = setup.button(setup.row(), "允许麦克风", false, this::authorize);
+        Design mic = page.add(new Design(this, 16, -1), 12);
         LinearLayout row = dock.row();
         record = dock.button(row, "开始听写", true, this::listen);
-        cancel = dock.button(row, "取消", false, () -> {
-            comparison.clear();
-            session.cancel();
-        });
-        // Changing feedback below the main action never moves the stop target.
-        status = dock.title("", 16);
+        record.setTextSize(18);
+        record.setMinimumHeight(dock.px(56));
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        // Keep the entire button as the stop target, including the right edge.
+        LinearLayout feedback = dock.add(new LinearLayout(this), 6);
+        feedback.setGravity(Gravity.CENTER_VERTICAL);
+        status = new TextView(this);
+        status.setTextSize(15);
+        status.setMaxLines(3);
+        feedback.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
+        cancel = dock.button(feedback, "取消", false, this::cancelTask);
+        cancel.setLayoutParams(new LinearLayout.LayoutParams(dock.px(78), -2));
         meter = dock.level();
         preview = dock.preview();
         comparison = new Comparison(mic, false, value -> {
             result(value);
             state("已应用选择", 0);
         });
-        mic.title("LocalScribe  ·  不保存录音和转录历史", 14);
-        output = mic.field("转录结果可编辑", 4);
+        latency = mic.title("听写结果", 17);
+        output = mic.field("听写内容会显示在这里，可直接修改", 3);
+        output.setMaxLines(12);
         output.setFilters(new android.text.InputFilter[0]);
         output.setOnFocusChangeListener((v, focused) -> {
             if (!focused && !session.busy()) learnEdit();
@@ -89,60 +122,94 @@ public final class Studio extends Activity implements Session.Display {
         undoLearn = mic.button(mic.row(), "撤销本次学习", false, this::undoLearning);
         clearLearned();
         row = mic.row();
-        mic.button(row, "撤销替换", false, () -> {
+        copy = mic.button(row, "复制", false, this::copyResult);
+        undo = mic.button(row, "撤销", false, () -> {
             if (session.busy()) return;
             if (comparison.pending()) return;
             correctionSource = null;
             if (previous != null) output.setText(previous);
             previous = null;
+            state("已撤销替换", 0);
         });
-        mic.button(row, "清空", false, () -> {
-            session.cancel();
+        clear = mic.button(row, "清空", false, () -> {
+            if (locked()) return;
             previous = null;
             comparison.clear();
             correctionSource = null;
             output.setText("");
             prompt.setText("");
+            latency.setText("听写结果");
             state("已清空", 0);
         });
 
-        center = page.add(new Design(this, 14, -1), 10);
-        center.title("本机模型", 19);
-        welcome = center.title("首次使用建议 Whisper Base Q5，约 60 MB。点下载，在浏览器保存文件后返回校验导入。已有模型可直接导入。", 14);
+        output.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence value, int a, int b, int c) {}
+            public void afterTextChanged(Editable value) { refreshActions(); }
+            public void onTextChanged(CharSequence value, int a, int b, int c) {}
+        });
+        keyboardTest = page.add(new Design(this, 14, -1), 12);
+        keyboardTest.title("试用语音键盘", 18);
+        keyboardState = keyboardTest.title("", 14);
+        testField = keyboardTest.field("在这里试输入，文字仅留在本页", 2);
+        testField.setMaxLines(5);
+        // Ordinary, non-sensitive test input. Private fields keep the stronger IME hint.
+        testField.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NONE);
+        testField.setHint("在此试输非敏感内容，切换到 LocalScribe 后点麦克风");
+        row = keyboardTest.row();
+        keyboardButton = keyboardTest.button(row, "启用键盘", false, this::openKeyboard);
+        keyboardTest.button(row, "清空试写", false, () -> testField.setText(""));
+        Design edit = page.add(new Design(this, 16, -1), 14);
+        edit.title("手动改写 · 本机 GGUF", 19);
+        edit.title("生成内容仅填入上方编辑框，请检查后使用。", 14);
+        prompt = edit.field("例如，翻译成日语或整理成会议纪要", 2);
+        runEdit = edit.button(edit.row(), "处理当前文字", true, () -> {
+            shell.top();
+            learnEdit();
+            if (comparison.pending()) {
+                state("请先核对上次结果，再进行改写", 0);
+                return;
+            }
+            session.edit(output.getText().toString(), prompt.getText().toString());
+        });
+
+    }
+
+    private void buildModels(Design page) {
+        Design installed = page.add(new Design(this, 14, -1), 0);
+        installed.title("已安装", 19);
+        models = installed.title("", 15);
+        retry = installed.button(installed.row(), "安装内置听写模型", true, this::installStarter);
+        center = page.add(new Design(this, 14, -1), 12);
+        center.title("下载与导入", 19);
+        welcome = center.title("轻量推荐 Whisper Base Q5，约 60 MB。", 14);
         buildCatalog(center);
-        if (!session.has(ASR) && !session.has(SpeechModel.X160.slot)) {
-            page.removeView(center);
-            page.addView(center, 1);
-        }
-        config = page.add(new Design(this, 16, -1), 14);
-        config.title("自选模型与听写设置", 19);
-        models = config.title("", 14);
-        row = config.row();
-        voice = center.button(center.row(), "导入已有 .bin 或 .lsasr", false, () -> choose(1));
-        editor = config.button(row, "导入 .gguf", false, () -> choose(2));
-        config.title("语音模型可导入 .bin 和 .lsasr，文字改写导入 .gguf。经典、X-ASR 和两种校对模型分别保留。导入后替换同一栏的旧模型。", 13);
-        config.title("请在电脑的项目根目录运行下列命令，依次导入需要的 .lsasr。要使用 480 ms 的版本，请将 x-asr-160 替换为 x-asr-480。", 13);
-        config.title("python3 models/download.py x-asr-160", 13).setTextIsSelectable(true);
-        config.title("需要均衡或精准时，再下载对应的校对包。", 13);
-        config.title("python3 models/download.py qwen3-asr-0.6b", 13).setTextIsSelectable(true);
-        config.title("python3 models/download.py qwen3-asr-1.7b", 13).setTextIsSelectable(true);
-        config.button(config.row(), "在浏览器查看设备选型指南", false, () -> {
+        LinearLayout row = center.row();
+        voice = center.button(row, "导入语音", false, () -> choose(1));
+        editor = center.button(row, "导入改写", false, () -> choose(2));
+        center.title("语音支持 .bin 和 .lsasr，文字改写支持 .gguf。导入后会替换同一栏的旧模型。", 13);
+        packs = page.add(new Design(this, 14, -1), 12);
+        advanced = new AdvancedModels(this, packs, session);
+        center.button(center.row(), "在浏览器查看选型指南", false, () -> {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(
                         "https://github.com/Banezzz/LocalScribe/blob/main/docs/hardware.md"))
                         .addCategory(Intent.CATEGORY_BROWSABLE));
             } catch (ActivityNotFoundException ex) {
-                Toast.makeText(this, "未找到浏览器，请查阅项目 docs/hardware.md", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "未找到浏览器", Toast.LENGTH_LONG).show();
             }
         });
-        config.title("在电脑的项目根目录运行 python3 models/download.py sensevoice-int8 或 python3 models/download.py paraformer-int8，再导入生成的 .lsasr。", 13);
+    }
+
+    private void buildSettings(Design page) {
+        config = page.add(new Design(this, 14, -1), 0);
+        config.title("听写设置", 19);
         CheckBox previewSetting = config.add(new CheckBox(this), 10);
         previewSetting.setText("主应用和键盘中显示本机实时预览");
         previewSetting.setChecked(session.prefs.getBoolean("preview", true));
         previewSetting.setOnCheckedChangeListener((control, checked) ->
                 session.prefs.edit().putBoolean("preview", checked).apply());
         CheckBox warm = config.add(new CheckBox(this), 10);
-        warm.setText("内存充足时在本机保留模型权重");
+        warm.setText("内存充足时保留经典或极速模型，减少下次等待");
         warm.setChecked(session.prefs.getBoolean("warm", false));
         warm.setOnCheckedChangeListener((control, checked) -> {
             session.prefs.edit().putBoolean("warm", checked).apply();
@@ -150,12 +217,19 @@ public final class Studio extends Activity implements Session.Display {
         });
         config.title("语音识别方案", 17);
         config.title("主应用和键盘共用此选择，独立于文字改写。极速、均衡和精准支持中英和自动检测，不支持语音直接译英。", 13);
-        recognition = picker(config, Recognition.labels(), session.recognition().ordinal());
+        recognition = picker(config, new String[]{"经典 · 多语言", "极速 · X-ASR", "均衡 · Qwen 0.6B", "精准 · Qwen 1.7B"}, session.recognition().ordinal());
         config.title("可用内存建议 · 极速 0.8 GB，均衡 3 GB，精准 4.5 GB，另需系统保留空间。低内存设备建议经典方案的 Base Q5 或 Paraformer。", 13);
         language = picker(config, new String[]{"自动检测", "中文", "英语", "日语", "韩语", "法语", "德语", "西班牙语"},
                 session.prefs.getInt("language", 0));
         mode = picker(config, MODES, session.prefs.getInt("mode", 1));
         applyRecognition = config.button(config.row(), "应用识别方案、语言和格式", true, this::saveRecognition);
+        buildDictionary(page.add(new Design(this, 14, -1), 12));
+        buildEditor(page);
+        connections = new Connections(this, page, session);
+    }
+
+    private void buildDictionary(Design config) {
+        config.title("个人词典与风格", 19);
         config.title("词典和短语默认保存在本机。整句匹配的短语直接展开，不交给改写模型。", 14);
         terms = config.field("每行一词，或 错写=>正确\n::问候=>您好！\\n很高兴见到您。", 3);
         config.button(config.row(), "添加开发与金融术语", false, () -> {
@@ -214,6 +288,9 @@ public final class Studio extends Activity implements Session.Display {
                             terms.setText("");
                         }).show());
 
+    }
+
+    private void buildEditor(Design page) {
         Design auto = page.add(new Design(this, 16, -1), 14);
         auto.title("录音后自动优化", 19);
         auto.title("应用于主应用和语音键盘。数字、否定或链接变化时会先提示核对。", 14);
@@ -256,35 +333,6 @@ public final class Studio extends Activity implements Session.Display {
         }
         auto.button(auto.row(), "应用自动优化设置", true, this::saveEngine);
 
-        Design edit = page.add(new Design(this, 16, -1), 14);
-        edit.title("手动改写 · 本机 GGUF", 19);
-        edit.title("生成内容仅填入上方编辑框，请检查后使用。", 14);
-        prompt = edit.field("例如，翻译成日语或整理成会议纪要", 2);
-        edit.button(edit.row(), "处理当前文字", true, () -> {
-            scroll.smoothScrollTo(0, 0);
-            learnEdit();
-            if (comparison.pending()) {
-                state("请先核对上次结果，再进行改写", 0);
-                return;
-            }
-            session.edit(output.getText().toString(), prompt.getText().toString());
-        });
-
-        Design keys = page.add(new Design(this, 16, -1), 14);
-        keys.title("语音键盘", 19);
-        keys.title("滑动键盘上方的预设栏即可切换。选择仅转录会停用键盘自托管，需在此重新应用自动优化设置才能恢复。", 14);
-        keys.title("授权麦克风并启用 LocalScribe。停止后自动输入，需核对的结果请在 30 秒内选择。", 14);
-        row = keys.row();
-        keys.button(row, "麦克风", false, this::authorize);
-        keys.button(row, "启用键盘", false,
-                () -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
-        keys.button(row, "切换键盘", false, () ->
-                getSystemService(InputMethodManager.class).showInputMethodPicker());
-
-        connections = new Connections(this, page, session);
-        String issue = session.recognition().missing(session);
-        state(issue == null ? "准备就绪" : issue, 0);
-        setContentView(window);
     }
 
     static boolean validPersonal(String dictionary, String style) {
@@ -379,8 +427,12 @@ public final class Studio extends Activity implements Session.Display {
             }
         });
         LinearLayout row = panel.row();
-        browser = panel.button(row, "1  下载", false, () -> {
+        browser = panel.button(row, ModelFetch.available() ? "下载并安装" : "1  下载", false, () -> {
             CatalogItem item = catalog[pickModel.getSelectedItemPosition()];
+            if (ModelFetch.available()) {
+                AdvancedModels.confirm(this, item.name, "Hugging Face", () -> session.download(item));
+                return;
+            }
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, item.uri)
                         .addCategory(Intent.CATEGORY_BROWSABLE));
@@ -388,9 +440,10 @@ public final class Studio extends Activity implements Session.Display {
                 Toast.makeText(this, "未找到支持下载的浏览器", Toast.LENGTH_LONG).show();
             }
         });
-        verify = panel.button(row, "2  校验导入", false,
+        verify = panel.button(row, ModelFetch.available() ? "校验导入" : "2  校验导入", false,
                 () -> choose(CATALOG_REQUEST + pickModel.getSelectedItemPosition()));
-        panel.title("浏览器将访问 Hugging Face。下载后返回，选择对应文件导入。大小和 SHA-256 匹配后才会替换同类模型。", 13);
+        panel.title(ModelFetch.available() ? "从 Hugging Face 下载并校验，或选择已下载的文件。"
+                : "浏览器将访问 Hugging Face。下载后返回校验导入。", 13);
     }
 
     private void revokeRemote() {
@@ -402,10 +455,16 @@ public final class Studio extends Activity implements Session.Display {
     }
 
     private void quickMode(Recognition next) {
+        if (locked()) return;
         String issue = session.switchTo(next);
         if (issue != null) {
+            boolean missing = next.missing(session) != null;
+            navigate(missing ? MODELS : SETTINGS);
             state(issue, 0);
-            scroll.smoothScrollTo(0, next == Recognition.CLASSIC ? center.getTop() : config.getTop());
+            if (missing && next != Recognition.CLASSIC) {
+                advanced.select(next);
+                shell.reveal(packs);
+            } else if (missing && !canUseStarter()) shell.reveal(center);
             return;
         }
         recognition.setSelection(next.ordinal());
@@ -472,11 +531,15 @@ public final class Studio extends Activity implements Session.Display {
     }
     @Override protected void onActivityResult(int request, int code, Intent intent) {
         super.onActivityResult(request, code, intent);
+        if (locked()) return;
+        if (advanced.onResult(request, code, intent)) return;
         if (code != RESULT_OK || intent == null || intent.getData() == null) return;
         int index = request - CATALOG_REQUEST;
         if (request == 1 || request == 2) {
+            starterTried = true;
             session.install(intent.getData(), request == 1 ? ASR : LLM, null);
         } else if (catalog != null && index >= 0 && index < catalog.length) {
+            starterTried = true;
             CatalogItem item = catalog[index];
             session.install(intent.getData(), item.slot, item);
         }
@@ -487,6 +550,17 @@ public final class Studio extends Activity implements Session.Display {
             Toast.makeText(this, "麦克风已授权", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (hadPermissionRequest && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+            try {
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:" + getPackageName())));
+                return;
+            } catch (ActivityNotFoundException ignored) {
+                // Some Android variants do not expose a per-app settings screen.
+            }
+        }
+        hadPermissionRequest = true;
+        session.prefs.edit().putBoolean("micRequested", true).apply();
         requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 3);
     }
 
@@ -495,12 +569,18 @@ public final class Studio extends Activity implements Session.Display {
         if (code != 3) return;
         boolean allowed = grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED;
         String note = allowed ? "麦克风已授权，请点击开始听写" : "请在系统设置的应用权限中允许麦克风";
+        refreshAccess();
         state(note, 0);
         Toast.makeText(this, note, Toast.LENGTH_LONG).show();
     }
 
     private void listen() {
+        if (comparison.pending()) return;
         if (!session.busy() && session.recognition().missing(session) != null) {
+            if (canUseStarter()) {
+                installStarter();
+                return;
+            }
             quickMode(session.recognition());
             return;
         }
@@ -509,7 +589,8 @@ public final class Studio extends Activity implements Session.Display {
         else {
             if (!session.busy()) {
                 learnEdit();
-                scroll.smoothScrollTo(0, 0);
+                hideIme();
+                shell.top();
             }
             session.toggle();
         }
@@ -524,37 +605,172 @@ public final class Studio extends Activity implements Session.Display {
         meter.setProgress(level);
     }
 
-    @Override public void state(String label, int level) {
-        if (session.busy()) comparison.clear();
-        status.setText(label);
-        active.setText(session.processing());
+    private void step(int index, String title, boolean done, boolean current) {
+        TextView step = steps[index];
+        step.setText((done ? "✓" : Integer.toString(index + 1)) + "  " + title);
+        step.setContentDescription(title + (done ? "，完成" : current ? "，当前步骤" : "，待完成"));
+        step.setBackground(setup.shape(current ? 0xff10675d : tone(this, done ? FOAM : PAPER), 12));
+        step.setTextColor(current ? -1 : tone(this, done ? JADE : MUTE));
+    }
 
-        meter.setProgress(level);
-        record.setKeepScreenOn(session.recording());
+    private boolean locked() {
+        return session.busy() || comparison.pending();
+    }
+
+    private boolean micReady() {
+        return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean canUseStarter() {
+        return !session.has(ASR) && !session.has(SpeechModel.X160.slot) && session.hasStarter();
+    }
+
+    private void installStarter() {
+        if (locked() || !canUseStarter()) return;
+        starterTried = true;
+        session.installStarter();
+    }
+
+    private String initialStatus() {
+        if (session.recognition().missing(session) != null) {
+            if (canUseStarter()) return starterTried ? "内置模型尚未就绪，请点重试" : "正在准备内置模型";
+            return "选择一个语音模型，即可开始本机听写";
+        }
+        return micReady() ? "准备就绪" : "允许使用麦克风后即可试录";
+    }
+
+    private void refreshActions() {
+        boolean enabled = !locked() && output.length() != 0;
+        copy.setEnabled(enabled);
+        undo.setEnabled(!locked() && previous != null);
+        clear.setEnabled(!locked() && (output.length() > 0 || prompt.length() > 0));
+        runEdit.setEnabled(enabled);
+        for (Button b : new Button[]{copy, undo, clear, runEdit})
+            b.setAlpha(b.isEnabled() ? 1f : .52f);
+    }
+
+    private void copyResult() {
+        if (locked() || output.length() == 0) return;
+        android.content.ClipData clip = android.content.ClipData.newPlainText(
+                "LocalScribe", output.getText().toString());
+        android.os.PersistableBundle extras = new android.os.PersistableBundle();
+        extras.putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true);
+        clip.getDescription().setExtras(extras);
+        getSystemService(android.content.ClipboardManager.class).setPrimaryClip(clip);
+        state("已复制到系统剪贴板", 0);
+    }
+
+    private void cancelTask() {
+        boolean review = comparison.pending();
+        comparison.clear();
+        session.cancel();
+        if (review) state("已放弃建议，保留原文", 0);
+    }
+
+    private void hideIme() {
+        shell.window.requestFocus();
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(
+                shell.window.getWindowToken(), 0);
+    }
+
+    private void navigate(int section) {
+        if (locked()) return;
+        hideIme();
+        if (section == SETTINGS && shell.index != SETTINGS)
+            recognition.setSelection(session.recognition().ordinal());
+        if (shell.index == section) shell.top();
+        shell.show(section);
+        state(initialStatus(), 0);
+    }
+
+    @Override public void onBackPressed() {
+        if (comparison.pending()) {
+            shell.top();
+            status.announceForAccessibility("请选择一份结果或点放弃");
+        } else if (session.busy()) cancelTask();
+        else if (shell.index != HOME) navigate(HOME);
+        else super.onBackPressed();
+    }
+
+    private boolean keyboardEnabled() {
+        for (android.view.inputmethod.InputMethodInfo info :
+                getSystemService(InputMethodManager.class).getEnabledInputMethodList()) {
+            if (getPackageName().equals(info.getPackageName())) return true;
+        }
+        return false;
+    }
+
+    private void refreshAccess() {
+        boolean enabled = keyboardEnabled();
+        keyboardState.setText(enabled ? "已启用。点下方切换键盘，在试写框内体验两次点按输入。"
+                : "可选。先在系统里启用 LocalScribe，再回到这里切换键盘。");
+        keyboardButton.setText(enabled ? "切换键盘" : "启用键盘");
+    }
+
+    private void openKeyboard() {
+        if (locked()) return;
+        if (!keyboardEnabled()) {
+            try {
+                startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS));
+            } catch (ActivityNotFoundException ex) {
+                state("请从系统设置中启用 LocalScribe 输入法", 0);
+            }
+            return;
+        }
+        testField.requestFocus();
+        InputMethodManager manager = getSystemService(InputMethodManager.class);
+        manager.showSoftInput(testField, InputMethodManager.SHOW_IMPLICIT);
+        manager.showInputMethodPicker();
+    }
+
+    @Override public void timing(long millis) {
+        latency.setText(millis < 0 ? "听写结果" : "听写结果   ·   停止后 " + millis + " ms");
+    }
+
+    @Override public void state(String label, int level) {
         boolean review = comparison.pending();
         boolean need = session.recognition().missing(session) != null;
-        boolean installed = session.has(ASR) || session.has(SpeechModel.X160.slot);
-        if (installed && page.indexOfChild(center) == 1) {
-            page.removeView(center);
-            page.addView(center, 2);
-            scroll.post(() -> scroll.scrollTo(0, 0));
+        boolean home = shell.index == HOME;
+        boolean mic = micReady();
+        // Keep visible downloads from being discarded by automatic screen-off.
+        shell.window.setKeepScreenOn(session.busy() && shell.index == MODELS);
+        shell.lock(locked());
+        advanced.setEnabled(!locked());
+        shell.dock.setVisibility(home || session.busy() || !label.equals(initialStatus())
+                ? View.VISIBLE : View.GONE);
+        active.setText(session.processing());
+        if (session.hasStarter() && !need && session.engine() == 0) {
+            active.setText(session.modelName(session.recognition().preview) + "  ·  " + session.recognition().label
+                    + (session.recognition().verifier != null ? "校对" : "") + "  ·  本机");
         }
-        welcome.setVisibility(installed ? View.GONE : View.VISIBLE);
-        Design.controls(record, cancel, status, meter, session, review, true,
-                need ? "获取语音模型" : "开始听写",
+        active.setVisibility(home ? View.VISIBLE : View.GONE);
+        status.setText(label);
+        meter.setProgress(level);
+        record.setKeepScreenOn(session.recording());
+        String action = need ? (canUseStarter() ? "重试安装" : "选择模型")
+                : !mic ? "允许麦克风" : "开始听写";
+        Design.controls(record, cancel, status, meter, session, review, true, action,
                 session.recognition().verifier == null ? "停止并转录" : "停止并校对");
+        record.setVisibility(home ? View.VISIBLE : View.GONE);
+        cancel.setVisibility(locked() ? View.VISIBLE : View.GONE);
+        ((View) record.getParent()).setVisibility(home && !review ? View.VISIBLE : View.GONE);
         modes.update(review);
-        voice.setEnabled(!session.busy());
-        editor.setEnabled(!session.busy());
-        applyRecognition.setEnabled(!session.busy());
-        recognition.setEnabled(!session.busy());
-        language.setEnabled(!session.busy());
-        mode.setEnabled(!session.busy());
-        output.setEnabled(!session.busy());
+        setup.setVisibility((!triedVoice || need || !mic) && !locked() ? View.VISIBLE : View.GONE);
+        step(0, "模型", !need, need);
+        step(1, "麦克风", mic, !need && !mic);
+        step(2, "试录", triedVoice, !need && mic);
+        authorizeStep.setVisibility(need && !mic ? View.VISIBLE : View.GONE);
+        welcome.setVisibility(session.has(ASR) ? View.GONE : View.VISIBLE);
+        retry.setVisibility(canUseStarter() ? View.VISIBLE : View.GONE);
+        for (View v : new View[]{retry, voice, editor, applyRecognition, recognition, language,
+                mode, output, testField, keyboardButton, undoLearn, prompt})
+            v.setEnabled(!locked());
+        keyboardTest.setVisibility(locked() ? View.GONE : View.VISIBLE);
+        refreshActions();
         if (pickModel != null) {
-            pickModel.setEnabled(!session.busy());
-            browser.setEnabled(!session.busy());
-            verify.setEnabled(!session.busy());
+            pickModel.setEnabled(!locked());
+            browser.setEnabled(!locked());
+            verify.setEnabled(!locked());
         }
         models.setText("经典  ·  " + session.modelName(ASR)
                 + "\n实时  ·  " + session.modelName(SpeechModel.X160.slot)
@@ -575,26 +791,41 @@ public final class Studio extends Activity implements Session.Display {
         draft(source);
         comparison.show(source, candidate, speech);
         state(reason, 0);
-        scroll.post(() -> scroll.smoothScrollTo(0, 0));
+        shell.top();
     }
 
     @Override public void result(String text) {
         comparison.clear();
+        triedVoice = true;
+        setup.setVisibility(View.GONE);
+        shell.top();
         previous = output.getText().toString();
         output.setText(text);
         correctionSource = learning.isChecked() ? text : null;
     }
 
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBoolean("starterTried", starterTried);
+        out.putBoolean("triedVoice", triedVoice);
+        out.putInt("section", shell.index);
+    }
+
     @Override protected void onResume() {
         super.onResume();
-        if (!session.busy() && !comparison.pending()) {
-            recognition.setSelection(session.recognition().ordinal());
-            state(status.getText().toString(), meter.getProgress());
-        }
+        refreshAccess();
+        if (locked()) return;
+        recognition.setSelection(session.recognition().ordinal());
+        if (!starterTried && canUseStarter()) installStarter();
+        else state(interrupted ? "离开应用时已取消，请重试" : initialStatus(), 0);
+        interrupted = false;
     }
 
     @Override protected void onPause() {
-        if (session.busy()) session.cancel();
+        if (session.busy()) {
+            interrupted = true;
+            session.cancel();
+        }
         super.onPause();
     }
 

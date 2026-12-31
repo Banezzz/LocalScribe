@@ -1,120 +1,280 @@
 package org.localscribe;
 
-import android.content.Context;
+import android.Manifest;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Typeface;
 import android.inputmethodservice.InputMethodService;
-import android.text.InputType;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.view.WindowManager;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
-import android.view.inputmethod.*;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
+import java.util.Locale;
 
 public final class DictationKeyboard extends InputMethodService implements Session.Display {
     private Session session;
-    private Button record, cancel;
+    private Design root, options;
+    private Button record, secondary, abandon, newline, previous;
+    private final Button[] presetButtons = new Button[Session.PRESETS.length + 1];
     private SpeechSwitch modes;
-    private TextView status, route;
+    private TextView status, route, latency, preview, seconds;
+    private LinearLayout actions, edits, info;
     private HorizontalScrollView shortcuts;
-    private ProgressBar meter;
-    private TextView preview;
-    private EditorInfo target;
-    private InputConnection connection;
+    private ImeLevel meter;
     private Comparison comparison;
+    private boolean compact, expanded, privateInput, selected;
+    private EditorInfo target, shown;
+    private InputConnection connection;
     private final Handler timer = new Handler(Looper.getMainLooper());
     private long deadline;
     private final Runnable expire = () -> {
         discard();
-        state("等待超时，已丢弃", 0);
+        state("等待超时，本次未插入。请重新听写", 0);
     };
 
-    private String reviewReason = "";
     private final Runnable countdown = new Runnable() {
         @Override public void run() {
-            if (comparison == null || !comparison.pending() || target == null) return;
+            if (!comparison.pending() || target == null) return;
             long time = deadline - SystemClock.elapsedRealtime();
             if (time <= 0) { expire.run(); return; }
-            status.setText(reviewReason + " · 剩余 " + ((time + 999) / 1000) + " 秒");
+            seconds.setText(((time + 999) / 1000) + " 秒");
             timer.postDelayed(this, Math.min(1000L, time));
         }
     };
 
-    private void arm(int seconds) {
+    private void arm(int duration) {
         timer.removeCallbacks(expire);
-        deadline = SystemClock.elapsedRealtime() + seconds * 1000L;
-        timer.postDelayed(expire, seconds * 1000L);
+        deadline = SystemClock.elapsedRealtime() + duration * 1000L;
+        timer.postDelayed(expire, duration * 1000L);
     }
 
     private void clearTarget() {
         timer.removeCallbacks(expire);
         timer.removeCallbacks(countdown);
-        reviewReason = "";
         deadline = 0;
         target = null;
         connection = null;
         if (comparison != null) comparison.clear();
-        if (shortcuts != null) shortcuts.setVisibility(View.VISIBLE);
+        if (seconds != null) seconds.setText("");
+    }
+
+    private LinearLayout row(Design owner, int gap) {
+        LinearLayout row = owner.add(new LinearLayout(this), gap);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        return row;
+    }
+
+    private TextView label(LinearLayout row, int size, float weight) {
+        TextView view = new TextView(this);
+        view.setTextSize(size);
+        view.setIncludeFontPadding(false);
+        view.setSaveEnabled(false);
+        view.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        view.setTextColor(Design.tone(this, Design.MUTE));
+        row.addView(view, new LinearLayout.LayoutParams(weight > 0 ? 0 : -2, -2, weight));
+        return view;
+    }
+
+    private Button key(LinearLayout row, String name, float weight, Runnable action) {
+        Button b = root.button(row, name, false, action);
+        b.setSingleLine();
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setPadding(root.px(3), 0, root.px(3), 0);
+        b.setAutoSizeTextTypeUniformWithConfiguration(11, 15, 1, TypedValue.COMPLEX_UNIT_SP);
+        b.setContentDescription(name);
+        LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) b.getLayoutParams();
+        p.height = root.px(compact ? 40 : 48);
+        p.weight = weight;
+        p.leftMargin = row.getChildCount() == 1 ? 0 : root.px(5);
+        return b;
     }
 
     @Override public View onCreateInputView() {
         discard();
         getWindow().getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        compact = getResources().getConfiguration().screenHeightDp < 480;
         session = new Session(this, this, true);
-        Design root = new Design(this, 10, Design.PAPER);
-        route = root.title("", 15);
-        modes = new SpeechSwitch(root, session, profile -> {
-            discard();
-            String issue = session.switchTo(profile);
-            state(issue == null ? "已切换至" + profile.label : issue, 0);
+        root = new Design(this, compact ? 5 : 9, Design.PAPER);
+        root.setSaveFromParentEnabled(false);
+        // A bottom-anchored IME can draw behind the navigation bar on API 35.
+        // Consume only the space this window still needs, once per insets update.
+        int padding = root.getPaddingBottom();
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            int left, right, bottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(
+                        android.view.WindowInsets.Type.navigationBars() |
+                        android.view.WindowInsets.Type.displayCutout());
+                left = bars.left;
+                right = bars.right;
+                bottom = bars.bottom;
+            } else {
+                left = insets.getSystemWindowInsetLeft();
+                right = insets.getSystemWindowInsetRight();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            view.setPadding(padding + left, padding, padding + right, padding + bottom);
+            return insets;
         });
-        shortcuts = root.add(new HorizontalScrollView(this), 4);
+        info = row(root, 0);
+        route = label(info, 13, 1);
+        route.setMaxLines(2);
+        route.setEllipsize(TextUtils.TruncateAt.END);
+        route.setTypeface(Typeface.DEFAULT_BOLD);
+        latency = label(info, 12, 0);
+        options = root.add(new Design(this, 0, Design.PAPER), 0);
+        options.setVisibility(View.GONE);
+        modes = new SpeechSwitch(options, session, this::mode);
+        shortcuts = options.add(new HorizontalScrollView(this), 4);
         LinearLayout items = new LinearLayout(this);
         shortcuts.addView(items);
-        for (int i = 0; i <= Session.PRESETS.length; i++) {
+        for (int i = 0; i < presetButtons.length; i++) {
             int number = i;
-            root.chip(items, i == 0 ? "仅转录" : Session.PRESETS[i - 1], () -> {
-                if (session.busy()) return;
-                discard();
+            String name = i == 0 ? "仅转录" : Session.PRESETS[i - 1];
+            presetButtons[i] = root.chip(items, name, () -> {
+                if (privateInput || locked()) return;
+                expanded = false;
                 session.choosePreset(number);
             });
+            presetButtons[i].setContentDescription("文字预设：" + name);
         }
-        status = root.title("轻点录音，再点停止并输入", 14);
-        meter = root.level();
+        LinearLayout feedback = row(root, compact ? 1 : 5);
+        status = label(feedback, compact ? 13 : 14, 1);
+        status.setMaxLines(2);
+        status.setEllipsize(TextUtils.TruncateAt.END);
+        seconds = label(feedback, 14, 0);
+        seconds.setTextColor(Design.tone(this, Design.ALERT));
+        seconds.setTypeface(Typeface.DEFAULT_BOLD);
+        meter = new ImeLevel(this);
+        feedback.addView(meter, new LinearLayout.LayoutParams(root.px(72), root.px(20)));
         preview = root.preview();
         comparison = new Comparison(root, true, this::result);
-        LinearLayout row = root.row();
-        record = root.button(row, "开始听写", true, this::toggle);
-        cancel = root.button(row, "取消", false, this::discard);
-        root.button(row, "切换键盘", false, () -> {
-            discard();
-            ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE))
-                    .showInputMethodPicker();
+
+        // IME windows are bottom-anchored. Only rows above the controls can resize.
+        actions = row(root, compact ? 4 : 9);
+        record = key(actions, "开始听写", 2.4f, this::toggle);
+        secondary = key(actions, "模式", 1f, () -> {
+            if (locked()) { discard(); return; }
+            expanded = !expanded;
+            idle();
         });
+        LinearLayout bottom = row(root, compact ? 4 : 6);
+        previous = key(bottom, "原键盘", 1.4f, this::back);
+        previous.setContentDescription("切回上个输入法，长按选择键盘");
+        previous.setOnLongClickListener(v -> { picker(); return true; });
+        edits = new LinearLayout(this);
+        LinearLayout.LayoutParams editParams = new LinearLayout.LayoutParams(0, -2, 5f);
+        editParams.leftMargin = root.px(5);
+        bottom.addView(edits, editParams);
+        key(edits, "，", .72f, () -> edit("，")).setContentDescription("逗号");
+        key(edits, "。", .72f, () -> edit("。")).setContentDescription("句号");
+        key(edits, "空格", 1.45f, () -> edit(" "));
+        key(edits, "退格", 1f, () -> edit(null));
+        newline = key(edits, "换行", 1f, () -> edit("\n"));
+        abandon = key(bottom, "放弃本次", 1.4f, this::discard);
+        bind(getCurrentInputEditorInfo());
         return root;
     }
 
-    private static boolean allowed(EditorInfo e) {
-        if (e == null)
-            return false;
+    private void mode(Recognition next) {
+        if (locked()) return;
+        String issue = session.switchTo(next);
+        expanded = issue != null;
+        state(issue == null ? "已切换至" + next.label : issue, 0);
+    }
+
+    static boolean allowed(EditorInfo e) {
+        if (e == null || (e.inputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return false;
         int variation = e.inputType & InputType.TYPE_MASK_VARIATION;
-        return (e.inputType & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT
-                && variation != InputType.TYPE_TEXT_VARIATION_PASSWORD
+        return variation != InputType.TYPE_TEXT_VARIATION_PASSWORD
                 && variation != InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
                 && variation != InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
     }
 
+    static boolean privateField(EditorInfo e) {
+        return e != null && (e.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0;
+    }
+
+    static boolean multiline(EditorInfo e) {
+        if (!allowed(e) || (e.inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) == 0) return false;
+        int action = e.imeOptions & EditorInfo.IME_MASK_ACTION;
+        return action == EditorInfo.IME_ACTION_NONE || action == EditorInfo.IME_ACTION_UNSPECIFIED
+                || (e.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0;
+    }
+
+    private boolean currentField() {
+        return isInputViewShown() && allowed(shown) && getCurrentInputEditorInfo() == shown
+                && privateInput == privateField(shown);
+    }
+
     private boolean unchanged() {
-        return SystemClock.elapsedRealtime() < deadline && isInputViewShown()
-                && allowed(target) && getCurrentInputEditorInfo() == target
+        return SystemClock.elapsedRealtime() < deadline && currentField() && shown == target
                 && connection != null && getCurrentInputConnection() == connection;
     }
 
+    private boolean locked() { return session.busy() || comparison.pending(); }
+
+    private void edit(String input) {
+        if (locked() || !currentField()) return;
+        InputConnection field = getCurrentInputConnection();
+        if (field == null || ("\n".equals(input) && !multiline(shown))) return;
+        // Never request surrounding text. Backspace deletes one code point or the selection.
+        boolean ok = input == null && !selected ? field.deleteSurroundingTextInCodePoints(1, 0)
+                : field.commitText(input == null ? "" : input, 1);
+        if (!ok) state("当前应用不支持此编辑操作", 0);
+    }
+
+    private void back() {
+        discard();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && switchToPreviousInputMethod()) return;
+        picker();
+    }
+
+    private void picker() {
+        discard();
+        getSystemService(InputMethodManager.class).showInputMethodPicker();
+    }
+
+    private String setupIssue() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            return "请打开主应用，允许麦克风访问";
+        return session.recognition().missing(session);
+    }
+
+    private void openStudio() {
+        discard();
+        try {
+            startActivity(new Intent(this, Studio.class).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            state("请从桌面打开 LocalScribe 完成设置", 0);
+        }
+    }
+
     private void toggle() {
+        if (comparison.pending() || (session.busy() && !session.recording())) return;
         if (!session.busy()) {
+            if (!currentField()) { discard(); return; }
+            if (setupIssue() != null) { openStudio(); return; }
             clearTarget();
+            expanded = false;
+            timing(-1);
             arm(180);
-            target = getCurrentInputEditorInfo();
+            target = shown;
             connection = getCurrentInputConnection();
         }
         if (unchanged()) {
@@ -123,82 +283,142 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
             if (!session.busy()) clearTarget();
         } else {
             discard();
-            state("当前输入框无法使用语音", 0);
+            state("输入位置已变，本次已丢弃", 0);
         }
     }
 
     @Override public void partial(String text) {
-        Design.updatePreview(preview, text);
+        if (text.isEmpty() || unchanged()) Design.updatePreview(preview, text);
     }
 
     @Override public void meter(String time, int level) {
+        if (!unchanged()) { discard(); return; }
         status.setText(time);
-        meter.setProgress(level);
+        meter.sample(level);
+    }
+
+    public void timing(long millis) {
+        latency.setText(millis < 0 ? "" : String.format(Locale.ROOT, "  %.2f 秒", millis / 1000.0));
+    }
+
+    private void idle() {
+        String issue = allowed(shown) ? setupIssue() : null;
+        state(issue == null ? "点一次录音，再点停止" : issue, 0);
     }
 
     @Override public void state(String label, int level) {
-        route.setText(session.processing());
-        status.setText(label);
-        meter.setProgress(level);
+        boolean enabled = allowed(shown);
+        boolean busy = session.busy();
+        boolean live = session.recording();
         boolean review = comparison.pending();
-        Design.controls(record, cancel, status, meter, session, review,
-                allowed(getCurrentInputEditorInfo()), "开始听写", "停止并输入");
+        if (busy || review || !enabled) expanded = false;
+        String setup = enabled && !busy && !review ? setupIssue() : null;
+        String description = privateInput ? session.recognition().label + " · 私人输入 · 仅本机原文" : session.processing();
+        route.setText(enabled ? description : "LocalScribe · 受限输入框");
+        route.setTextColor(Design.tone(this, !privateInput && session.engine() == 2 ? Design.ALERT : Design.JADE));
+        info.setVisibility(compact && (review || expanded) ? View.GONE : View.VISIBLE);
+        status.setText(!enabled ? "已停用听写，请切回原键盘" : label);
+        status.setTextColor(Design.tone(this, live ? Design.RED : (review || setup != null) ? Design.ALERT : Design.INK));
+        status.setAccessibilityLiveRegion(live || review ? View.ACCESSIBILITY_LIVE_REGION_NONE : View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        meter.setVisibility(live ? View.VISIBLE : View.GONE);
+        if (!live) meter.reset();
         modes.update(review);
-        shortcuts.setVisibility(session.busy() || review ? View.GONE : View.VISIBLE);
+        options.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        shortcuts.setVisibility(privateInput ? View.GONE : View.VISIBLE);
+        if (expanded && !privateInput) {
+            int preset = session.prefs.getInt("shortcut", -1);
+            if (session.engine() == 0) preset = 0;
+            else if (preset < 0) preset = session.prefs.getInt("preset", 1);
+            for (int i = 0; i < presetButtons.length; i++) {
+                Design.paint(presetButtons[i], i == preset, false);
+                presetButtons[i].setSelected(i == preset);
+            }
+        }
+        actions.setVisibility(review || !enabled ? View.GONE : View.VISIBLE);
+        String action = live ? "停止并输入" : busy ? "处理中…" : setup != null ? "打开主应用" : "开始听写";
+        record.setText(action);
+        record.setContentDescription(action);
+        record.setEnabled(enabled && !review && (!busy || live));
+        record.setKeepScreenOn(live);
+        Design.paint(record, true, live);
+        record.setAlpha(record.isEnabled() ? 1f : .54f);
+        String control = busy ? "取消" : expanded ? "收起" : "模式";
+        secondary.setText(control);
+        secondary.setContentDescription(!busy && !expanded && !privateInput ? "模式与预设" : control);
+        edits.setVisibility(!enabled || review ? View.GONE : View.VISIBLE);
+        for (int i = 0; i < edits.getChildCount(); ++i) {
+            View button = edits.getChildAt(i);
+            boolean usable = !busy && enabled && (button != newline || multiline(shown));
+            button.setEnabled(usable);
+            button.setAlpha(usable ? 1f : .42f);
+        }
+        abandon.setVisibility(review ? View.VISIBLE : View.GONE);
+        if (!busy && !review && target != null) {
+            // Session.finish emits state before its synchronous result callback.
+            // Only expire an unattended error here, never a new recording.
+            long expected = deadline;
+            timer.post(() -> {
+                if (expected == deadline && !locked() && target != null) clearTarget();
+            });
+        }
     }
 
     @Override public boolean acceptsResult() { return unchanged(); }
 
     @Override public void compare(String source, String candidate, String reason, boolean speech) {
-        if (!unchanged()) {
-            discard();
-            return;
-        }
+        if (!unchanged()) { discard(); return; }
         arm(30);
-        shortcuts.setVisibility(View.GONE);
         comparison.show(source, candidate, speech);
-        reviewReason = reason;
         state(reason, 0);
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
         countdown.run();
     }
 
     @Override public void result(String text) {
         InputConnection original = unchanged() ? connection : null;
         clearTarget();
-        boolean ok = original != null && !text.isEmpty() && original.commitText(text, 1);
+        boolean ok = original != null && !text.trim().isEmpty() && original.commitText(text, 1);
         state(ok ? "已输入" : "目标已改变或无法输入，已丢弃", 0);
     }
 
     private void discard() {
         clearTarget();
+        expanded = false;
         if (session != null) session.cancel();
+    }
+
+    private void bind(EditorInfo e) {
+        discard();
+        shown = e;
+        selected = e != null && e.initialSelStart != e.initialSelEnd;
+        privateInput = privateField(e);
+        session.setPrivateInput(privateInput);
+        timing(-1);
+        idle();
     }
 
     @Override public boolean onEvaluateFullscreenMode() { return false; }
     @Override public void onStartInput(EditorInfo e, boolean restarting) {
-        discard();
         super.onStartInput(e, restarting);
+        if (session != null) bind(e);
     }
     @Override public void onStartInputView(EditorInfo e, boolean restarting) {
         super.onStartInputView(e, restarting);
-        discard();
-        if (record != null) {
-            String missing = session.recognition().missing(session);
-            state(!allowed(e) ? "此输入框已禁用听写"
-                    : missing == null ? "轻点录音，再点停止并输入" : missing, 0);
-        }
+        if (session != null) bind(e);
     }
     @Override public void onUpdateSelection(int a, int b, int c, int d, int s, int t) {
         super.onUpdateSelection(a, b, c, d, s, t);
-        if (target != null && (a != c || b != d)) discard();
+        selected = c != d;
+        if (target != null && (a != c || b != d)) {
+            discard();
+            state("光标已移动，本次听写已取消", 0);
+        }
     }
     @Override public void onFinishInputView(boolean finishing) {
         discard();
         super.onFinishInputView(finishing);
     }
-    @Override public void onFinishInput() { discard(); super.onFinishInput(); }
-    @Override public void onUnbindInput() { discard(); super.onUnbindInput(); }
+    @Override public void onFinishInput() { discard(); shown = null; super.onFinishInput(); }
+    @Override public void onUnbindInput() { discard(); shown = null; super.onUnbindInput(); }
     @Override public void onWindowHidden() { discard(); super.onWindowHidden(); }
     @Override public void onDestroy() { discard(); super.onDestroy(); }
 

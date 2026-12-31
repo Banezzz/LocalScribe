@@ -225,7 +225,7 @@ final class Connections {
         if (http != null) new Thread(http::disconnect).start();
     }
 
-    private static final String VERSION = "v0.4.0-preview.1";
+    private static final String VERSION = "v0.5.0-preview.1";
     private static final Pattern TAG = Pattern.compile(
             "v([0-9]{1,6})[.]([0-9]{1,6})[.]([0-9]{1,6})(?:-preview[.]([0-9]{1,6}))?");
 
@@ -255,6 +255,7 @@ final class Connections {
                 for (int i = 0; i < releases.length(); i++) {
                     JSONObject release = releases.getJSONObject(i);
                     String tag = release.optString("tag_name");
+                    if (tag.startsWith("android-v")) tag = tag.substring("android-".length());
                     if (!release.optBoolean("draft") && newer(tag, best)) best = tag;
                 }
                 result = best.equals(VERSION) ? "暂无更新" : "可下载新版本  " + best;

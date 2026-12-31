@@ -1,6 +1,6 @@
 # 各 ASR 模型最低配置与选型
 
-适用 LocalScribe 0.4 预览版。覆盖 [12 个 Whisper 权重](../models/catalog.json)、[2 个经典 ONNX 包](../models/onnx.json) 和 [4 个流式与校对包](../models/dual.json)。安装包不含权重，[下载和离线导入](../models/README.md)只需选一套。
+适用 LocalScribe 0.4 及 Android 0.5 预览版。覆盖 [12 个 Whisper 权重](../models/catalog.json)、[2 个经典 ONNX 包](../models/onnx.json) 和 [4 个流式与校对包](../models/dual.json)。[Android 试用包](android.md)已内置 X-ASR 160 ms 和 Whisper Base Q5。其他包不含权重，[下载和离线导入](../models/README.md)只需选一套。
 
 - **第一次用**，手机从 Whisper Base Q5 开始。只说普通话也可试 Paraformer Small。若不需要语音之外的润色，选择「仅转录」。
 - **想边说边看中英文字**，选极速，先下 X-ASR 160 ms。再根据可用内存添加 0.6B 或 1.7B 校对。两种校对包不用同时安装。

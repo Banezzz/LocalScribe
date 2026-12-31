@@ -37,7 +37,7 @@
 
 ## 下载与自带模型
 
-在 macOS、iOS 和 Windows 的模型目录中选择下载。Android 打开系统浏览器，由你选择下载好的文件并导入。目录安装会校验文件大小和 SHA-256。也可在其他电脑下载后复制给离线设备，使用「导入」选择自己的权重。自行导入时请先核对来源，尤其是目录外的文件。
+在 macOS、iOS 和 Windows 的模型目录中选择下载。Android Connected 版可直接下载并校验，离线版使用系统浏览器或本地文件。试用版首次启动已包含两款语音模型，详见[手机上手指南](../docs/android.md)。目录安装会校验文件大小和 SHA-256。也可在其他电脑下载后复制给离线设备，使用「导入」选择自己的权重。自行导入时请先核对来源，尤其是目录外的文件。
 
 在项目根目录执行以下命令可以列出所有选项，下载手机用的语音模型和一个指令模型，再离线复核。默认目录是 `server/models`。
 
@@ -67,7 +67,7 @@ python3 models/download.py --check sensevoice-int8 paraformer-int8
 
 ## X-ASR 和 Qwen3-ASR
 
-在电脑上按需准备权重，再把生成的 `.lsasr` 文件传到目标设备。默认输出在 `server/models`。
+Android 可在手机上校验和组装下列模型，不需电脑。其他端可在电脑上按需准备权重，再把生成的 `.lsasr` 文件传到目标设备。默认输出在 `server/models`。
 
 | 方案 | 首个语音包 | 另需校对包 |
 | --- | --- | --- |
@@ -84,7 +84,7 @@ python3 models/download.py --check x-asr-160 qwen3-asr-0.6b
 
 在主应用模型页导入 `x-asr-160.lsasr` 和 `qwen3-asr-0.6b.lsasr`，选择「均衡」，语言选自动、中文或英语。两种 X-ASR 共用一个位置，重新导入只更换当前预览模型。经典、0.6B、1.7B 各自独立。仅导入 Qwen3-ASR 不能开录。需要翻译可在识别后选择文字预设。
 
-下载器按[固定来源与摘要](dual.json)校验源文件 SHA-256，封装后再检查文件长度和 BLAKE2b-256。离线运行 `--check` 复查成品。不能直接使用解压出来的某一个 ONNX。来源为 sherpa-onnx 的 [X-ASR](https://k2-fsa.github.io/sherpa/onnx/x-asr/index.html)、[Qwen3-ASR 0.6B](https://k2-fsa.github.io/sherpa/onnx/qwen3-asr/index.html) 与 [chinayin 转换的 1.7B 社区 INT8 权重](https://huggingface.co/chinayin/sherpa-onnx-qwen3-asr-1.7B-int8/tree/6e24129ba1b2952c1219314da388725b9a4e11ac)。模型许可随各自来源，仓库不再分发权重。
+下载器按[固定来源与摘要](dual.json)校验源文件 SHA-256，封装后再检查文件长度和 BLAKE2b-256。离线运行 `--check` 复查成品。不能直接使用解压出来的某一个 ONNX。来源为 sherpa-onnx 的 [X-ASR](https://k2-fsa.github.io/sherpa/onnx/x-asr/index.html)、[Qwen3-ASR 0.6B](https://k2-fsa.github.io/sherpa/onnx/qwen3-asr/index.html) 与 [chinayin 转换的 1.7B 社区 INT8 权重](https://huggingface.co/chinayin/sherpa-onnx-qwen3-asr-1.7B-int8/tree/6e24129ba1b2952c1219314da388725b9a4e11ac)。模型许可随各自来源。源码中不放置模型权重，Android 试用包附带 X-ASR 160 ms 与 Whisper Base Q5。
 
 ## 加速
 
