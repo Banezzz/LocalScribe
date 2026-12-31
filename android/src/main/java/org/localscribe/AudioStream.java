@@ -11,7 +11,9 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 // One producer owns the microphone. Only Session.WORK touches the stream handle.
 final class AudioStream {
-    private static native long open(byte[] cache, byte[] model, byte[] lang, int mode, byte[] terms);
+    private static native long open(byte[] cache, byte[] model, byte[] verifier, byte[] lang,
+                                    int mode, byte[] terms);
+    private static native byte[] review(long state);
     private static native byte[] feed(long state, float[] samples, int count, boolean last);
     private static native void close(long state);
 
@@ -21,15 +23,24 @@ final class AudioStream {
         void stopped();
     }
 
-    private static final int RATE = 16000, CHUNK = RATE * 2;
-    private final ArrayBlockingQueue<short[]> queue = new ArrayBlockingQueue<>(12);
+    private static final int RATE = 16000, BACKLOG = 24 * RATE;
+    private final ArrayBlockingQueue<short[]> queue;
+    private final int chunk, readSize;
+    private final byte[] verifier;
+    private int reviewFlags;
+    private String original = "";
     private final BooleanSupplier active, recording;
     private final int limit;
     private final Events events;
     private volatile boolean closed, done;
     private volatile String failure;
 
-    AudioStream(BooleanSupplier active, BooleanSupplier recording, int seconds, Events events) {
+    AudioStream(BooleanSupplier active, BooleanSupplier recording, int seconds, byte[] verifier,
+                Events events) {
+        this.verifier = verifier;
+        chunk = verifier == null ? RATE * 2 : RATE * 160 / 1000;
+        readSize = verifier == null ? 1600 : chunk;
+        queue = new ArrayBlockingQueue<>(BACKLOG / chunk);
         this.active = active;
         this.recording = recording;
         this.limit = seconds * RATE;
@@ -37,7 +48,7 @@ final class AudioStream {
     }
 
     private void capture() {
-        short[] frame = new short[CHUNK];
+        short[] frame = new short[chunk];
         AudioRecord mic = null;
         try {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
@@ -53,7 +64,7 @@ final class AudioStream {
                 throw new IllegalStateException();
             int filled = 0, count = 0;
             while (!closed && active.getAsBoolean() && recording.getAsBoolean() && count < limit) {
-                int read = mic.read(frame, filled, Math.min(1600, Math.min(limit - count, CHUNK - filled)));
+                int read = mic.read(frame, filled, Math.min(readSize, Math.min(limit - count, chunk - filled)));
                 if (read <= 0) throw new IllegalStateException();
                 int peak = 0;
                 for (int i = filled; i < filled + read; ++i)
@@ -61,13 +72,13 @@ final class AudioStream {
                 count += read;
                 filled += read;
                 events.meter(Math.min(100, peak / 120), count / RATE);
-                if (filled == CHUNK) {
+                if (filled == chunk) {
                     if (!queue.offer(frame)) {
                         failure = "识别跟不上录音，已停止。请选用更小的语音模型";
                         return;
                     }
                     filled = 0;
-                    frame = new short[CHUNK];
+                    frame = new short[chunk];
                 }
             }
             if (filled > 0 && !closed && active.getAsBoolean()) {
@@ -80,19 +91,22 @@ final class AudioStream {
         } catch (RuntimeException e) {
             failure = "无法录音，请检查麦克风和权限";
         } finally {
-            if (mic != null) mic.release();
-            Arrays.fill(frame, (short) 0);
-            events.stopped();
-            done = true;
+            try {
+                if (mic != null) mic.release();
+            } finally {
+                Arrays.fill(frame, (short) 0);
+                done = true;
+                events.stopped();
+            }
         }
     }
 
     byte[] transcribe(byte[] cache, byte[] model, byte[] language, int mode, byte[] terms)
             throws InterruptedException {
         Thread reader = new Thread(this::capture, "microphone");
-        // Up to 24 seconds of queued audio. Drain a backlog in bounded batches.
-        float[] batch = new float[CHUNK * 12];
-        long state = open(cache, model, language, mode, terms);
+        // Classic models can coalesce a backlog. X-ASR always gets incremental 160 ms frames.
+        float[] batch = new float[verifier == null ? BACKLOG : chunk];
+        long state = open(cache, model, verifier, language, mode, terms);
         if (state == 0) return new byte[]{2};
         try {
             reader.start();
@@ -101,18 +115,25 @@ final class AudioStream {
                 if (frame == null && !done) continue;
                 if (frame == null) frame = queue.poll();
                 if (failure != null) break;
-                if (frame == null) return feed(state, batch, 0, true);
+                // After a stop that lands on a chunk boundary, finish once with n == 0.
                 int n = 0;
                 while (frame != null) {
                     for (short sample : frame) batch[n++] = sample / 32768f;
                     Arrays.fill(frame, (short) 0);
-                    frame = n + CHUNK <= batch.length ? queue.poll() : null;
+                    frame = n + chunk <= batch.length ? queue.poll() : null;
                 }
                 boolean last = done && queue.isEmpty();
                 if (failure != null || !active.getAsBoolean()) break;
                 byte[] result = feed(state, batch, n, last);
                 Arrays.fill(batch, 0, n, 0f);
-                if (last || result[0] != 0) return result;
+                if (result[0] != 0) return result;
+                if (last) {
+                    byte[] initial = review(state);
+                    reviewFlags = initial[0] & 255;
+                    original = new String(initial, 1, initial.length - 1, UTF_8);
+                    Arrays.fill(initial, (byte) 0);
+                    return result;
+                }
                 if (result.length > 1) {
                     events.partial(new String(result, 1, result.length - 1, UTF_8));
                     Arrays.fill(result, (byte) 0);
@@ -129,5 +150,7 @@ final class AudioStream {
         }
     }
 
+    int reviewFlags() { return reviewFlags; }
+    String original() { return original; }
     String error() { return failure; }
 }

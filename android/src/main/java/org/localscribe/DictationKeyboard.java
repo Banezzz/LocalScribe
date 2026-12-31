@@ -132,14 +132,14 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
 
     @Override public boolean acceptsResult() { return unchanged(); }
 
-    @Override public void compare(String source, String candidate, String reason) {
+    @Override public void compare(String source, String candidate, String reason, boolean speech) {
         if (!unchanged()) {
             discard();
             return;
         }
         arm(30);
         shortcuts.setVisibility(View.GONE);
-        comparison.show(source, candidate);
+        comparison.show(source, candidate, speech);
         state(reason + " · 30 秒内选择", 0);
     }
 

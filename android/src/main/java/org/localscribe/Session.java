@@ -20,6 +20,7 @@ final class Session {
     static { System.loadLibrary("localscribe"); }
     private static native void warm(boolean enabled);
     private static native void unload();
+    private static native int packageKind(byte[] path);
     private static final AtomicBoolean releasing = new AtomicBoolean();
 
     static void releaseWeights() {
@@ -34,7 +35,8 @@ final class Session {
 
     private void updateCachePolicy() {
         ActivityManager manager = app.getSystemService(ActivityManager.class);
-        boolean keep = prefs.getBoolean("warm", false) && !manager.isLowRamDevice();
+        boolean keep = recognition() == Recognition.CLASSIC &&
+                prefs.getBoolean("warm", false) && !manager.isLowRamDevice();
         if (keep) {
             ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
             manager.getMemoryInfo(info);
@@ -91,7 +93,7 @@ final class Session {
         void result(String text);
         void partial(String text);
         void meter(String time, int level);
-        void compare(String source, String candidate, String reason);
+        void compare(String source, String candidate, String reason, boolean speech);
         default boolean acceptsResult() { return true; }
         default void draft(String text) {}
         default void editorInstalled() {}
@@ -104,6 +106,7 @@ final class Session {
     private volatile long generation;
     private volatile boolean recording;
     private boolean busy;
+    private String ending;
 
     Session(Context context, Display display, boolean keyboard) {
         this.keyboard = keyboard;
@@ -161,10 +164,15 @@ final class Session {
                 .putInt("preset", preset).putString("custom", custom).apply();
     }
 
+    Recognition recognition() {
+        return Recognition.valueOf(prefs.getString("recognition", Recognition.CLASSIC.name()));
+    }
+
     String processing() {
+        String prefix = recognition().label + "  ·  ";
         int selectedEngine = engine();
-        if (selectedEngine == 0) return "仅转录";
-        return (selectedEngine == 2 ? "自托管 • 将发送转写和指令 • " : "本机 GGUF • ")
+        if (selectedEngine == 0) return prefix + "仅转录";
+        return prefix + (selectedEngine == 2 ? "自托管 • 将发送转写和指令 • " : "本机 GGUF • ")
                 + PRESETS[activePreset() - 1];
     }
 
@@ -182,13 +190,21 @@ final class Session {
     void toggle() {
         if (recording) {
             recording = false;
-            ui.state("正在转录…", 0);
+            ui.state(ending, 0);
             return;
         }
         if (busy) return;
-        if (!has(ASR) || app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                != PackageManager.PERMISSION_GRANTED) {
-            ui.state("请在主应用中导入语音模型并授权麦克风", 0);
+        if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            ui.state("请在主应用中授权麦克风", 0);
+            return;
+        }
+        Recognition profile = recognition();
+        String input = LANG[prefs.getInt("language", 0)];
+        int mode = prefs.getInt("mode", 1);
+        String problem = profile.unsupported(input, mode);
+        if (problem == null) problem = profile.missing(this);
+        if (problem != null) {
+            ui.state(problem, 0);
             return;
         }
         long task = ++generation;
@@ -197,8 +213,9 @@ final class Session {
         int engine = engine();
         int preset = activePreset();
         String custom = preset == 7 ? prefs.getString("custom", "") : "";
-        byte[] language = LANG[prefs.getInt("language", 0)].getBytes(UTF_8);
-        int mode = prefs.getInt("mode", 1);
+        byte[] language = input.getBytes(UTF_8);
+        ending = profile.verifier == null ? "正在完成本机转录…" :
+                "已停止录音，正在用 " + profile.verifier.label + " 本机校对…";
         byte[] dictionary = prefs.getString("terms", "").getBytes(UTF_8);
         String preference = prefs.getString("style", "");
         busy = recording = true;
@@ -208,10 +225,17 @@ final class Session {
             try {
                 updateCachePolicy();
                 if (task != generation) return;
+                String issue = profile.resourceError(app);
+                if (issue != null) {
+                    finish(task, issue, null);
+                    return;
+                }
+                byte[] verifier = profile == Recognition.CLASSIC ? null :
+                        profile.verifier == null ? new byte[0] : path(profile.verifier.slot);
                 int seconds = keyboard ? 120 : 1800;
                 boolean showPreview = prefs.getBoolean("preview", true);
                 AudioStream stream = new AudioStream(() -> generation == task, () -> recording,
-                        seconds, new AudioStream.Events() {
+                        seconds, verifier, new AudioStream.Events() {
                     public void meter(int peak, int elapsed) {
                         MAIN.post(() -> {
                             if (generation == task && recording) {
@@ -231,12 +255,12 @@ final class Session {
                         MAIN.post(() -> {
                             if (generation != task || !busy) return;
                             recording = false;
-                            ui.state("正在完成本机转录…", 0);
+                            ui.state(ending, 0);
                         });
                     }
                 });
                 byte[] raw = stream.transcribe(app.getCacheDir().getAbsolutePath().getBytes(UTF_8),
-                        path(ASR), language, mode, dictionary);
+                        path(profile.preview), language, mode, dictionary);
                 if (task != generation) return;
                 if (stream.error() != null) {
                     finish(task, stream.error(), null);
@@ -247,7 +271,12 @@ final class Session {
                     return;
                 }
                 String text = decode(raw);
-                if (task != generation || text.trim().isEmpty()) {
+                if (task != generation) return;
+                if (stream.reviewFlags() != 0) {
+                    holdSpeech(task, stream.original(), text, stream.reviewFlags());
+                    return;
+                }
+                if (text.trim().isEmpty()) {
                     finish(task, "未检测到有效语音", null);
                     return;
                 }
@@ -336,21 +365,43 @@ final class Session {
             finish(task, "优化完成", candidate);
             return;
         }
+        boolean empty = (flags & 8) != 0 || candidate.trim().isEmpty();
+        hold(task, source, empty ? "" : candidate, empty ? "优化结果为空" :
+                "请核对变化  ·  " + changes(flags));
+    }
+
+    private static String changes(int flags) {
         java.util.List<String> reasons = new java.util.ArrayList<>();
         if ((flags & 1) != 0) reasons.add("数字、时间或金额");
         if ((flags & 2) != 0) reasons.add("否定或方向词");
         if ((flags & 4) != 0) reasons.add("链接或邮箱");
-        boolean empty = (flags & 8) != 0 || candidate.trim().isEmpty();
-        hold(task, source, empty ? "" : candidate, empty ? "优化结果为空" :
-                "请核对变化  ·  " + String.join("、", reasons));
+        if ((flags & 8) != 0) reasons.add("一份结果为空");
+        return String.join("、", reasons);
+    }
+
+    private void holdSpeech(long task, String first, String last, int flags) {
+        // Bit 16 means the final feed itself contains X-ASR's draft.
+        boolean failed = (flags & 16) != 0;
+        String original = failed ? last : first;
+        String corrected = failed ? "" : last;
+        if (original.trim().isEmpty() && corrected.trim().isEmpty()) {
+            finish(task, "未检测到有效语音", null);
+            return;
+        }
+        String reason = failed ? "本机校对失败，请确认初稿" : "请核对两次识别  ·  " + changes(flags);
+        hold(task, original, corrected, reason, true);
     }
 
     private void hold(long task, String source, String candidate, String reason) {
+        hold(task, source, candidate, reason, false);
+    }
+
+    private void hold(long task, String source, String candidate, String reason, boolean speech) {
         MAIN.post(() -> {
             if (task != generation) return;
             busy = recording = false;
             ui.partial("");
-            ui.compare(source, candidate, reason);
+            ui.compare(source, candidate, reason, speech);
         });
     }
 
@@ -406,14 +457,16 @@ final class Session {
             File dir = app.getNoBackupFilesDir();
             File staging = new File(dir, "model.partial");
             try {
+                String magic;
                 try (InputStream src = app.getContentResolver().openInputStream(uri);
                      FileOutputStream dst = new FileOutputStream(staging)) {
                     if (src == null) throw new IOException();
                     byte[] header = new byte[4];
                     new DataInputStream(src).readFully(header);
-                    String magic = new String(header, UTF_8);
+                    magic = new String(header, UTF_8);
                     boolean valid = ASR.equals(name)
-                            ? magic.equals("lmgg") || magic.equals("LSA1") : magic.equals("GGUF");
+                            ? magic.equals("lmgg") || magic.equals("LSA1") || magic.equals("LSA2")
+                            : magic.equals("GGUF");
                     if (!valid) throw new IOException();
                     MessageDigest hash = item == null ? null : MessageDigest.getInstance("SHA-256");
                     if (hash != null) hash.update(header);
@@ -423,8 +476,15 @@ final class Session {
                     int n, lastPercent = 0;
                     while ((n = src.read(buf)) >= 0) {
                         if (task != generation) return;
+                        long previous = bytes;
+                        bytes += n;
+                        if (item == null && (previous >> 25) != (bytes >> 25)) {
+                            long mib = bytes >> 20;
+                            MAIN.post(() -> {
+                                if (generation == task && busy) ui.state("已复制 " + mib + " MiB", 0);
+                            });
+                        }
                         if (item != null) {
-                            bytes += n;
                             if (bytes > item.bytes) throw new IOException();
                             hash.update(buf, 0, n);
                             int percent = (int) (bytes * 100 / item.bytes);
@@ -441,10 +501,22 @@ final class Session {
                     if (item != null && !item.matches(bytes, hash.digest())) throw new IOException();
                 }
                 if (task != generation) return;
-                if (staging.length() < 1024 || !staging.renameTo(new File(dir, name)))
+                String slot = name;
+                String label = item == null ? "自选模型" : item.name;
+                if (ASR.equals(name)) {
+                    MAIN.post(() -> {
+                        if (generation == task && busy) ui.state("正在核验语音模型包…", 0);
+                    });
+                    int kind = packageKind(staging.getAbsolutePath().getBytes(UTF_8));
+                    SpeechModel model = SpeechModel.verified(kind, magic);
+                    slot = model.slot;
+                    if (item == null) label = model.label;
+                }
+                if (task != generation) return;
+                if (staging.length() < 1024 || !staging.renameTo(new File(dir, slot)))
                     throw new IOException();
                 unload();
-                prefs.edit().putString("model." + name, item == null ? "自选模型" : item.name).apply();
+                prefs.edit().putString("model." + slot, label).apply();
                 MAIN.post(() -> {
                     if (generation == task && LLM.equals(name) && engine() == 0) {
                         settingsVersion++;
@@ -452,9 +524,9 @@ final class Session {
                         ui.editorInstalled();
                     }
                 });
-                finish(task, item == null ? "模型已导入" : "校验通过，已导入 " + item.name, null);
+                finish(task, "已导入 " + label, null);
             } catch (IOException | NoSuchAlgorithmException | RuntimeException e) {
-                finish(task, item == null ? "导入失败，请检查模型格式和空间"
+                finish(task, item == null ? "导入失败，请核对文件完整性、模型格式和可用空间"
                         : "导入失败，请核对清单、下载完整性与可用空间", null);
             } finally { staging.delete(); }
         });

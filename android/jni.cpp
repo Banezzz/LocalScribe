@@ -28,11 +28,17 @@ jbyteArray response(JNIEnv* env, int code, char* result) {
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_localscribe_AudioStream_open(JNIEnv* env, jclass, jbyteArray cache, jbyteArray model,
-        jbyteArray language, jint mode, jbyteArray dictionary) {
+        jbyteArray verifier, jbyteArray language, jint mode, jbyteArray dictionary) {
     if (ls_cache_directory(bytes(env, cache).c_str()) != LS_OK) return 0;
     void* state = nullptr;
-    int status = ls_stream_open(bytes(env, model).c_str(), bytes(env, language).c_str(),
-                                mode, bytes(env, dictionary).c_str(), &state);
+    auto preview = bytes(env, model);
+    auto lang = bytes(env, language);
+    auto terms = bytes(env, dictionary);
+    // null selects the classic recognizer. An empty verifier means X-ASR only.
+    int status = verifier
+        ? ls_stream_open_dual(preview.c_str(), bytes(env, verifier).c_str(), lang.c_str(),
+                              mode, terms.c_str(), &state)
+        : ls_stream_open(preview.c_str(), lang.c_str(), mode, terms.c_str(), &state);
     return status == LS_OK ? reinterpret_cast<jlong>(state) : 0;
 }
 
@@ -47,6 +53,15 @@ Java_org_localscribe_AudioStream_feed(JNIEnv* env, jclass, jlong state, jfloatAr
     int status = ls_stream_feed(reinterpret_cast<void*>(state), samples, count, finalFrame, &result);
     if (samples) env->ReleaseFloatArrayElements(pcm, samples, JNI_ABORT);
     return response(env, status, result);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_org_localscribe_AudioStream_review(JNIEnv* env, jclass, jlong state) {
+    char* original = nullptr;
+    int flags = ls_stream_review(reinterpret_cast<void*>(state), &original);
+    // All five result bits fit in the status byte. Unknown flags must fail closed.
+    if (flags < 0 || flags > 31) flags = LS_REFINEMENT_FAILED;
+    return response(env, flags, original);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -146,4 +161,9 @@ Java_org_localscribe_Connections_unseal(JNIEnv* env, jclass, jbyteArray password
         if (style) ls_free(style);
     }
     return output;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_localscribe_Session_packageKind(JNIEnv* env, jclass, jbyteArray path) {
+    return ls_package_kind(bytes(env, path).c_str(), 1);
 }
