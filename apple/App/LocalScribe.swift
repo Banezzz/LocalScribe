@@ -185,6 +185,12 @@ struct Workspace: View {
                         .frame(maxWidth: .infinity).frame(height: 3 + 50 * ui.samples[i])
                 }
             }.frame(height: 55).accessibilityHidden(true)
+            if recording || studio.phase == .recognizing {
+                Text(studio.preview.isEmpty ? "正在聆听，文字仅在本机预览…" : String(studio.preview.suffix(300)))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(4).truncationMode(.head).font(.body)
+                    .accessibilityLabel("实时转录预览")
+            }
             if studio.speechName.isEmpty {
                 Button { ui.page = 1 } label: {
                     Label("选择语音模型", systemImage: "arrow.down.circle.fill")
@@ -207,6 +213,9 @@ struct Workspace: View {
                                     in: RoundedRectangle(cornerRadius: 13))
                     }
                     .buttonStyle(.plain).disabled(!studio.canRecord)
+                    if recording && !studio.session {
+                        Button(studio.paused ? "继续" : "暂停") { studio.togglePause() }
+                    }
                     if studio.busy && !studio.session && studio.phase != .installing {
                         Button("取消") { studio.cancel() }.controlSize(.large)
                     }
@@ -366,6 +375,9 @@ struct Workspace: View {
             Text("仅缓存模型，不保留录音。内存紧张时自动释放。")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("本次运行记住最近 10 条草稿", isOn: $studio.remember)
+            Toggle("启用 Metal 加速", isOn: $studio.accelerated)
+            Text("仅在模型及构建支持时生效。键盘会话使用 CPU。主应用一次最多录制 30 分钟。")
+                .font(.caption).foregroundStyle(.secondary)
             #if os(macOS)
             Toggle("全局听写后写回原输入框", isOn: $studio.autoInsert)
                 .onChange(of: studio.autoInsert) { _, value in

@@ -48,6 +48,15 @@ final class Studio: ObservableObject {
     @Published var message = ""
     @Published var level = 0.0
     @Published var elapsed = 0.0
+    @Published var paused = false
+    @Published var preview = ""
+    @Published var accelerated = false {
+        didSet {
+            #if !LS_RENDER
+            UserDefaults.standard.set(accelerated, forKey: "speech.metal")
+            #endif
+        }
+    }
     @Published var remaining = 0
     @Published var autoInsert = false
     @Published var speechName = ""
@@ -60,7 +69,8 @@ final class Studio: ObservableObject {
     private var pending: Task<Void, Never>?
     private var timer: Timer?
     private var sessionEnd: TimeInterval = 0
-    private var start: TimeInterval = 0
+    private var stream: DictationStream?
+    private var previewTask: Task<Void, Never>?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
     var busy: Bool { phase != .idle }
     var session: Bool { remaining > 0 }
@@ -95,6 +105,7 @@ final class Studio: ObservableObject {
             editorName = defaults.string(forKey: ModelKind.editor.key) ?? "GGUF"
         }
         recipe.restore(defaults, installed: !editorName.isEmpty)
+        accelerated = defaults.bool(forKey: "speech.metal")
         warm = defaults.object(forKey: "cache.enabled") as? Bool ?? ModelCache.initial
         ModelCache.configure(warm)
         do {
@@ -246,7 +257,12 @@ final class Studio: ObservableObject {
             guard allowed else { phase = .idle; message = "请在系统设置中允许麦克风访问"; return }
             do {
                 if destination == nil && warm {
-                    let status = await Task.detached { ls_prepare(ModelKind.speech.file.path) }.value
+                    let status = await withCheckedContinuation { resume in
+                        ModelCache.queue.async {
+                            ls_set_acceleration(0)
+                            resume.resume(returning: ls_prepare(ModelKind.speech.file.path))
+                        }
+                    }
                     guard current == id else { return }
                     guard status == 0 else { throw Failure("语音模型无法预热") }
                 }
@@ -279,7 +295,9 @@ final class Studio: ObservableObject {
         requestPreset = preset
         target = destination
         phase = .recording
-        start = now
+        stream = DictationStream(recipe, accelerated: accelerated && !session)
+        preview = ""
+        paused = false
         elapsed = 0
         level = 0
         latency = nil
@@ -308,8 +326,47 @@ final class Studio: ObservableObject {
         }
         if phase == .recording {
             guard mic.isRunning else { shutDown(); message = "麦克风连接已中断"; return }
-            (elapsed, level) = mic.meter()
-            if now - start >= 120 || elapsed >= 120 { stop() }
+            let meter = mic.meter()
+            elapsed = meter.elapsed
+            level = meter.level
+            if meter.saturated && !paused {
+                if session { stop(); return }
+                paused = true
+                message = "处理速度较慢，录音已暂停。可稍后继续。"
+            }
+            if elapsed >= (session ? 120 : 1800) { stop(); return }
+            if meter.buffered >= 28_000 && previewTask == nil { updatePreview() }
+        }
+    }
+
+    func togglePause() {
+        guard phase == .recording && !session else { return }
+        if paused && mic.meter().buffered >= 30 * 16000 { return }
+        paused.toggle()
+        mic.pause(paused)
+        message = paused ? "录音已暂停，麦克风仍占用。暂停期间不处理输入。" : ""
+    }
+
+    private func updatePreview() {
+        guard let stream else { return }
+        let chunk = mic.drain()
+        let id = current
+        previewTask = Task {
+            defer { if current == id { previewTask = nil } }
+            do {
+                try Task.checkCancellation()
+                let result = try await stream.feed(chunk, final: false)
+                guard current == id, phase == .recording, let result else { return }
+                #if os(iOS)
+                if session { channel.preview(result); return }
+                #endif
+                preview = result
+            } catch {
+                guard current == id && phase == .recording else { return }
+                _ = mic.end()
+                releaseAudio()
+                fail(error, id)
+            }
         }
     }
 
@@ -323,6 +380,12 @@ final class Studio: ObservableObject {
         current = UUID()
         pending?.cancel()
         pending = nil
+        previewTask?.cancel()
+        previewTask = nil
+        stream?.cancel()
+        stream = nil
+        preview = ""
+        paused = false
         _ = mic.end()
         releaseAudio()
         target = .draft
@@ -344,7 +407,10 @@ final class Studio: ObservableObject {
     }
 
     func stop() {
-        guard phase == .recording else { return }
+        guard phase == .recording, let stream else { return }
+        elapsed = mic.meter().elapsed
+        let lastPreview = previewTask
+        paused = false
         let audio = mic.end()
         releaseAudio()
         let id = current
@@ -361,9 +427,14 @@ final class Studio: ObservableObject {
         #endif
         pending = Task {
             do {
-                guard audio.count >= 3200 else { throw Failure("录音太短") }
-                let raw = try await Task.detached(priority: .userInitiated) { try config.recognize(audio) }.value
+                await lastPreview?.value
+                try Task.checkCancellation()
+                guard elapsed >= 0.2 else { stream.cancel(); throw Failure("录音太短") }
+                guard let raw = try await stream.feed(audio, final: true), !raw.isEmpty else {
+                    throw Failure("没有可用转录")
+                }
                 guard id == current else { return }
+                preview = ""
                 var instructions = config
                 var source = raw
                 var expand = false
@@ -488,6 +559,9 @@ final class Studio: ObservableObject {
     }
 
     private func finish() {
+        stream = nil
+        preview = ""
+        paused = false
         #if os(macOS)
         indicator.hide()
         #endif

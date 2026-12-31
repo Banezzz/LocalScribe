@@ -50,7 +50,7 @@ struct PersonalRules: Codable {
 }
 
 enum ModelCache {
-    private static let queue = DispatchQueue(label: "org.localscribe.cache", qos: .utility)
+    static let queue = DispatchQueue(label: "org.localscribe.speech", qos: .userInitiated)
     #if os(macOS)
     static let initial = true
     #else

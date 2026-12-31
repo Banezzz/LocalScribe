@@ -86,13 +86,6 @@ struct Recipe {
         return value
     }
 
-    func recognize(_ samples: [Float]) throws -> String {
-        try samples.withUnsafeBufferPointer { audio in
-            try Self.native { ls_transcribe(ModelKind.speech.file.path, audio.baseAddress, Int32(audio.count),
-                                           language, Int32(mode), dictionary, $0) }
-        }
-    }
-
     func expansion(_ text: String) throws -> String? {
         var address: UnsafeMutablePointer<CChar>?
         let status = ls_snippet(dictionary, text, &address)
