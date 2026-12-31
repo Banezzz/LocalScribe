@@ -1,0 +1,100 @@
+using Microsoft.Win32;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace LocalScribe;
+
+public partial class MainWindow
+{
+    private SpeechModels speech = new();
+    private SpeechProfile Profile => (SpeechProfile)SpeechPicker.SelectedIndex;
+
+    private void RestoreSpeech(Preferences prefs)
+    {
+        static string Local(string path) => Native.IsSpeech(path) ? path : "";
+        speech = new SpeechModels(Local(prefs.SpeechModel), Local(prefs.XModel), Local(prefs.SmallVerifier),
+            Local(prefs.LargeVerifier), prefs.XKind);
+        if (Enum.IsDefined(prefs.Profile)) SpeechPicker.SelectedIndex = (int)prefs.Profile;
+    }
+
+    private SpeechInput SelectedInput()
+    {
+        var language = (string)((ComboBoxItem)LanguagePicker.SelectedItem).Tag;
+        var input = speech.Select(Profile, language, ModePicker.SelectedIndex);
+        if (!Native.IsSpeech(input.Model))
+            throw new InvalidDataException(input.UsesX ? "X-ASR 文件不可用，请重新导入。" : "经典模型不可用，请重新导入。");
+        if (input.Verifies && !Native.IsSpeech(input.Verifier))
+            throw new InvalidDataException("校对文件不可用，请重新导入，或主动选择极速模式。");
+        return input;
+    }
+
+    private void RefreshSpeech()
+    {
+        static string Label(string path) => string.IsNullOrEmpty(path) ? "未导入" : Path.GetFileName(path);
+        string xName = speech.PreviewKind switch { 3 => "X 160 ms", 4 => "X 480 ms", _ => "X-ASR" };
+        SlotsLabel.Text = $"经典　{Label(speech.Classic)}\n{xName}　{Label(speech.Preview)}\n" +
+            $"Qwen3-ASR 0.6B　{Label(speech.Small)}\nQwen3-ASR 1.7B　{Label(speech.Large)}";
+        try
+        {
+            var input = SelectedInput();
+            ModelLabel.Text = Profile switch
+            {
+                SpeechProfile.Fast => $"{xName} · 仅实时识别",
+                SpeechProfile.Balanced => $"{xName} + Qwen3-ASR 0.6B · 约 1 GB",
+                SpeechProfile.Accurate => $"{xName} + Qwen3-ASR 1.7B · 约 2.4 GB",
+                _ => Label(input.Model)
+            };
+            if (stage == Stage.Ready) StateLabel.Text = "准备就绪";
+        }
+        catch (InvalidDataException ex)
+        {
+            ModelLabel.Text = ex.Message;
+            if (stage == Stage.Ready) StateLabel.Text = "请检查听写设置";
+        }
+        ModelLabel.ToolTip = ModelLabel.Text;
+    }
+
+    private async void ImportSpeech(object sender, RoutedEventArgs e)
+    {
+        if (stage != Stage.Ready) return;
+        var dialog = new OpenFileDialog
+        {
+            Filter = "本机语音模型|*.bin;*.lsasr",
+            Multiselect = true, CheckFileExists = true, AddToRecent = false
+        };
+        if (dialog.ShowDialog(this) != true || stage != Stage.Ready) return;
+
+        string[] paths = dialog.FileNames;
+        using var request = new CancellationTokenSource();
+        activeRequest = request;
+        SetStage(Stage.Checking, "校验本机语音模型", "只读取本机文件，请稍候。");
+        try
+        {
+            var next = speech;
+            var changed = new HashSet<SpeechSlot>();
+            foreach (var path in paths)
+            {
+                Message.Text = $"校验 {changed.Count + 1} / {paths.Length} · {Path.GetFileName(path)}";
+                int kind = await Task.Run(() => Native.PackageKind(path, true), request.Token);
+                request.Token.ThrowIfCancellationRequested();
+                if (!changed.Add(SpeechModels.Slot(kind)))
+                    throw new InvalidDataException("同一种模型一次只能选一个。X-ASR 160 ms 和 480 ms 请选择其一。");
+                next = next.Import(kind, path);
+            }
+
+            // Commit a batch only once all requested packages have passed verification.
+            speech = next;
+            if (Profile == SpeechProfile.Classic && speech.Classic.Length == 0 && changed.Contains(SpeechSlot.Preview))
+                SpeechPicker.SelectedIndex = (int)SpeechProfile.Fast;
+            SetStage(Stage.Ready, "已导入", $"已校验 {paths.Length} 个文件。可在「听写」下拉框切换档位。");
+            RefreshSpeech();
+        }
+        catch (Exception ex)
+        {
+            SetStage(Stage.Ready, cancelled ? "已取消" : "导入失败", cancelled ? "原模型配置不变。"
+                : ex is InvalidDataException ? ex.Message : "请检查文件和本机引擎版本。原模型配置不变。");
+        }
+        finally { activeRequest = null; }
+    }
+}

@@ -34,7 +34,15 @@
     </Border>
     <StackPanel DockPanel.Dock="Top" x:Name="Setup" Margin="0,14,0,14">
       <DockPanel>
-        <Button Content="选择语音模型" DockPanel.Dock="Right" Click="ChooseWhisper" />
+        <Button Content="导入语音模型" DockPanel.Dock="Right" Click="ImportSpeech" />
+        <TextBlock Text="听写" DockPanel.Dock="Left" VerticalAlignment="Center" />
+        <ComboBox x:Name="SpeechPicker" DockPanel.Dock="Left" SelectedIndex="0" Width="115"
+            AutomationProperties.Name="听写档位">
+          <ComboBoxItem>经典</ComboBoxItem>
+          <ComboBoxItem>极速</ComboBoxItem>
+          <ComboBoxItem>均衡</ComboBoxItem>
+          <ComboBoxItem>精准</ComboBoxItem>
+        </ComboBox>
         <TextBlock x:Name="ModelLabel" Text="请到「模型中心」下载，或打开本地 .bin 或 .lsasr" TextTrimming="CharacterEllipsis"
             VerticalAlignment="Center" Margin="0,0,12,0" />
       </DockPanel>
@@ -97,7 +105,12 @@
     <TabControl x:Name="Tabs" BorderBrush="#CDDAD9" Padding="12">
       <TabItem Header="听写">
         <DockPanel>
-          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" x:Name="SpeechOptions" Visibility="Collapsed">
+            <Button x:Name="UseFinal" Content="选校对稿" Click="SelectSpeech" DockPanel.Dock="Right" Padding="10,4" Margin="6,0,0,0" />
+            <Button x:Name="UseInitial" Content="选原稿" Click="SelectSpeech" DockPanel.Dock="Right" Padding="10,4" />
+            <TextBlock Text="请核对后选择一稿。选择只更新此页。" VerticalAlignment="Center" TextWrapping="Wrap" />
+          </DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" x:Name="DraftActions">
             <Button x:Name="RetryButton" Content="用原文重试" IsEnabled="False" Click="Retry"
                 DockPanel.Dock="Right" Padding="10,4" Margin="6,0,0,0" />
             <Button Content="恢复原文" x:Name="RestoreButton" DockPanel.Dock="Right" Click="Restore"
@@ -115,12 +128,12 @@
               <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <DockPanel x:Name="OriginalView" Visibility="Collapsed" Margin="0,0,8,0">
-              <TextBlock DockPanel.Dock="Top" Text="转录原文" Margin="0,0,0,4" Foreground="{StaticResource Muted}" />
+              <TextBlock x:Name="OriginalCaption" DockPanel.Dock="Top" Text="转录原文" Margin="0,0,0,4" Foreground="{StaticResource Muted}" />
               <TextBox x:Name="OriginalText" IsReadOnly="True" AcceptsReturn="True"
                   FontSize="16" AutomationProperties.Name="转录原文" />
             </DockPanel>
             <DockPanel Grid.Column="1">
-              <TextBlock DockPanel.Dock="Top" Text="可编辑结果" Margin="0,0,0,4" Foreground="{StaticResource Muted}" />
+              <TextBlock x:Name="ResultCaption" DockPanel.Dock="Top" Text="可编辑结果" Margin="0,0,0,4" Foreground="{StaticResource Muted}" />
               <TextBox x:Name="Editor" AcceptsReturn="True" FontSize="16" AutomationProperties.Name="听写结果" />
             </DockPanel>
           </Grid>
@@ -129,10 +142,17 @@
       <TabItem Header="模型中心">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Margin="0,0,8,0">
-            <TextBlock Text="Whisper 负责听写，Qwen 负责本机编辑。可分别选择一个。"
-                TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,8" />
+            <TextBlock Text="本机听写模型" FontWeight="SemiBold" Margin="0,0,0,6" />
+            <TextBlock x:Name="SlotsLabel" TextWrapping="Wrap" Margin="0,0,0,8" />
+            <TextBlock TextWrapping="Wrap" Margin="0,0,0,6"
+                Text="极速只用 X-ASR。均衡、精准在停止后分别用 Qwen3-ASR 0.6B、1.7B 校对。两档权重约 1 GB、2.4 GB，运行需要额外内存。X-ASR 支持自动识别、中英文，不支持直接译英。" />
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,4"
-                Text="SenseVoice 和 Paraformer 可用以下命令下载打包，在「选择语音模型」中打开 .lsasr，按文件内容识别。" />
+                Text="在项目根目录运行下列命令，导入生成的 .lsasr 文件（可多选）。X-ASR 默认示例为 160 ms，改用 480 ms 时只替换 X 模型。文字编辑模型单独配置。" />
+            <TextBox IsReadOnly="True" Margin="0,0,0,10" FontFamily="Consolas"
+                Text="python3 models/download.py x-asr-160 qwen3-asr-0.6b qwen3-asr-1.7b&#10;python3 models/download.py x-asr-480" />
+            <TextBlock Text="经典听写与 GGUF 文字编辑" FontWeight="SemiBold" Margin="0,0,0,6" />
+            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,4"
+                Text="SenseVoice 和 Paraformer 可用以下命令下载打包，在「导入语音模型」中打开 .lsasr，按文件内容识别。" />
             <TextBox IsReadOnly="True" Margin="0,0,0,10" FontFamily="Consolas"
                 Text="python3 models/download.py sensevoice-int8&#10;python3 models/download.py paraformer-int8" />
             <ComboBox x:Name="CatalogPicker" DisplayMemberPath="Label" MaxDropDownHeight="320"
@@ -169,7 +189,7 @@
                 TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
           </DockPanel>
           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-            <Button Content="生成草稿" DockPanel.Dock="Right" Click="Rewrite" Margin="8,0,0,0" />
+            <Button x:Name="ManualDraft" Content="生成草稿" DockPanel.Dock="Right" Click="Rewrite" Margin="8,0,0,0" />
             <TextBox x:Name="Instruction" Text="保留原意，改写为简洁自然的中文。" MaxHeight="70" AutomationProperties.Name="写作指令" />
           </DockPanel>
           <TextBox x:Name="Draft" AcceptsReturn="True" AutomationProperties.Name="草稿" />

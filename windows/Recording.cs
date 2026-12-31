@@ -16,13 +16,15 @@ internal sealed class Recording
     private volatile string preview = "";
     public string Preview => preview;
     public float Level => level;
-    public Task<string> Result { get; }
+    public Task<SpeechResult> Result { get; }
+    public bool Verifies { get; }
     public bool ShouldStop => Result.IsCompleted || Volatile.Read(ref failed) != 0
         || Volatile.Read(ref captured) >= Limit;
 
-    internal Recording(string model, string language, int mode, string terms, bool gpu)
+    internal Recording(SpeechInput input, string terms, bool gpu)
     {
-        Result = Task.Factory.StartNew(() => Decode(model, language, mode, terms, gpu),
+        Verifies = input.Verifies;
+        Result = Task.Factory.StartNew(() => Decode(input, terms, gpu),
             CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         // Startup errors can orphan the task before RecordingStopped runs.
         _ = Result.ContinueWith(task => { _ = task.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
@@ -53,16 +55,16 @@ internal sealed class Recording
     public void Finish() => queue.CompleteAdding();
     public void Cancel() => cancellation.Cancel();
 
-    private string Decode(string model, string language, int mode, string terms, bool gpu)
+    private SpeechResult Decode(SpeechInput input, string terms, bool gpu)
     {
         var token = cancellation.Token;
-        var buffer = new float[30 * Rate];
+        var buffer = new float[input.FrameSamples];
         int used = 0;
         nint stream = 0;
         try
         {
             token.ThrowIfCancellationRequested();
-            stream = Native.Open(model, language, mode, terms, gpu);
+            stream = Native.Open(input, terms, gpu);
             foreach (var block in queue.GetConsumingEnumerable(token))
             {
                 token.ThrowIfCancellationRequested();
@@ -74,9 +76,10 @@ internal sealed class Recording
                     Array.Copy(block, offset, buffer, used, take);
                     used += take;
                     offset += take;
-                    if (used == buffer.Length || (used >= 2 * Rate && queue.Count == 0))
+                    if (used == buffer.Length || (!input.UsesX && used >= 2 * Rate && queue.Count == 0))
                     {
                         var update = Native.Feed(stream, buffer, used, false);
+                        token.ThrowIfCancellationRequested();
                         if (update != null) preview = update;
                         Array.Clear(buffer, 0, used);
                         used = 0;
@@ -86,8 +89,11 @@ internal sealed class Recording
             }
             token.ThrowIfCancellationRequested();
             if (Volatile.Read(ref failed) != 0) throw new InvalidDataException("录音缓冲区已满。");
-            return Native.Feed(stream, buffer, used, true)
+            string final = Native.Feed(stream, buffer, used, true)
                 ?? throw new InvalidDataException("未收到最终转录。");
+            var result = Native.Inspect(stream, final);
+            token.ThrowIfCancellationRequested();
+            return result;
         }
         finally
         {

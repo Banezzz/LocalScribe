@@ -9,6 +9,20 @@ internal static class Native
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern int ls_package_kind([MarshalAs(UnmanagedType.LPUTF8Str)] string file, int verify);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern int ls_stream_open_dual([MarshalAs(UnmanagedType.LPUTF8Str)] string preview,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string verifier, [MarshalAs(UnmanagedType.LPUTF8Str)] string language,
+        int mode, [MarshalAs(UnmanagedType.LPUTF8Str)] string dictionary, out nint state);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern int ls_stream_review(nint stream, out nint original);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     private static extern int ls_seal([MarshalAs(UnmanagedType.LPUTF8Str)] string password,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string terms, [MarshalAs(UnmanagedType.LPUTF8Str)] string style, out nint cipher);
 
@@ -164,13 +178,30 @@ internal static class Native
 
     public static bool IsSpeech(string path) => IsLocal(path, ".bin") || IsLocal(path, ".lsasr");
 
-    public static nint Open(string model, string language, int mode, string terms, bool gpu)
+    public static int PackageKind(string path, bool verify)
     {
-        if (!IsSpeech(model)) throw new InvalidDataException("请选择本机的 .bin 或 .lsasr 模型文件。");
+        if (!IsSpeech(path)) throw new InvalidDataException("模型不可用，请重新选择本机 .bin 或 .lsasr 文件。");
+        int kind = ls_package_kind(path, verify ? 1 : 0);
+        if (kind < 0 || kind > 6) throw new InvalidDataException("模型不受支持或文件校验失败。");
+        return kind;
+    }
+
+    public static nint Open(SpeechInput input, string terms, bool gpu)
+    {
+        // Recheck the selected slot headers after restoring paths or replacing a file.
+        var primary = SpeechModels.Slot(PackageKind(input.Model, false));
+        if (primary != (input.UsesX ? SpeechSlot.Preview : SpeechSlot.Classic))
+            throw new InvalidDataException("语音模型类型已变化，请重新导入。");
+        if (input.Verifies && SpeechModels.Slot(PackageKind(input.Verifier, false)) !=
+            (input.Profile == SpeechProfile.Balanced ? SpeechSlot.Small : SpeechSlot.Large))
+            throw new InvalidDataException("校对模型类型已变化，请重新导入。");
         if (ls_cache_directory(LocalSettings.ModelCache()) != 0)
             throw new InvalidDataException("无法打开本机模型缓存目录。");
         ls_set_acceleration(gpu ? 1 : 0);
-        int status = ls_stream_open(model, language, mode, terms, out var state);
+        nint state;
+        int status = input.UsesX
+            ? ls_stream_open_dual(input.Model, input.Verifier, input.Language, input.Mode, terms, out state)
+            : ls_stream_open(input.Model, input.Language, input.Mode, terms, out state);
         if (status != 0 || state == 0)
         {
             if (state != 0) ls_stream_close(state);
@@ -190,6 +221,16 @@ internal static class Native
         return status == 0 && !final && output == 0 ? null : Check(status, output);
     }
 
+    public static SpeechResult Inspect(nint stream, string final)
+    {
+        int flags = ls_stream_review(stream, out var initial);
+        try
+        {
+            return new SpeechResult(final, Marshal.PtrToStringUTF8(initial) ?? "", flags);
+        }
+        finally { if (initial != 0) ls_free(initial); }
+    }
+
     public static void Close(nint stream) => ls_stream_close(stream);
 
     public static string? Snippet(string dictionary, string transcript)
@@ -204,13 +245,18 @@ internal static class Native
     {
         if (candidate.Contains('\0')) return "无效字符";
         int flags = ls_review(source, candidate);
-        if (flags == 0) return null;
+        return flags == 0 ? null : DescribeChanges(flags);
+    }
+
+    public static string DescribeChanges(int flags)
+    {
         List<string> reasons = [];
         if ((flags & 1) != 0) reasons.Add("数字、时间或金额");
         if ((flags & 2) != 0) reasons.Add("否定或方向词");
         if ((flags & 4) != 0) reasons.Add("链接或邮箱");
         if ((flags & 8) != 0) reasons.Add("空内容");
-        if ((flags & ~15) != 0) reasons.Add("其他变化");
+        if ((flags & 16) != 0) reasons.Add("校对未完成，已保留 X-ASR 原稿");
+        if ((flags & ~31) != 0) reasons.Add("其他变化");
         return string.Join(" / ", reasons);
     }
 

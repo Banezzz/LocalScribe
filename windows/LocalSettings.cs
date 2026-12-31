@@ -6,7 +6,9 @@ namespace LocalScribe;
 // Keep these allowlists independent. No endpoint, credentials, instruction,
 // recording, result, external application identity or consent belongs here.
 internal sealed record Preferences(string Language, int Mode, int Preset, string SpeechModel,
-    string EditorModel, bool UseLocalEditor, bool KeepWarm, bool Gpu = false, string[]? Shortcuts = null, bool CheckReleases = false);
+    string EditorModel, bool UseLocalEditor, bool KeepWarm, bool Gpu = false, string[]? Shortcuts = null, bool CheckReleases = false,
+    string XModel = "", int XKind = 0, string SmallVerifier = "", string LargeVerifier = "",
+    SpeechProfile Profile = SpeechProfile.Classic);
 internal sealed record Vocabulary(string Terms, string Rules, string Style = "");
 
 internal static class LocalSettings
