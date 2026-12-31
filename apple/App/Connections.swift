@@ -174,14 +174,16 @@ final class ReleaseMonitor: ObservableObject {
                 let (data, response) = try await Remote.requestData(URLRequest(url: url), limit: 2_097_152)
                 guard response.statusCode == 200 else { throw Failure("GitHub 暂不可用") }
                 let items = try JSONDecoder().decode([Release].self, from: data)
-                let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.0"
-                let latest = items.first {
-                    let tag = $0.tag_name
-                    let base = String(tag.drop(while: { $0 == "v" }).prefix(while: { $0 != "-" }))
-                    return !$0.draft && base.range(of: #"^\d+\.\d+\.\d+$"#, options: .regularExpression) != nil
-                        && base.compare(current, options: .numeric) == .orderedDescending
-                }
-                if !Task.isCancelled { note = latest.map { "发现新版本 " + $0.tag_name } ?? "未发现更新" }
+                let info = Bundle.main.infoDictionary
+                let currentTag = (info?["LSReleaseVersion"] ?? info?["CFBundleShortVersionString"]) as? String
+                guard let current = ReleaseVersion(currentTag ?? "") else { throw Failure("版本信息无效") }
+                let latest = items.compactMap { release -> (String, ReleaseVersion)? in
+                    guard !release.draft, let version = ReleaseVersion(release.tag_name), version > current else {
+                        return nil
+                    }
+                    return (release.tag_name, version)
+                }.max { $0.1 < $1.1 }
+                if !Task.isCancelled { note = latest.map { "发现新版本 " + $0.0 } ?? "未发现更新" }
             } catch {
                 if !Task.isCancelled { note = "无法检查版本，请稍后重试" }
             }
