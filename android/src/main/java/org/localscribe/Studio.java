@@ -156,13 +156,13 @@ public final class Studio extends Activity implements Session.Display {
             public void onTextChanged(CharSequence value, int a, int b, int c) {}
         });
         keyboardTest = page.add(new Design(this, 14, -1), 12);
-        keyboardTest.title("试用语音键盘", 18);
+        keyboardTest.title("试用输入法", 18);
         keyboardState = keyboardTest.title("", 14);
         testField = keyboardTest.field("在这里试输入，文字仅留在本页", 2);
         testField.setMaxLines(5);
         // Ordinary, non-sensitive test input. Private fields keep the stronger IME hint.
         testField.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NONE);
-        testField.setHint("在此试输非敏感内容，切换到 LocalScribe 后点麦克风");
+        testField.setHint("在这里试试拼音、英文或听写，请勿输入敏感内容");
         row = keyboardTest.row();
         keyboardButton = keyboardTest.button(row, "启用键盘", false, this::openKeyboard);
         keyboardTest.button(row, "清空试写", false, () -> testField.setText(""));
@@ -739,8 +739,8 @@ public final class Studio extends Activity implements Session.Display {
 
     private void refreshAccess() {
         boolean enabled = keyboardEnabled();
-        keyboardState.setText(enabled ? "已启用。点下方切换键盘，在试写框内体验两次点按输入。"
-                : "可选。先在系统里启用 LocalScribe，再回到这里切换键盘。");
+        keyboardState.setText(enabled ? "试着输入 nihao，点空格选词。工具栏可切换九键或开始听写。"
+                : "在系统里启用 LocalScribe，再回到这里切换键盘。打字无需模型或麦克风。");
         keyboardButton.setText(enabled ? "切换键盘" : "启用键盘");
     }
 

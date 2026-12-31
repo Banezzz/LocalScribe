@@ -1,0 +1,436 @@
+ni	你	600000
+wo	我	710000
+ta	他	410000
+ta	她	363000
+ta	它	200000
+hao	好	416000
+men	们	200000
+ma	吗	301000
+mei	没	270000
+le	了	900000
+zai	在	856000
+de	的	1310000
+shi	是	1150000
+shi	时	320000
+shi	十	302000
+da	大	288000
+da	打	200000
+bu	不	761000
+hai	还	245000
+ya	呀	92000
+ne	呢	195000
+jiao	叫	170000
+dou	都	298000
+gan	干	100000
+dui	对	326000
+ai	爱	221000
+yao	要	433000
+xiang	想	335000
+en	嗯	180000
+ba	吧	211000
+ge	个	270000
+lai	来	280000
+qu	去	350000
+shuo	说	413000
+ting	听	160000
+hui	会	385000
+nv	女	105000
+lv	绿	68000
+lv	吕	85000
+lv	旅	57000
+lv	率	42000
+lv	律	39000
+lv	铝	36000
+lv	驴	30000
+lv	履	22000
+ni hao	你好	350000
+nin hao	您好	90000
+ni hao ma	你好吗	112000
+ni men hao	你们好	72000
+da jia hao	大家好	105000
+zao shang hao	早上好	60000
+zao an	早安	42000
+wan an	晚安	56000
+wan shang hao	晚上好	38000
+ni zai ma	你在吗	71000
+zai ma	在吗	105000
+zai jian	再见	54000
+xie xie	谢谢	170000
+xie xie ni	谢谢你	105000
+bu ke qi	不客气	81000
+bu hao yi si	不好意思	72000
+dui bu qi	对不起	72000
+mei guan xi	没关系	60000
+hao de	好的	165000
+hao a	好啊	55000
+hao ba	好吧	80000
+ke yi	可以	260000
+ke yi ma	可以吗	62000
+bu yong	不用	80000
+bu yao	不要	130000
+mei you	没有	260000
+mei wen ti	没问题	82000
+bu shi	不是	180000
+shi de	是的	142000
+wo ai ni	我爱你	90000
+wo men	我们	260000
+wo de	我的	175000
+wo shi	我是	145000
+wo xiang	我想	118000
+wo yao	我要	112000
+wo zai	我在	120000
+wo zhi dao	我知道	97000
+bu zhi dao	不知道	116000
+wo jue de	我觉得	107000
+wo men de	我们的	98000
+ni de	你的	150000
+ni men	你们	103000
+zen me	怎么	140000
+zen me yang	怎么样	87000
+shen me	什么	201000
+shen me shi hou	什么时候	93000
+wei shen me	为什么	102000
+zhe ge	这个	170000
+na ge	那个	89000
+na ge	哪个	86000
+yi xia	一下	100000
+yi hui er	一会儿	63000
+yi qi	一起	102000
+yi jing	已经	128000
+yi ge	一个	205000
+deng yi xia	等一下	64000
+deng yi hui	等一会	28000
+deng wo	等我	37000
+ma shang	马上	65000
+shou dao	收到	89000
+jin tian	今天	185000
+ming tian	明天	137000
+zuo tian	昨天	86000
+hou tian	后天	50000
+xian zai	现在	159000
+shang wu	上午	69000
+xia wu	下午	85000
+wan shang	晚上	93000
+ming tian jian	明天见	33000
+shi jian	时间	108000
+kai hui	开会	64000
+hui yi	会议	56000
+kai shi	开始	87000
+jie shu	结束	53000
+san dian	三点	36000
+liang dian	两点	32000
+wu dian	五点	29000
+dian ban	点半	27000
+xing qi	星期	53000
+xing qi yi	星期一	27000
+xing qi tian	星期天	21000
+zhou yi	周一	35000
+zhou er	周二	32000
+zhou san	周三	33000
+zhou si	周四	30000
+zhou wu	周五	36000
+zhou mo	周末	55000
+xia zhou	下周	59000
+jin nian	今年	56000
+ming nian	明年	59000
+xin nian	新年	47000
+kuai le	快乐	59000
+xin nian kuai le	新年快乐	69000
+sheng ri kuai le	生日快乐	62000
+gong zuo	工作	95000
+sheng huo	生活	75000
+shi jie	世界	116000
+zhong guo	中国	230000
+zhong wen	中文	134000
+ying wen	英文	79000
+han zi	汉字	44000
+pin yin	拼音	40000
+shu ru	输入	51000
+shu ru fa	输入法	52000
+jian pan	键盘	36000
+jiu gong ge	九宫格	18000
+shou ji	手机	101000
+dian nao	电脑	74000
+yu yin	语音	40000
+yu yin shu ru	语音输入	17000
+ting xie	听写	17000
+zhuan lu	转录	21000
+sheng wen	声纹	15000
+mo xing	模型	65000
+zi dong	自动	55000
+jian ti	简体	27000
+fan ti	繁体	26000
+zai na li	在哪里	30000
+na li	哪里	56000
+bei jing	北京	134000
+shang hai	上海	120000
+shen zhen	深圳	93000
+guang zhou	广州	99000
+xi an	西安	85000
+xi an	西岸	11000
+xian	先	177000
+xian	线	93000
+xian	现	85000
+chong qing	重庆	80000
+chong fu	重复	37000
+chong xin	重新	55000
+zhong yao	重要	59000
+zhong liang	重量	21000
+yin hang	银行	55000
+hang ye	行业	52000
+hang qing	行情	41000
+xing zou	行走	4400
+yin yue	音乐	47000
+kuai di	快递	32000
+di tu	地图	33000
+di zhi	地址	38000
+de dao	得到	37000
+chang sha	长沙	22000
+chang cheng	长城	26000
+zhang da	长大	34000
+zhang hu	账户	36000
+zhang hao	账号	61000
+gong si	公司	89000
+peng you	朋友	73000
+chi fan	吃饭	41000
+he shui	喝水	29000
+nv hai	女孩	56000
+lv xing	旅行	46000
+lv se	绿色	37000
+xue xi	学习	61000
+shi yong	使用	83000
+ruan jian	软件	48000
+xia zai	下载	42000
+an zhuang	安装	39000
+an zhuo	安卓	38000
+geng xin	更新	42000
+you xi	游戏	69000
+wei xin	微信	80000
+xin xi	信息	75000
+fa song	发送	53000
+zhi chi	支持	57000
+kai fa	开发	61000
+dai ma	代码	43000
+xiang mu	项目	72000
+shu ju	数据	88000
+shu ju ku	数据库	27000
+mo ni qi	模拟器	12000
+fu wu qi	服务器	37000
+jie kou	接口	45000
+ce shi	测试	72000
+kai yuan	开源	36000
+bu shu	部署	27000
+yin si	隐私	32000
+ben di	本地	42000
+li xian	离线	26000
+ren gong zhi neng	人工智能	43000
+liang hua	量化	23000
+bo dong lv	波动率	19000
+jiao yi	交易	51000
+jia ge	价格	54000
+shi chang	市场	65000
+zi jin	资金	34000
+zi jin fei lv	资金费率	18000
+chi cang	持仓	20000
+chi cang liang	持仓量	17000
+jia cang	加仓	13000
+jian cang	减仓	13000
+mai ru	买入	33000
+mai chu	卖出	31000
+bi te bi	比特币	31000
+yi tai fang	以太坊	17000
+qi quan	期权	21000
+feng xian	风险	49000
+que ren	确认	69000
+qing wen	请问	40000
+qing bang wo	请帮我	39000
+bang wo	帮我	42000
+chu li	处理	58000
+yi hui	一会	31000
+wo men jian	我们见	3100
+ni hao shi jie	你好世界	26000
+zhong hua ren min gong he guo	中华人民共和国	45000
+en	GitHub	18000
+en	LocalScribe	20000
+en	Android	14500
+en	iOS	10500
+en	API	28000
+en	WiFi	14000
+en	Whisper	9500
+en	Bitcoin	12000
+en	Ethereum	7000
+en	JavaScript	9000
+en	Python	17000
+en	I'm	100000
+en	can't	95000
+en	don't	100000
+en	I'll	76000
+en	I've	65000
+en	let's	55000
+en	it's	54000
+en	that's	51000
+en	you're	38000
+en	won't	26000
+en	didn't	25000
+en	hello	120000
+en	helpful	48000
+en	welcome	82000
+en	thanks	103000
+en	tomorrow	67000
+en	meeting	55000
+en	world	85000
+en	keyboard	23000
+en	voice	21000
+en	message	39000
+en	typing	14000
+en	please	74000
+en	sorry	46000
+en	OK	130000
+tian qi	天气	76000
+hen hao	很好	60000
+cha	查	38000
+cha yi xia	查一下	24000
+kan yi xia	看一下	40000
+kan kan	看看	42000
+xiu gai	修改	47000
+gai yi xia	改一下	17000
+xiang xi	详细	33000
+zi liao	资料	39000
+fa gei	发给	29000
+fa gei wo	发给我	19000
+xiang mu jin du	项目进度	6000
+fa xiao xi	发消息	19000
+bang mang	帮忙	39000
+gong zuo ri	工作日	16000
+mei shi	没事	52000
+you kong	有空	45000
+hai you	还有	100000
+hai shi	还是	120000
+hai mei	还没	47000
+hai yao	还要	62000
+hai xu yao	还需要	34000
+huan qian	还钱	15000
+bu xing	不行	49000
+xing	行	120000
+hang	行	57000
+yin hang ka	银行卡	32000
+fu kuan	付款	26000
+zhuan zhang	转账	38000
+kuai dian	快点	29000
+yi dian	一点	44000
+liu dian	六点	29000
+qi dian	七点	22000
+ba dian	八点	24000
+jiu dian	九点	22000
+shi dian	十点	22000
+yi xiao shi	一小时	19000
+xia ban	下班	36000
+shang ban	上班	37000
+jin tian wan shang	今天晚上	32000
+ming tian shang wu	明天上午	23000
+ming tian xia wu	明天下午	28000
+ke neng	可能	90000
+wo xi huan	我喜欢	45000
+dong xi	东西	58000
+shi shen me	是什么	59000
+wo hai	我还	52000
+zhe shi	这是	85000
+gei wo	给我	49000
+shou ji hao	手机号	29000
+dian hua	电话	46000
+xiao xi	消息	75000
+lian xi	联系	50000
+man yi	满意	32000
+shang pin	商品	43000
+wang zhan	网站	51000
+wang luo	网络	56000
+gong neng	功能	59000
+shi bai	失败	38000
+wen jian	文件	47000
+zi dong hua	自动化	32000
+gong ju	工具	43000
+shi jian chuo	时间戳	7600
+zi fu chuan	字符串	26000
+cheng xu	程序	31000
+zhong guo ren	中国人	65000
+zhong guo yin hang	中国银行	33000
+jin tian jian	今天见	8000
+xian sheng	先生	53000
+dan shi	但是	87000
+yi hou	以后	64000
+yao bu	要不	35000
+jie guo	结果	70000
+ri qi	日期	23000
+zi mu	字母	21000
+jiu jian	九键	14000
+quan pin	全拼	14000
+ying yu	英语	30000
+zhong ying wen	中英文	18000
+biao qing	表情	28000
+xiao shi	小时	36000
+shang ci	上次	35000
+xia ci	下次	36000
+xi wang	希望	68000
+shou er	首尔	18000
+zhong guo de	中国的	46000
+jian dan	简单	58000
+na me	那么	67000
+fen zhong	分钟	40000
+qu xiao	取消	33000
+che xiao	撤销	23000
+wu fa	无法	47000
+shou ru	收入	27000
+jian cha	检查	43000
+huo bi	货币	35000
+zai xian	在线	41000
+biao dian	标点	19000
+fa bu	发布	38000
+deng lu	登录	28000
+zhu ce	注册	19000
+kai qi	开启	24000
+guan bi	关闭	24000
+shang xian	上线	27000
+zhu yi	注意	45000
+ma fan	麻烦	31000
+zhen de	真的	81000
+ta men	他们	126000
+wo men yi qi	我们一起	29000
+zhen hao	真好	18000
+yue ding	约定	19000
+shuo hua	说话	33000
+ke yi de	可以的	36000
+mei you wen ti	没有问题	38000
+en	we'll	40000
+en	isn't	38000
+en	aren't	34000
+en	couldn't	22000
+en	wouldn't	21000
+en	shouldn't	18000
+en	there's	17000
+en	we've	18000
+en	they're	18000
+en	you'd	20000
+en	you'll	17000
+en	hey	50000
+en	settings	33000
+en	commit	28000
+en	pull	24000
+en	release	32000
+en	user	40000
+en	trade	26000
+en	price	32000
+en	market	45000
+en	test	40000
+en	good	100000
+en	morning	68000
+en	afternoon	53000
+en	today	104000
+en	hi	110000
+en	model	53000
+en	phone	48000
+en	input	47000
+en	code	45000
+en	audio	42000
+en	transcription	15000
+en	English	39000
+en	Chinese	34000

@@ -178,7 +178,11 @@ final class ReleaseMonitor: ObservableObject {
                 let currentTag = (info?["LSReleaseVersion"] ?? info?["CFBundleShortVersionString"]) as? String
                 guard let current = ReleaseVersion(currentTag ?? "") else { throw Failure("版本信息无效") }
                 let latest = items.compactMap { release -> (String, ReleaseVersion)? in
-                    guard !release.draft, let version = ReleaseVersion(release.tag_name), version > current else {
+                    var tag = release.tag_name
+                    #if os(iOS)
+                    if tag.hasPrefix("mobile-v") { tag.removeFirst("mobile-".count) }
+                    #endif
+                    guard !release.draft, let version = ReleaseVersion(tag), version > current else {
                         return nil
                     }
                     return (release.tag_name, version)

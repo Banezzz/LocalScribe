@@ -22,9 +22,6 @@ final class KeyboardViewController: UIInputViewController {
     private let preview = UITextView()
     private let accept = UIButton(type: .system)
     private let keep = UIButton(type: .system)
-    private var letterRows: [UIStackView] = []
-    private var letters: [UIButton] = []
-    private var capitalized = false
     private var bridge: KeyboardBridge?
     private var job: Job?
     private var timer: Timer?
@@ -33,58 +30,139 @@ final class KeyboardViewController: UIInputViewController {
     private var messageUntil = Date.distantPast
     private let accent = UIColor(red: 0.02, green: 0.42, blue: 0.38, alpha: 1)
 
+    private let board = TypingBoard()
+    private let voicePanel = UIStackView()
+    private let bar = UIStackView()
+    private let tools = UIStackView()
+    private let globe = UIButton(type: .system)
+    private let layoutSwitch = UIButton(type: .system)
+    private let emoji = UIButton(type: .system)
+    private let raw = UIButton(type: .system)
+    private let hint = UILabel()
+    private let candidates = UIStackView()
+    private let suggestions = CandidateFlow(wrap: false)
+    private let expanded = CandidateFlow(wrap: true)
+    private let more = UIButton(type: .system)
+    private var height: NSLayoutConstraint?
+    private var layout = TypingLayout()
+    private var composition = KeyboardComposition()
+    private let lexicon = KeyboardLexicon()
+    private var directEnglish = UserDefaults.standard.bool(forKey: "manual.directEnglish")
+    private var document: UUID?
+    private var secure = false
+    private var inputEpoch = UUID()
+    private var queryID = UUID()
+    private var fetching = false
+    private var pendingKey: String?
+    private var following: [TypingLayout.Action] = []
+    private var deadline: TimeInterval = 0
+    private var lastShift: TimeInterval = 0
+    private var isWriting = false
+    private var deletion: Timer?
+    private var isExpanded = false
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        let stack = UIStackView()
-        stack.axis = .vertical
-        stack.spacing = 5
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        layout.nine = UserDefaults.standard.bool(forKey: "manual.nine")
         view.backgroundColor = .secondarySystemBackground
+        let body = UIView()
+        let stack = UIStackView(arrangedSubviews: [bar, hint, body])
+        stack.axis = .vertical
+        stack.spacing = 2
+        stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
-        let height = view.heightAnchor.constraint(equalToConstant: 260)
-        height.priority = .defaultHigh
+        let height = view.heightAnchor.constraint(equalToConstant: 268)
+        self.height = height
+        height.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
-            height,
-            stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 5),
-            stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -5),
-            stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 5),
-            stack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -5)
+            height, stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 3),
+            stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -3),
+            stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 3),
+            stack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -3)
         ])
-        titleLabel.textAlignment = .center
-        titleLabel.textColor = .secondaryLabel
-        titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        titleLabel.adjustsFontSizeToFitWidth = true
-        stack.addArrangedSubview(titleLabel)
+        for child in [board, expanded, voicePanel] as [UIView] {
+            body.addSubview(child)
+            child.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                child.topAnchor.constraint(equalTo: body.topAnchor),
+                child.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+                child.leadingAnchor.constraint(equalTo: body.leadingAnchor),
+                child.trailingAnchor.constraint(equalTo: body.trailingAnchor)
+            ])
+        }
+        let strip = bar.heightAnchor.constraint(equalToConstant: 41)
+        strip.priority = .defaultHigh
+        strip.isActive = true
+        bar.spacing = 3
+        bar.semanticContentAttribute = .forceLeftToRight
+        for child in [globe, tools, candidates, presets, cancel, record] as [UIView] { bar.addArrangedSubview(child) }
+        globe.setImage(UIImage(systemName: "globe"), for: .normal)
+        globe.accessibilityLabel = "切换系统键盘"
+        globe.tintColor = .label
+        globe.addTarget(self, action: #selector(cancelTapped), for: .touchDown)
+        globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
+        width(globe, 34)
+        tools.spacing = 1
+        let left = tool("chevron.left", "光标左移") { [weak self] in self?.move(-1) }
+        let right = tool("chevron.right", "光标右移") { [weak self] in self?.move(1) }
+        emoji.setImage(UIImage(systemName: "face.smiling"), for: .normal)
+        emoji.tintColor = .label
+        emoji.accessibilityLabel = "表情键盘"
+        emoji.addTarget(self, action: #selector(toggleEmoji), for: .touchUpInside)
+        layoutSwitch.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        layoutSwitch.tintColor = accent
+        layoutSwitch.addTarget(self, action: #selector(changeLayout), for: .touchUpInside)
+        for child in [layoutSwitch, emoji, left, right] { tools.addArrangedSubview(child) }
+        tools.distribution = .fillEqually
 
-        let bar = UIStackView(arrangedSubviews: [presets, record, cancel])
-        bar.spacing = 6
-        presets.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
+        candidates.spacing = 1
+        raw.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        raw.titleLabel?.lineBreakMode = .byTruncatingHead
+        raw.tintColor = .label
+        raw.backgroundColor = .tertiarySystemFill
+        raw.layer.cornerRadius = 7
+        raw.addTarget(self, action: #selector(showSpelling), for: .touchUpInside)
+        width(raw, 75)
+        more.tintColor = .label
+        more.addTarget(self, action: #selector(toggleCandidates), for: .touchUpInside)
+        let clear = tool("xmark.circle", "取消拼写") { [weak self] in self?.discardComposition() }
+        width(clear, 34)
+        width(more, 32)
+        for child in [raw, suggestions, more, clear] as [UIView] { candidates.addArrangedSubview(child) }
+        hint.font = .systemFont(ofSize: 12, weight: .medium)
+        hint.textAlignment = .center
+        hint.textColor = .secondaryLabel
+        hint.numberOfLines = 2
+        hint.isHidden = true
+
+        presets.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
         presets.titleLabel?.adjustsFontSizeToFitWidth = true
         presets.showsMenuAsPrimaryAction = true
-        presets.widthAnchor.constraint(lessThanOrEqualTo: bar.widthAnchor, multiplier: 0.48).isActive = true
-        record.layer.cornerRadius = 11
+        width(presets, 59)
+        record.layer.cornerRadius = 10
         record.setTitleColor(.white, for: .normal)
-        record.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
+        record.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+        record.titleLabel?.adjustsFontSizeToFitWidth = true
         record.addTarget(self, action: #selector(toggle), for: .touchUpInside)
         cancel.setTitle("取消", for: .normal)
         cancel.tintColor = .label
         cancel.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
-        let cancelWidth = cancel.widthAnchor.constraint(greaterThanOrEqualToConstant: 55)
-        cancelWidth.priority = .defaultHigh
-        cancelWidth.isActive = true
-        stack.addArrangedSubview(bar)
-        for characters in ["qwertyuiop", "asdfghjkl", "zxcvbnm"] {
-            let row = UIStackView()
-            row.spacing = 4
-            row.distribution = .fillEqually
-            for character in characters {
-                let key = button(String(character))
-                letters.append(key)
-                row.addArrangedSubview(key)
-            }
-            letterRows.append(row)
-            stack.addArrangedSubview(row)
-        }
+        width(cancel, 60)
+        let minimum = record.widthAnchor.constraint(greaterThanOrEqualToConstant: 68)
+        minimum.priority = .defaultHigh
+        minimum.isActive = true
+        record.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        tools.setContentHuggingPriority(UILayoutPriority(100), for: .horizontal)
+        voicePanel.axis = .vertical
+        voicePanel.spacing = 4
+        titleLabel.textAlignment = .center
+        titleLabel.textColor = .secondaryLabel
+        titleLabel.font = .systemFont(ofSize: 15, weight: .medium)
+        titleLabel.numberOfLines = 3
+        titleLabel.adjustsFontSizeToFitWidth = true
+        titleLabel.minimumScaleFactor = 0.72
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        voicePanel.addArrangedSubview(titleLabel)
         compare.axis = .vertical
         compare.spacing = 4
         compare.isHidden = true
@@ -93,76 +171,56 @@ final class KeyboardViewController: UIInputViewController {
         preview.font = .systemFont(ofSize: 15)
         preview.layer.cornerRadius = 8
         compare.addArrangedSubview(preview)
-        keep.setTitle("插入原文", for: .normal)
         keep.addTarget(self, action: #selector(choose(_:)), for: .touchUpInside)
-        accept.setTitle("插入建议", for: .normal)
         accept.addTarget(self, action: #selector(choose(_:)), for: .touchUpInside)
         let options = UIStackView(arrangedSubviews: [keep, accept])
         options.distribution = .fillEqually
         compare.addArrangedSubview(options)
-        stack.addArrangedSubview(compare)
-        let bottom = UIStackView()
-        bottom.spacing = 4
-        let globe = button("🌐")
-        globe.accessibilityLabel = "切换键盘"
-        globe.removeTarget(self, action: #selector(typeKey(_:)), for: .touchUpInside)
-        globe.addTarget(self, action: #selector(cancelTapped), for: .touchDown)
-        globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
-        for key in [globe, button("⇧"), button("，"), button("空格"), button("。"), button("⌫"), button("换行")] {
-            bottom.addArrangedSubview(key)
-            if key.title(for: .normal) != "空格" {
-                key.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.118).isActive = true
-            }
-        }
-        stack.addArrangedSubview(bottom)
-        for row in letterRows + [bottom] {
-            let size = row.heightAnchor.constraint(equalTo: bar.heightAnchor)
-            size.priority = .defaultHigh
-            size.isActive = true
-        }
-        let previewHeight = compare.heightAnchor.constraint(equalTo: bar.heightAnchor, multiplier: 3, constant: 10)
-        previewHeight.priority = .defaultHigh
-        previewHeight.isActive = true
+        voicePanel.addArrangedSubview(compare)
+        let panel = compare.heightAnchor.constraint(equalTo: body.heightAnchor, multiplier: 0.74)
+        panel.priority = .defaultHigh
+        panel.isActive = true
+
+        board.onAction = { [weak self] in self?.press($0) }
+        board.moveCaret = { [weak self] in self?.move($0) }
+        board.stopDeleting = { [weak self] in self?.stopDeleting() }
+        refreshKeyboard()
         render(nil)
     }
 
-    private func button(_ label: String) -> UIButton {
-        let key = UIButton(type: .system)
-        key.titleLabel?.font = .systemFont(ofSize: 17)
-        key.titleLabel?.adjustsFontSizeToFitWidth = true
-        key.layer.cornerRadius = 6
-        key.backgroundColor = .systemBackground
-        key.tintColor = .label
-        key.setTitle(label, for: .normal)
-        key.addTarget(self, action: #selector(typeKey(_:)), for: .touchUpInside)
-        return key
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        let wide = traitCollection.verticalSizeClass == .compact
+        let ideal: CGFloat = wide ? 202 : (traitCollection.userInterfaceIdiom == .pad ? 306 : 266)
+        if height?.constant != ideal { height?.constant = ideal }
     }
 
-    @objc private func typeKey(_ key: UIButton) {
-        endJob()
-        guard let label = key.title(for: .normal) else { return }
-        switch label {
-        case "⌫": textDocumentProxy.deleteBackward()
-        case "换行": textDocumentProxy.insertText("\n")
-        case "空格": textDocumentProxy.insertText(" ")
-        case "⇧":
-            capitalized.toggle()
-            for letter in letters {
-                let c = letter.title(for: .normal) ?? ""
-                letter.setTitle(capitalized ? c.uppercased() : c.lowercased(), for: .normal)
-            }
-        default: textDocumentProxy.insertText(label)
-        }
+    private func width(_ view: UIView, _ value: CGFloat) {
+        let constraint = view.widthAnchor.constraint(equalToConstant: value)
+        constraint.priority = UILayoutPriority(999)
+        constraint.isActive = true
     }
+
+    private func tool(_ symbol: String, _ label: String, _ handler: @escaping () -> Void) -> UIButton {
+        let button = UIButton(type: .system)
+        button.tintColor = .label
+        button.setImage(UIImage(systemName: symbol), for: .normal)
+        button.accessibilityLabel = label
+        button.addAction(UIAction { _ in handler() }, for: .touchUpInside)
+        return button
+    }
+
+    // MARK: - Host boundaries
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         timer?.invalidate()
         bridge = hasFullAccess ? KeyboardBridge() : nil
-        pulse = BridgePulse(.status) { [weak self] in self?.poll() }
+        if bridge != nil { pulse = BridgePulse(.status) { [weak self] in self?.poll() } }
         timer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
         }
+        bindDocument()
         poll()
     }
 
@@ -170,21 +228,371 @@ final class KeyboardViewController: UIInputViewController {
         timer?.invalidate()
         timer = nil
         pulse = nil
-        endJob()
+        resetInput()
+        document = nil
         bridge = nil
+        lexicon.close()
         super.viewWillDisappear(animated)
     }
 
-    deinit { timer?.invalidate() }
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        if isViewLoaded { discardComposition() }
+        lexicon.close()
+    }
+
+    deinit {
+        timer?.invalidate()
+        deletion?.invalidate()
+    }
 
     override func textWillChange(_ textInput: UITextInput?) {
-        endJob()
+        if !isWriting && isViewLoaded { resetInput() }
         super.textWillChange(textInput)
     }
 
     override func selectionWillChange(_ textInput: UITextInput?) {
-        endJob()
+        if !isWriting && isViewLoaded { resetInput() }
         super.selectionWillChange(textInput)
+    }
+
+    override func textDidChange(_ textInput: UITextInput?) {
+        super.textDidChange(textInput)
+        if timer != nil && !isWriting {
+            if composition.active || job != nil { resetInput() }
+            bindIfChanged()
+        }
+    }
+
+    override func selectionDidChange(_ textInput: UITextInput?) {
+        super.selectionDidChange(textInput)
+        if timer != nil && !isWriting {
+            if composition.active || job != nil { resetInput() }
+            bindIfChanged()
+        }
+    }
+
+    private var field: TypingLayout.Field {
+        switch textDocumentProxy.keyboardType ?? .default {
+        case .numberPad, .asciiCapableNumberPad: return .numeric
+        case .decimalPad: return .decimal
+        case .phonePad, .namePhonePad: return .phone
+        case .URL: return .url
+        case .emailAddress: return .email
+        case .asciiCapable: return .ascii
+        default: return textDocumentProxy.isSecureTextEntry == true ? .ascii : .text
+        }
+    }
+
+    private var returnTitle: String {
+        switch textDocumentProxy.returnKeyType ?? .default {
+        case .search, .google, .yahoo: return "搜索"
+        case .next: return "下一项"
+        case .done: return "完成"
+        case .go: return "前往"
+        case .send: return "发送"
+        case .join: return "加入"
+        case .route: return "路线"
+        case .continue: return "继续"
+        case .emergencyCall: return "呼叫"
+        default: return layout.numeric ? "完成" : "换行"
+        }
+    }
+
+    private var sameField: Bool {
+        document == textDocumentProxy.documentIdentifier && field == layout.field
+            && secure == (textDocumentProxy.isSecureTextEntry == true)
+    }
+
+    private func bindIfChanged() {
+        if !sameField { bindDocument() }
+        else if layout.returnLabel != returnTitle {
+            layout.returnLabel = returnTitle
+            refreshKeyboard()
+        }
+    }
+
+    private func bindDocument() {
+        resetInput()
+        board.cancelScrubbing()
+        document = textDocumentProxy.documentIdentifier
+        secure = textDocumentProxy.isSecureTextEntry == true
+        layout.field = field
+        layout.english = false
+        layout.returnLabel = returnTitle
+        layout.page = textDocumentProxy.keyboardType == .numbersAndPunctuation ? .symbols(false) : .letters
+        refreshKeyboard()
+    }
+
+    private func resetInput() {
+        inputEpoch = UUID()
+        board.cancelTouches()
+        endJob()
+        discardComposition()
+        layout.shift = .lower
+        lastShift = 0
+        hint.text = nil
+        hint.isHidden = true
+        refreshKeyboard()
+    }
+
+    private var manual: Bool {
+        timer != nil && job == nil && viewIfLoaded?.window != nil && sameField
+    }
+
+    private func write(_ text: String) {
+        guard manual, !text.isEmpty else { return }
+        isWriting = true
+        textDocumentProxy.insertText(text)
+        isWriting = false
+        bindIfChanged()
+    }
+
+    private func move(_ offset: Int) {
+        guard manual, composition.raw.isEmpty else { return }
+        if composition.active { discardComposition() }
+        stopDeleting()
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
+    }
+
+    // MARK: - Local typing
+
+    private func notice(_ text: String) {
+        hint.text = text
+        hint.isHidden = false
+        messageUntil = Date().addingTimeInterval(3)
+    }
+
+    private func refreshKeyboard() {
+        let voice = job != nil
+        let composing = composition.active && !voice
+        let candidateMode = composing && !composition.raw.isEmpty
+        voicePanel.isHidden = !voice
+        candidates.isHidden = !composing
+        tools.isHidden = voice || composing
+        record.isHidden = secure || layout.numeric
+        if composing || voice { presets.isHidden = true }
+        layoutSwitch.isHidden = layout.field != .text
+        emoji.isHidden = layout.field != .text
+        let keyTitle = layout.english ? (directEnglish ? "直输" : "补全") : (layout.nine ? "九键" : "全键")
+        layoutSwitch.setTitle(keyTitle, for: .normal)
+        layoutSwitch.accessibilityLabel = "当前" + keyTitle + "，轻点切换"
+        raw.isHidden = !candidateMode
+        raw.setTitle(composition.raw, for: .normal)
+        raw.accessibilityLabel = "查看拼写 " + composition.raw
+        more.isEnabled = !composition.choices.isEmpty
+        more.setImage(UIImage(systemName: isExpanded ? "chevron.up" : "chevron.down"), for: .normal)
+        more.accessibilityLabel = isExpanded ? "收起候选" : "展开候选"
+        board.isHidden = voice || isExpanded
+        expanded.isHidden = voice || !isExpanded
+        layout.composing = candidateMode
+        board.display(layout)
+    }
+
+    private func discardComposition() {
+        composition.clear()
+        updateCandidates()
+    }
+
+    private func updateCandidates() {
+        queryID = UUID()
+        let id = queryID
+        isExpanded = false
+        fetching = false
+        pendingKey = nil
+        following.removeAll()
+        lexicon.cancel()
+        suggestions.display([], reading: false) { _ in }
+        expanded.display([], reading: false) { _ in }
+        refreshKeyboard()
+        guard let query = composition.request, manual, !secure else { return }
+        deadline = ProcessInfo.processInfo.systemUptime + 45
+        fetching = true
+        lexicon.lookup(query.input, mode: query.mode.rawValue) { [weak self] result in
+            guard let self, self.queryID == id, self.manual,
+                  ProcessInfo.processInfo.systemUptime < self.deadline else { return }
+            self.fetching = false
+            self.composition.replaceSuggestions(result.map {
+                .init(text: $0.text, reading: $0.reading, consumed: $0.consumed)
+            }, for: query)
+            self.suggestions.display(self.composition.choices, reading: query.mode == .nine) { [weak self] index in
+                self?.select(index, query: id)
+            }
+            self.refreshKeyboard()
+            if let key = self.pendingKey {
+                let epoch = self.inputEpoch
+                let queued = self.following
+                self.following.removeAll()
+                self.pendingKey = nil
+                self.delimit(key)
+                // Never queue a host action, deletion, or layout change.
+                for stroke in queued {
+                    guard self.inputEpoch == epoch, self.manual else { break }
+                    self.press(stroke)
+                }
+            }
+        }
+    }
+
+    private func select(_ index: Int, query: UUID) {
+        guard query == queryID, manual, ProcessInfo.processInfo.systemUptime < deadline,
+              let text = composition.select(index) else { return }
+        write(text)
+        updateCandidates()
+    }
+
+    @objc private func toggleCandidates() {
+        guard manual, !composition.choices.isEmpty else { return }
+        isExpanded.toggle()
+        if isExpanded {
+            let id = queryID
+            expanded.display(composition.choices, reading: composition.mode == .nine) { [weak self] index in
+                self?.select(index, query: id)
+            }
+        }
+        refreshKeyboard()
+    }
+
+    @objc private func showSpelling() {
+        guard manual else { return }
+        notice(composition.raw + " · 点「原样」插入拼写")
+    }
+
+    private func commitRaw() {
+        guard manual, !composition.raw.isEmpty else { return }
+        guard ProcessInfo.processInfo.systemUptime < deadline else { discardComposition(); return }
+        let text = composition.literal()
+        write(text)
+        updateCandidates()
+    }
+
+    private func delimit(_ key: String) {
+        if fetching && !composition.raw.isEmpty && composition.mode != .english {
+            pendingKey = key
+            return
+        }
+        guard let text = composition.delimiter(key) else {
+            notice("请先选词，也可点「原样」插入拼写")
+            return
+        }
+        write(text)
+        updateCandidates()
+    }
+
+    @objc private func changeLayout() {
+        guard manual, layout.field == .text, !composition.active else { return }
+        layout.page = .letters
+        if layout.english {
+            directEnglish.toggle()
+            UserDefaults.standard.set(directEnglish, forKey: "manual.directEnglish")
+            notice(directEnglish ? "英文直接输入" : "英文补全 · 空格保留拼写，点候选才替换")
+        } else {
+            layout.nine.toggle()
+            UserDefaults.standard.set(layout.nine, forKey: "manual.nine")
+            notice(layout.nine ? "九宫格拼音" : "全拼和简拼均可")
+        }
+        refreshKeyboard()
+    }
+
+    @objc private func toggleEmoji() {
+        guard manual, !composition.active, layout.field == .text else { return }
+        if case .emoji = layout.page { layout.page = .letters } else { layout.page = .emoji(0) }
+        refreshKeyboard()
+    }
+
+    private func press(_ action: TypingLayout.Action) {
+        guard manual else { bindIfChanged(); return }
+        stopDeleting()
+        hint.isHidden = true
+        let now = ProcessInfo.processInfo.systemUptime
+        if composition.active && now >= deadline { discardComposition(); return }
+        if pendingKey != nil {
+            switch action {
+            case .letter, .write, .space:
+                if following.count < 24 { following.append(action) }
+                else { notice("正在查词，请稍候") }
+                return
+            case .backspace:
+                if following.isEmpty { pendingKey = nil } else { following.removeLast() }
+                return
+            default:
+                notice("正在查词，请稍候")
+                return
+            }
+        }
+        switch action {
+        case .letter(let value):
+            if layout.shift == .once { layout.shift = .lower }
+            if layout.field != .text || (layout.english && directEnglish) {
+                write(value)
+            } else if value == "'" && composition.raw.isEmpty {
+                delimit(value)
+            } else {
+                let mode: KeyboardComposition.Mode = layout.english ? .english : (layout.nine ? .nine : .pinyin)
+                guard composition.append(value, as: mode) else { notice("请先选词或点「原样」"); return }
+                updateCandidates()
+            }
+        case .write(let value):
+            if value == "'" && composition.mode == .english && !composition.raw.isEmpty {
+                if composition.append(value, as: .english) { layout.page = .letters; updateCandidates() }
+            } else { delimit(value) }
+        case .enter:
+            if !composition.raw.isEmpty { commitRaw() }
+            else {
+                discardComposition()
+                if layout.numeric && (textDocumentProxy.returnKeyType ?? .default) == .default { dismissKeyboard() }
+                else { write("\n") }
+            }
+        case .space: delimit(" ")
+        case .language:
+            guard composition.raw.isEmpty else { notice("请先选词，或点 × 取消拼写"); return }
+            discardComposition()
+            layout.english.toggle()
+            layout.shift = .lower
+            layout.page = .letters
+            notice(layout.english ? (directEnglish ? "英文直输" : "英文补全 · 点左上角「补全」切换直输") : "中文拼音")
+        case .page(let page):
+            if composition.raw.isEmpty { discardComposition() }
+            layout.page = page
+        case .shift:
+            if layout.shift == .once && now - lastShift < 0.38 { layout.shift = .locked }
+            else { layout.shift = layout.shift == .lower ? .once : .lower }
+            lastShift = now
+        case .backspace:
+            let epoch = inputEpoch
+            eraseOne()
+            if epoch == inputEpoch && manual { beginDeletion() }
+        }
+        refreshKeyboard()
+    }
+
+    private func eraseOne() {
+        guard manual else { stopDeleting(); return }
+        let local = composition.erase()
+        updateCandidates()
+        if !local {
+            isWriting = true
+            textDocumentProxy.deleteBackward()
+            isWriting = false
+            bindIfChanged()
+        }
+    }
+
+    private func beginDeletion() {
+        let repeatTimer = Timer(timeInterval: 0.08, repeats: true) { [weak self] timer in
+            Task { @MainActor in
+                guard let self, self.deletion === timer else { return }
+                self.eraseOne()
+            }
+        }
+        repeatTimer.fireDate = Date().addingTimeInterval(0.42)
+        deletion = repeatTimer
+        RunLoop.main.add(repeatTimer, forMode: .common)
+    }
+
+    private func stopDeleting() {
+        deletion?.invalidate()
+        deletion = nil
     }
 
     private var eligible: Bool {
@@ -193,13 +601,32 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func toggle() {
-        guard eligible, let status = bridge?.readStatus(), status.menu.remaining() > 0 else { endJob(); return }
+        guard sameField, !secure, !layout.numeric else { return }
+        guard composition.raw.isEmpty else {
+            notice("请先选词、点「原样」或取消拼写，再开始听写")
+            return
+        }
+        guard eligible, let status = bridge?.readStatus(), status.menu.remaining() > 0 else {
+            if job != nil { endJob("会话已结束") }
+            else {
+                notice(hasFullAccess ? "请先在 LocalScribe 开启键盘会话，再返回输入框" :
+                       "本地键入无需完全访问。跨应用听写需先允许完全访问，并在主 App 开启会话。")
+            }
+            return
+        }
         if let active = job {
             guard active.document == textDocumentProxy.documentIdentifier, active.ticket == status.ticket,
                   status.request == active.request, status.phase == .listening else { endJob(); return }
             job?.action = .stop
         } else {
-            guard status.phase == .idle, menu == status.menu, status.menu.labels.indices.contains(preset) else { return }
+            guard status.phase == .idle, menu == status.menu, status.menu.labels.indices.contains(preset) else {
+                notice("主 App 仍在处理，请稍后再试")
+                return
+            }
+            board.cancelTouches()
+            board.cancelScrubbing()
+            discardComposition()
+            hint.isHidden = true
             job = Job(document: textDocumentProxy.documentIdentifier, ticket: status.ticket, preset: preset)
             messageUntil = .distantPast
         }
@@ -207,7 +634,7 @@ final class KeyboardViewController: UIInputViewController {
         poll()
     }
 
-    @objc private func cancelTapped() { endJob() }
+    @objc private func cancelTapped() { resetInput() }
 
     private func send(_ active: Job, _ action: KeyboardBridge.Action) throws {
         guard let bridge else { throw CocoaError(.fileWriteUnknown) }
@@ -222,14 +649,12 @@ final class KeyboardViewController: UIInputViewController {
         job = nil
         preview.text = nil
         compare.isHidden = true
-        letterRows.forEach { $0.isHidden = false }
+        titleLabel.text = nil
+        refreshKeyboard()
         if let current = bridge?.readCommand(), current.request == active.request {
             try? send(active, .cancel)
         }
-        if let message {
-            titleLabel.text = message
-            messageUntil = Date().addingTimeInterval(2)
-        }
+        if let message { notice(message) }
         render(nil)
     }
 
@@ -265,6 +690,12 @@ final class KeyboardViewController: UIInputViewController {
 
     private func poll() {
         guard timer != nil else { return }
+        bindIfChanged()
+        if composition.active && ProcessInfo.processInfo.systemUptime >= deadline {
+            if !composition.raw.isEmpty { notice("拼写已超时，本次未插入") }
+            discardComposition()
+        }
+        if !hint.isHidden && Date() >= messageUntil { hint.isHidden = true; hint.text = nil }
         let status = eligible ? bridge?.readStatus().flatMap { $0.menu.remaining() > 0 ? $0 : nil } : nil
         guard let active = job else { render(status); return }
         if !compare.isHidden && (status?.responseSeconds() ?? 0) == 0 {
@@ -304,7 +735,6 @@ final class KeyboardViewController: UIInputViewController {
                 accept.setTitle(choices.speech ? "插入校对稿" : "插入建议", for: .normal)
                 keep.isHidden = choices.first.isEmpty
                 accept.isHidden = choices.second.isEmpty
-                letterRows.forEach { $0.isHidden = true }
                 compare.isHidden = false
             }
         }
@@ -334,10 +764,13 @@ final class KeyboardViewController: UIInputViewController {
             preset = options.initial
             configure(options)
         }
-        presets.isHidden = status?.phase != .idle || job != nil
+        presets.isHidden = status?.phase != .idle || job != nil || composition.active || secure || layout.numeric
         presets.isEnabled = (menu?.labels.count ?? 0) > 1
+        cancel.isHidden = job == nil
+        refreshKeyboard()
         if !compare.isHidden {
             record.isEnabled = false
+            record.accessibilityLabel = nil
             record.backgroundColor = .systemOrange.withAlphaComponent(0.14)
             record.setTitleColor(.label, for: .disabled)
             record.setTitle("请核对后选择 · \(status?.responseSeconds() ?? 0) 秒", for: .normal)
@@ -347,18 +780,19 @@ final class KeyboardViewController: UIInputViewController {
         record.setTitleColor(.white, for: .disabled)
         let ready = status?.phase == .idle && job == nil
         let waiting = job != nil && !listening
-        cancel.isHidden = job == nil
-        record.isEnabled = ready || listening
+        record.isEnabled = job == nil || listening
         record.backgroundColor = listening ? .systemRed : (ready ? accent : .systemGray)
-        let buttonLabel = listening ? "停止并转录" : (waiting ? "处理中…" : (ready ? "开始听写" : "请先开启键盘会话"))
+        let buttonLabel = listening ? "停止并转录" : (waiting ? "处理中…" : (ready ? "开始听写" : "听写说明"))
         record.setTitle(buttonLabel, for: .normal)
-        if Date() < messageUntil { return }
+        guard job != nil else {
+            record.accessibilityLabel = ready ? "开始听写，主 App 会话剩余 \(status?.menu.remaining() ?? 0) 秒" : "如何开启听写"
+            return
+        }
+        record.accessibilityLabel = nil
         let left = status?.menu.remaining() ?? 0
         let clock = String(format: "%02d:%02d", left / 60, left % 60)
         titleLabel.textColor = left > 0 && left <= 20 ? .systemOrange : .secondaryLabel
-        if !hasFullAccess {
-            titleLabel.text = "键入可用 · 跨应用听写需要允许完全访问"
-        } else if let active = job, listening {
+        if let active = job, listening {
             let seconds = Int(Date().timeIntervalSince(active.started))
             let label = status?.menu.labels[active.preset] ?? "本机录音"
             if let envelope = status?.response,
@@ -368,12 +802,9 @@ final class KeyboardViewController: UIInputViewController {
             } else {
                 titleLabel.text = label + "  ·  已录 \(seconds) 秒  ·  会话剩余 " + clock
             }
-        } else if waiting {
+        } else {
             let processing = status?.menu.verifies == true ? "正在本机校对" : "正在本机转录"
             titleLabel.text = job?.action == .stop ? processing + " · 剩余 " + clock : "正在连接主 App"
-        } else {
-            let profile = status?.menu.profile ?? ""
-            titleLabel.text = ready ? "\(profile)模式  ·  麦克风会话剩余 " + clock : "打开 LocalScribe → 开启 3 分钟键盘会话 → 返回这里"
         }
     }
 }

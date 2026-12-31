@@ -1,12 +1,12 @@
 # Android「只听我」
 
-[Android 0.6 预览版](https://github.com/Banezzz/LocalScribe/releases/tag/android-v0.6.0-preview.1) · [Android 安装与键盘](android.md) · [隐私](../PRIVACY.md)
+[Android 0.7 预览版](https://github.com/Banezzz/LocalScribe/releases/tag/mobile-v0.7.0-preview.1) · [Android 安装与键盘](android.md) · [隐私](../PRIVACY.md)
 
 这是一项自愿开启的本机听写功能。适合身边有人说话时减少误输入。声纹匹配可能漏掉本人，也可能把他人或录音当作本人，请勿用于认证、支付或解锁。
 
 ## 绑定和试用
 
-1. 安装 **LocalScribe-trial-preview.apk**，打开「LocalScribe 声纹」，等待内置模型就绪。旧的 0.5 试用版和此版本可共存，各自使用独立私有数据。
+1. 安装 **LocalScribe-trial-preview.apk**，打开「LocalScribe 输入法」，等待内置模型就绪。旧的 0.5、0.6 试用版和此版本可共存，各自使用独立私有数据，需在新版重新录入。
 2. 点「只听我 → 录入声纹」，允许使用麦克风。在安静的房间里，用平时听写的距离和音量朗读。每一段单独点按钮，约 4 秒后停下，共三段。声音太短、过载、混入其他人或与前一段明显不一致时会要求重录。
 3. 三段合格后自动开启，主应用和同一个版本的语音键盘共用。先说一句普通话，再让另一位同意参与测试的人单独说一句。最后试两个人同时讲话，检查是否保留了你的句子。不要用真实密码、私钥或机密作为测试内容。
 4. 「偏好 → 只听我」可以暂停、恢复、重录或删除。暂停会保留模板，普通听写重新接收所有人声。录入中途退出或离开应用会取消，旧模板保留到新录入成功。删除不会移除公开模型文件。
@@ -33,7 +33,7 @@
 | [pyannote segmentation 3.0](https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/models.html) | 检查单人、多人和重叠语音 | 6.0 MB |
 | [MossFormer2 SS 16K INT8](https://huggingface.co/ipsilondev/MossFormer2-SS-16K-ONNX) | 按需分离两路人声 | 90.9 MB |
 
-Android 0.6 三种发布包均带上述公开权重。它们和你的个人声纹是分开的。应用首次使用声纹和双人分离时分别在本地展开所需权重。试用包建议至少预留 1.5 GB 可用存储，系统安装还可能需要临时空间。详见[固定来源和校验值](../models/voice.json)、[模型许可](../licenses/Voice-models.txt)和 [MIT 许可](../licenses/Pyannote.txt)。
+Android 0.6 和 0.7 三种预览包均带上述公开权重。它们和你的个人声纹是分开的。应用首次使用声纹和双人分离时分别在本地展开所需权重。试用包建议至少预留 1.5 GB 可用存储，系统安装还可能需要临时空间。详见[固定来源和校验值](../models/voice.json)、[模型许可](../licenses/Voice-models.txt)和 [MIT 许可](../licenses/Pyannote.txt)。
 
 开启后，Android 在原有 ASR 和系统保留量之上，另留 0.32 GB 的筛选预算，开双人分离时改为 1.05 GB。经典模型按 0.5 GB 或文件大小的两倍取较高值。以极速模式为例，计入声纹后需约 1.12 GB 或 1.85 GB 可用内存，再加系统保留量。这里是预检值，未测出真机物理最低内存。低 RAM 设备会阻止双人分离。
 

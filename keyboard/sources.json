@@ -1,0 +1,37 @@
+[
+  {
+    "file": "en-top_english_words_lower_100000.txt",
+    "source": "https://raw.githubusercontent.com/david47k/top-english-wordlists/b7585f32cee8e140001054ad5b0bbf373245c360/top_english_words_lower_100000.txt",
+    "sha256": "92a1379beb9399073a2b19b1d7b22bf90384f63baa9e4dde921fc540e70106c7"
+  },
+  {
+    "file": "jieba-dict.txt",
+    "source": "https://raw.githubusercontent.com/fxsjy/jieba/67fa2e36e72f69d9134b8a1037b83fbb070b9775/jieba/dict.txt",
+    "sha256": "7197c3211ddd98962b036cdf40324d1ea2bfaa12bd028e68faa70111a88e12a8"
+  },
+  {
+    "file": "pinyin-data-kMandarin.txt",
+    "source": "https://raw.githubusercontent.com/mozillazg/pinyin-data/5294a278fbb187bd8fe966b7e83151e0416f22b3/kMandarin.txt",
+    "sha256": "643c38f4a533ac6f25d16390c3b09df41bac8e8f476da88cd18371fdb299198a"
+  },
+  {
+    "file": "pinyin-data-kHanyuPinlu.txt",
+    "source": "https://raw.githubusercontent.com/mozillazg/pinyin-data/5294a278fbb187bd8fe966b7e83151e0416f22b3/kHanyuPinlu.txt",
+    "sha256": "260ef08aef066ae5e798ed9933e305094d03a87a5d0bcbced6d740cb9084f2f8"
+  },
+  {
+    "file": "pinyin-data-kXHC1983.txt",
+    "source": "https://raw.githubusercontent.com/mozillazg/pinyin-data/5294a278fbb187bd8fe966b7e83151e0416f22b3/kXHC1983.txt",
+    "sha256": "7ade5b5750c92d39dec2151075ebcca323afe6af452349f54438d950b1dd4eeb"
+  },
+  {
+    "file": "pinyin-data-kMandarin_8105.txt",
+    "source": "https://raw.githubusercontent.com/mozillazg/pinyin-data/5294a278fbb187bd8fe966b7e83151e0416f22b3/kMandarin_8105.txt",
+    "sha256": "3538219db8ef4809e8de51c82655aedabacbc54f92acbe6a0e6925156f845f76"
+  },
+  {
+    "file": "phrase-pinyin-data-pinyin.txt",
+    "source": "https://raw.githubusercontent.com/mozillazg/phrase-pinyin-data/99b9fa87503f6598c94dd7c083c170b71675410b/pinyin.txt",
+    "sha256": "8dc18f4d07772759d8a96ca3a0882d5aa8b5db012fe654c71ed5e48a6a457aa8"
+  }
+]

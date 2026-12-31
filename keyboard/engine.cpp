@@ -1,0 +1,438 @@
+#include "engine.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <fcntl.h>
+#include <memory>
+#include <queue>
+#include <string>
+#include <string_view>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace {
+using Str = std::string_view;
+using Id = uint32_t;
+constexpr Id mask = 0xffffff;
+constexpr size_t header = 80;
+constexpr int beam = 6;
+
+struct Word {
+    Str text, reading;
+    Id frequency;
+};
+
+struct Index {
+    size_t base, count, blocks;
+};
+
+struct Input {
+    std::string key;
+    std::array<int, 65> consumed{};
+    std::array<bool, 65> boundary{};
+
+    bool parse(Str raw, bool phone) {
+        int position = 0;
+        for (char ch : raw) {
+            if (ch == ' ' || ch == '\'') boundary[key.size()] = true;
+            else {
+                if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+                if (phone ? (ch < '2' || ch > '9') : (ch < 'a' || ch > 'z')) return false;
+                key += ch;
+            }
+            consumed[key.size()] = ++position;
+        }
+        return !key.empty();
+    }
+
+    // A user-specified break cannot land inside a matched syllable.
+    // Count compressed syllables for scoring, including mixed forms.
+    int match(Str reading, Id bits, size_t start) const {
+        int abbreviated = 0;
+        size_t pos = start;
+        while (!reading.empty()) {
+            size_t len = std::min(reading.find(' '), reading.size());
+            bool shortForm = (bits & 1) && len > 1;
+            size_t width = shortForm ? 1 : len;
+            if (!width || pos + width > 64) return -1;
+            for (size_t j = 1; j < width && pos + j < key.size(); ++j)
+                if (boundary[pos + j]) return -1;
+            if (shortForm) ++abbreviated;
+            if (bits != 255) bits >>= 1;
+            pos += width;
+            reading.remove_prefix(std::min(len + 1, reading.size()));
+        }
+        return abbreviated;
+    }
+};
+
+struct Output {
+    int limit;
+    std::string& data;
+    std::unordered_set<std::string> seen;
+
+    bool full() const { return static_cast<int>(seen.size()) >= limit; }
+    void add(int consumed, Str text, Str reading) {
+        if (full() || text.empty() || !seen.emplace(text).second) return;
+        if (!data.empty()) data += '\n';
+        data += std::to_string(consumed);
+        data += '\t';
+        data += text;
+        data += '\t';
+        data += reading;
+    }
+};
+
+struct Path {
+    std::string text, reading;
+    double score;
+    int consumed;
+    int shortcuts = 0;
+    bool operator<(const Path& other) const { return score > other.score; }
+};
+
+using Paths = std::vector<Path>;
+void offer(Paths& paths, const Path& prior, Word next, double score, int consumed, int shorts) {
+    if (paths.size() >= beam && paths.back().score >= score) return;
+    Path value{prior.text, prior.reading, score, consumed, prior.shortcuts + shorts};
+    value.text += next.text;
+    if (!value.reading.empty()) value.reading += ' ';
+    value.reading += next.reading;
+    auto same = std::find_if(paths.begin(), paths.end(), [&](const Path& p) { return p.text == value.text; });
+    if (same != paths.end()) {
+        if (same->score >= score) return;
+        paths.erase(same);
+    }
+    paths.insert(std::upper_bound(paths.begin(), paths.end(), value), std::move(value));
+    if (paths.size() > beam) paths.pop_back();
+}
+
+struct Invalid {};
+
+class Lexicon {
+    void* mapping = MAP_FAILED;
+    size_t mapped = 0;
+    const uint8_t* bytes = nullptr;
+    size_t size = 0, pool = 0, rows = 0;
+    Index index[4]{};
+
+    Id u32(size_t offset) const {
+        const auto* p = bytes + offset;
+        return Id(p[0]) | (Id(p[1]) << 8) | (Id(p[2]) << 16) | (Id(p[3]) << 24);
+    }
+
+    Str string(Id offset) const {
+        if (offset >= size - pool) throw Invalid{};
+        const auto* begin = reinterpret_cast<const char*>(bytes + pool + offset);
+        auto* end = static_cast<const char*>(memchr(begin, 0, std::min<size_t>(257, size - pool - offset)));
+        if (!end) throw Invalid{};
+        return {begin, static_cast<size_t>(end - begin)};
+    }
+
+    Word word(Id item) const {
+        size_t rank = item & mask;
+        if (rank >= rows) throw Invalid{};
+        size_t pos = header + rank * 12;
+        return {string(u32(pos)), string(u32(pos + 4)), u32(pos + 8)};
+    }
+
+    Str key(Index ix, size_t n) const { return string(u32(ix.base + n * 8)); }
+    Id entry(Index ix, size_t n) const { return u32(ix.base + n * 8 + 4); }
+
+    size_t lower(Index ix, Str query) const {
+        size_t left = 0, right = ix.count;
+        while (left < right) {
+            size_t mid = left + (right - left) / 2;
+            if (key(ix, mid) < query) left = mid + 1;
+            else right = mid;
+        }
+        return left;
+    }
+
+    // Keys are lexical, row IDs are descending frequency. A minimum row ID
+    // per 32 entries avoids paging in every word starting with a common key.
+    std::vector<Id> prefix(Index ix, Str query, size_t cap) const {
+        size_t left = lower(ix, query);
+        size_t right = lower(ix, std::string(query) + '\xff');
+        std::priority_queue<std::pair<Id, Id>> best;
+        for (size_t i = left; i < right;) {
+            if (i % 32 == 0 && i + 32 <= right && best.size() == cap &&
+                u32(ix.blocks + (i / 32) * 4) >= best.top().first) {
+                i += 32;
+                continue;
+            }
+            Id v = entry(ix, i++);
+            if (best.size() < cap || (v & mask) < best.top().first) {
+                best.emplace(v & mask, v);
+                if (best.size() > cap) best.pop();
+            }
+        }
+        std::vector<Id> result(best.size());
+        while (!best.empty()) {
+            result[best.size() - 1] = best.top().second;
+            best.pop();
+        }
+        return result;
+    }
+
+    void chinese(Output& out, Str raw, bool phone) const {
+        Input input;
+        if (!input.parse(raw, phone)) return;
+        const Str q = input.key;
+        const Index ix = index[phone ? 1 : 0];
+        std::array<Paths, 65> lattice;
+        lattice[0].push_back({"", "", 0, 0});
+        Paths whole, parts, completion, initials;
+        for (size_t start = 0; start < q.size(); ++start) {
+            if (lattice[start].empty()) continue;
+            for (size_t end = start + 1; end <= q.size(); ++end) {
+                Str wanted = q.substr(start, end - start);
+                size_t at = lower(ix, wanted);
+                if (at == ix.count || key(ix, at).substr(0, wanted.size()) != wanted) break;
+                // Homophones are already frequency-sorted within one spelling.
+                size_t stop = std::min(ix.count, at + (start ? 24 : 192));
+                for (; at < stop && key(ix, at) == wanted; ++at) {
+                    const Id item = entry(ix, at);
+                    Word w = word(item);
+                    int shortCount = input.match(w.reading, item >> 24, start);
+                    if (shortCount < 0) continue;
+                    double cost = std::log(w.frequency + 1.0) - 19.5 - 4.5 * shortCount;
+                    if (!start) {
+                        auto& list = end == q.size() ? whole :
+                                     shortCount && !input.boundary[end] ? initials : parts;
+                        list.push_back({std::string(w.text), std::string(w.reading),
+                                        cost + 1.5 * end, input.consumed[end], shortCount});
+                    }
+                    for (const auto& prev : lattice[start]) {
+                        double total = prev.score + cost;
+                        if (lattice[end].size() == beam && total <= lattice[end].back().score) break;
+                        offer(lattice[end], prev, w, total, input.consumed[end], shortCount);
+                    }
+                }
+            }
+        }
+        std::stable_sort(whole.begin(), whole.end());
+        std::stable_sort(parts.begin(), parts.end());
+        auto emit = [&](const Path& p) { out.add(p.consumed, p.text, p.reading); };
+        const auto& sentences = lattice[q.size()];
+        const bool predict = whole.empty() && (sentences.empty() || sentences.front().shortcuts);
+        if (!input.boundary[q.size()] && (whole.empty() || out.limit > 1)) {
+            for (Id item : prefix(ix, q, 160)) {
+                Word w = word(item);
+                int shorts = input.match(w.reading, item >> 24, 0);
+                if (shorts < 0) continue;
+                if (shorts && !predict) continue;
+                double score = std::log(w.frequency + 1.0) - 4.5 * shorts;
+                completion.push_back({std::string(w.text), std::string(w.reading), score, input.consumed[q.size()]});
+            }
+            std::stable_sort(completion.begin(), completion.end());
+        }
+        // A best sentence is useful. A row of invented homophones is not.
+        // Keep real alternatives, a selectable prefix and the leading character
+        // visible without scrolling past every path generated by the decoder.
+        if (parts.empty() && !sentences.empty() && sentences.front().shortcuts &&
+            std::none_of(input.boundary.begin(), input.boundary.end(), [](bool b) { return b; })) {
+            std::stable_sort(initials.begin(), initials.end());
+            parts.swap(initials);
+        }
+        auto take = [&](const Paths& list, size_t count) {
+            size_t before = out.seen.size();
+            for (const auto& path : list) {
+                if (out.full() || out.seen.size() - before == count) break;
+                emit(path);
+            }
+        };
+        // Prefer a frequent word one keystroke away to a speculative split
+        // such as ni + ha. Never outrank an exact entry or an explicit break.
+        const bool nearlyComplete = whole.empty() && q.size() >= 3 && !completion.empty()
+            && completion.front().score >= std::log(20000.0)
+            && std::count_if(completion.front().reading.begin(), completion.front().reading.end(),
+                             [](char c) { return c != ' '; }) == static_cast<int>(q.size() + 1);
+        const bool finishingWord = (predict || nearlyComplete) && !completion.empty();
+        if (finishingWord) take(completion, 1);
+        if (!whole.empty() && !whole.front().shortcuts) emit(whole.front());
+        else if (!finishingWord) take(sentences, 1);
+        take(whole, 1);
+        take(parts, 1);
+        for (const auto& part : parts) {
+            if (part.reading.find(' ') == Str::npos) { emit(part); break; }
+        }
+        take(completion, 2);
+        if (nearlyComplete && !predict) take(sentences, 1);
+        take(whole, 4);
+        take(parts, 3);
+        take(completion, 4);
+        take(whole, 96);
+        take(parts, 96);
+        take(completion, 96);
+        if (whole.empty() && !finishingWord) take(sentences, 96);
+    }
+
+    void continuation(Output& out, Str q) const {
+        size_t syllables = 0;
+        for (unsigned char ch : q) if ((ch & 0xc0) != 0x80) ++syllables;
+        if (!syllables || syllables > 64) return;
+        for (Id item : prefix(index[3], q, 192)) {
+            Word w = word(item);
+            if (w.text.size() <= q.size() || w.text.substr(0, q.size()) != q) continue;
+            Str reading = w.reading;
+            for (size_t i = 0; i < syllables; ++i) {
+                size_t pos = reading.find(' ');
+                if (pos == Str::npos) { reading = {}; break; }
+                reading.remove_prefix(pos + 1);
+            }
+            if (!reading.empty()) out.add(0, w.text.substr(q.size()), reading);
+            if (out.full()) return;
+        }
+    }
+
+    void english(Output& out, Str raw) const {
+        std::string q(raw);
+        for (char& ch : q) {
+            if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+            if ((ch < 'a' || ch > 'z') && ch != '\'') return;
+        }
+        if (q.front() == '\'' || q.find("''") != Str::npos) return;
+        const Index ix = index[2];
+        bool capital = raw.front() >= 'A' && raw.front() <= 'Z';
+        bool caps = capital && q.size() > 1 && raw.find_first_of("abcdefghijklmnopqrstuvwxyz") == Str::npos;
+        auto emit = [&](Id id) {
+            std::string text(word(id).text);
+            if (text.empty()) return;
+            if (capital && text.front() >= 'a' && text.front() <= 'z') text.front() -= 'a' - 'A';
+            if (caps) for (char& c : text) if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+            out.add(static_cast<int>(raw.size()), text, text);
+        };
+        auto exact = [&](Str s) -> Id {
+            size_t pos = lower(ix, s);
+            return pos < ix.count && key(ix, pos) == s ? entry(ix, pos) : UINT32_MAX;
+        };
+        Id match = exact(q);
+        auto candidates = prefix(ix, q, 120);
+        // A rare short stem may itself be a dictionary entry. Keep it
+        // selectable, without hiding a much more frequent completion.
+        if (match != UINT32_MAX && q.size() <= 3 && !candidates.empty() &&
+            word(candidates.front()).frequency > 16ULL * word(match).frequency)
+            emit(candidates.front());
+        if (match != UINT32_MAX) emit(match);
+        std::vector<Id> edits;
+        if (match == UINT32_MAX && !out.full() && q.size() >= 3 && q.size() <= 20 &&
+            q.find('\'') == Str::npos) {
+            auto check = [&](Str trial) {
+                Id id = exact(trial);
+                if (id != UINT32_MAX) edits.push_back(id);
+            };
+            for (size_t i = 1; i < q.size(); ++i) {
+                std::string trial = q;
+                std::swap(trial[i - 1], trial[i]);
+                check(trial);
+            }
+            if (edits.empty() && q.size() >= 4) {
+                for (size_t i = 1; i <= q.size(); ++i) {
+                    if (i < q.size()) check(std::string(q).erase(i, 1));
+                    for (char c = 'a'; c <= 'z'; ++c) {
+                        check(std::string(q).insert(i, 1, c));
+                        if (i < q.size()) check(std::string(q).replace(i, 1, 1, c));
+                    }
+                }
+            }
+            std::sort(edits.begin(), edits.end());
+            edits.erase(std::unique(edits.begin(), edits.end()), edits.end());
+            // Prefer a common correction ("teh" -> "the") to a rare place name
+            // that happens to begin with the mistyped letters. Never commit it here.
+            if (!edits.empty() && (candidates.empty() ||
+                word(edits.front()).frequency > 8ULL * word(candidates.front()).frequency))
+                emit(edits.front());
+        }
+        if (!candidates.empty()) emit(candidates.front());
+        for (size_t i = 0; i < std::min<size_t>(3, edits.size()); ++i) emit(edits[i]);
+        for (Id id : candidates) emit(id);
+    }
+
+    bool map(int fd, long long start, long long length, const struct stat& st) {
+        if (!S_ISREG(st.st_mode) || start < 0 || length < static_cast<long long>(header) ||
+            length > UINT32_MAX || start > st.st_size || length > st.st_size - start) return false;
+        const long page = sysconf(_SC_PAGESIZE);
+        if (page <= 0) return false;
+        const size_t leading = static_cast<size_t>(start % page);
+        size = static_cast<size_t>(length);
+        if (leading > SIZE_MAX - size) return false;
+        mapped = leading + size;
+        mapping = mmap(nullptr, mapped, PROT_READ, MAP_PRIVATE, fd, static_cast<off_t>(start - leading));
+        if (mapping == MAP_FAILED) return false;
+        bytes = static_cast<const uint8_t*>(mapping) + leading;
+        if (std::memcmp(bytes, "LSK1", 4) || u32(4) != size) return false;
+        rows = u32(8);
+        pool = u32(12);
+        if (!rows || rows > mask || pool >= size) return false;
+        size_t next = header + rows * 12;
+        for (size_t i = 0; i < 4; ++i) {
+            size_t pos = 16 + i * 16;
+            Index ix{u32(pos), u32(pos + 4), u32(pos + 8)};
+            if (ix.base != next || ix.count > rows * 16 || u32(pos + 12) != 32) return false;
+            next += ix.count * 8;
+            if (next != ix.blocks) return false;
+            next += ((ix.count + 31) / 32) * 4;
+            index[i] = ix;
+        }
+        return next == pool && !bytes[pool] && !bytes[size - 1];
+    }
+
+public:
+    std::string result;
+    ~Lexicon() { if (mapping != MAP_FAILED) munmap(mapping, mapped); }
+
+    bool open(const char* path) {
+        if (!path || !*path) return false;
+        int fd = ::open(path, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) return false;
+        struct stat st{};
+        bool ok = !fstat(fd, &st) && map(fd, 0, st.st_size, st);
+        ::close(fd);
+        return ok;
+    }
+
+    bool region(int fd, long long start, long long length) {
+        struct stat st{};
+        return fd >= 0 && !fstat(fd, &st) && map(fd, start, length, st);
+    }
+
+    void lookup(const char* input, int mode, int limit) {
+        result.clear();
+        if (!input || !*input || mode < 0 || mode > 3 || limit < 1 || limit > 96) return;
+        size_t maxBytes = mode == 3 ? 256 : 64;
+        size_t n = strnlen(input, maxBytes + 1);
+        if (n > maxBytes) return;
+        Output out{limit, result, {}};
+        Str raw(input, n);
+        if (mode == 3) continuation(out, raw);
+        else if (mode == 2) english(out, raw);
+        else chinese(out, raw, mode == 1);
+    }
+};
+}
+
+extern "C" void* ls_keys_open(const char* path) try {
+    auto lexicon = std::make_unique<Lexicon>();
+    return lexicon->open(path) ? lexicon.release() : nullptr;
+} catch (...) { return nullptr; }
+
+extern "C" void* ls_keys_open_region(int fd, long long start, long long length) try {
+    auto lexicon = std::make_unique<Lexicon>();
+    return lexicon->region(fd, start, length) ? lexicon.release() : nullptr;
+} catch (...) { return nullptr; }
+
+extern "C" void ls_keys_close(void* handle) { delete static_cast<Lexicon*>(handle); }
+
+extern "C" const char* ls_keys_lookup(void* handle, const char* input, int mode, int limit) try {
+    if (!handle) return "";
+    auto& lexicon = *static_cast<Lexicon*>(handle);
+    lexicon.lookup(input, mode, limit);
+    return lexicon.result.c_str();
+} catch (...) { return ""; }

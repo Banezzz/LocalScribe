@@ -28,6 +28,18 @@ for flavor in ("offline", "connected", "trial"):
                     "Unexpected model manifest " + model)
         for lib in ("localscribe", "sherpa-onnx-c-api", "onnxruntime"):
             require("lib/arm64-v8a/lib" + lib + ".so" in files, "Missing " + lib)
+        lexicon = pkg.getinfo("assets/mobile.lex")
+        require(lexicon.compress_type == zipfile.ZIP_STORED, "Dictionary must support openFd")
+        require(pkg.read(lexicon) == (root / "keyboard/mobile.lex").read_bytes(),
+                "Wrong mobile dictionary")
+        for attribution in ["Jieba", "Keyboard-words", "Pinyin-data", "Pinyin-phrases", "Unicode"]:
+            filename = "licenses/" + attribution + ".txt"
+            require(pkg.read("assets/" + filename) == (root / filename).read_bytes(),
+                    "Wrong keyboard attribution " + attribution)
+        lib = pkg.read("lib/arm64-v8a/liblocalscribe.so")
+        for method in ["mapAsset", "candidates", "release"]:
+            require(("Java_org_localscribe_KeyboardLexicon_" + method).encode() in lib,
+                    "Missing keyboard binding " + method)
         model_files = {f for f in files if f.endswith(".onnx")}
         if "--voice" in sys.argv:
             require(model_files == {"assets/" + m["file"] for m in voice}, "Missing voice weights")
@@ -38,7 +50,6 @@ for flavor in ("offline", "connected", "trial"):
                         digest.update(part)
                 require(digest.hexdigest() == m["sha256"], "Unexpected voice model digest")
             require("assets/licenses/Voice-models.txt" in files, "Missing attribution")
-            lib = pkg.read("lib/arm64-v8a/liblocalscribe.so")
             for method in ["open", "embed", "segments", "split", "close"]:
                 require(("Java_org_localscribe_VoiceEngine_" + method).encode() in lib,
                         "Missing voice engine binding")

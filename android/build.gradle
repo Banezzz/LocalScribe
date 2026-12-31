@@ -23,7 +23,7 @@ android {
     ndkVersion '27.2.12479018'
 
     androidResources {
-        noCompress += ['bin', 'lsasr', 'onnx']
+        noCompress += ['bin', 'lsasr', 'onnx', 'lex']
     }
 
     flavorDimensions += 'privacy'
@@ -32,7 +32,7 @@ android {
         if (withStarter) {
             trial {
                 dimension 'privacy'
-                applicationIdSuffix '.voice'
+                applicationIdSuffix '.keyboard'
             }
         }
         connected {
@@ -69,8 +69,8 @@ android {
         applicationId 'org.localscribe'
         minSdk 26
         targetSdk 35
-        versionCode 6
-        versionName '0.6.0-preview.1'
+        versionCode 7
+        versionName '0.7.0-preview.1'
         ndk { abiFilters 'arm64-v8a' }
         externalNativeBuild {
             cmake {
@@ -168,9 +168,10 @@ if (withVoice) {
     }
 }
 
-// Common assets contain public manifests and license notices only.
+// Common assets contain the offline keyboard dictionary, manifests and licenses.
 def catalogDir = layout.buildDirectory.dir('generated/modelCatalog')
 def stageCatalog = tasks.register('stageModelCatalog', Sync) {
+    from file('../keyboard/mobile.lex')
     from file('../models/catalog.json')
     from file('../models/onnx.json')
     from file('../models/dual.json')
