@@ -4,6 +4,7 @@
     "kind": "dual",
     "tag": 3,
     "filename": "x-asr-160.lsasr",
+    "sha256": "6f270fd77228f14bfa0b7cce2f3b07316b92b7f58c3ad16909daa3eb452cc641",
     "note": "中英流式 · 160 ms",
     "name": "X-ASR 160 ms INT8",
     "archive": {

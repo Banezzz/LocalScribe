@@ -75,7 +75,7 @@ jobs:
           path: LocalScribe-windows-x64.zip
           if-no-files-found: error
   android:
-    name: Android offline and connected
+    name: Android trial, offline and connected
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -92,26 +92,60 @@ jobs:
         with:
           gradle-version: '8.11.1'
       - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
-      - run: gradle -p android --no-daemon --max-workers=3 assembleDebug
-      - name: Check both packaged manifests and models
+      - name: Prepare the trial model and real import fixture
         run: |
-          for type in offline connected; do
-            apk=(android/build/outputs/apk/$type/debug/*.apk)
-            test -f "$apk"
-            unzip -p "$apk" assets/catalog.json | cmp - models/catalog.json
-            unzip -p "$apk" assets/professional.txt | cmp - models/professional.txt
-            for lib in liblocalscribe libsherpa-onnx-c-api libonnxruntime; do
-              unzip -tq "$apk" "lib/arm64-v8a/$lib.so"
-            done
-            "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" > "$RUNNER_TEMP/$type"
+          python3 -B models/download.py base-q5_1
+          python3 -B - <<'PY'
+          import pathlib, os, sys, urllib.request
+          sys.path.insert(0, "models")
+          import download
+          item = download.read_catalog()["x-asr-160"]["archive"]
+          path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "x160.tar.bz2"
+          opener = urllib.request.build_opener(download.HTTPSRedirects)
+          download.dual_models.fetch(opener, item, path)
+          pack = download.read_catalog()["x-asr-160"]
+          work = path.parent / "trial-x"
+          work.mkdir()
+          target = pathlib.Path("server/models") / pack["filename"]
+          download.dual_models.extract(path, pack, work)
+          download.dual_models.assemble(work, pack, target)
+          download.dual_models.verify(target, pack)
+          PY
+      - name: Build non-debuggable preview APKs and test on-device model conversion
+        run: |
+          export LS_X160_ARCHIVE="$RUNNER_TEMP/x160.tar.bz2"
+          export LS_X160_OUTPUT="$RUNNER_TEMP/x160.lsasr"
+          gradle -p android --no-daemon --max-workers=3 -PwithStarter=true assemblePreview testConnectedPreviewUnitTest
+          python3 -B - <<'PY'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, "models")
+          import download
+          download.dual_models.verify(Path(os.environ["LS_X160_OUTPUT"]), download.read_catalog()["x-asr-160"])
+          PY
+      - name: Check APK signatures, permissions, native alignment and bundled model
+        run: |
+          set -euo pipefail
+          python3 -B tests/android_packages.py
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          for type in offline connected trial; do
+            apks=(android/build/outputs/apk/"$type"/preview/*.apk)
+            test "${#apks[@]}" -eq 1
+            apk=${apks[0]}
+            "$tools/apksigner" verify "$apk"
+            "$tools/zipalign" -c -P 16 4 "$apk"
+            "$tools/aapt" dump permissions "$apk" > "$RUNNER_TEMP/$type"
             grep -q android.permission.RECORD_AUDIO "$RUNNER_TEMP/$type"
+            "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/$type.badge"
+            if grep -q 'application-debuggable' "$RUNNER_TEMP/$type.badge"; then exit 1; fi
           done
-          if grep -q android.permission.INTERNET "$RUNNER_TEMP/offline"; then exit 1; fi
+          if grep -q android.permission.INTERNET "$RUNNER_TEMP/offline" "$RUNNER_TEMP/trial"; then exit 1; fi
           grep -q android.permission.INTERNET "$RUNNER_TEMP/connected"
+          grep -Fq "name='org.localscribe.trial'" "$RUNNER_TEMP/trial.badge"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Android-arm64-debug
-          path: android/build/outputs/apk/*/debug/*.apk
+          name: Android-arm64-preview
+          path: android/build/outputs/apk/*/preview/*.apk
           if-no-files-found: error
   mac:
     name: macOS and keyboard handoff

@@ -21,6 +21,10 @@ android {
     compileSdk 35
     ndkVersion '27.2.12479018'
 
+    androidResources {
+        noCompress += ['bin', 'lsasr']
+    }
+
     flavorDimensions += 'privacy'
     productFlavors {
         offline { dimension 'privacy' }
@@ -46,6 +50,18 @@ android {
             }
         }
         buildTypes.release.signingConfig = signingConfigs.localRelease
+    }
+
+    // Test devices need release-speed native inference. Never use release credentials
+    // for previews. Keep the two store release targets and normal debug builds separate.
+    buildTypes {
+        preview {
+            initWith release
+            signingConfig signingConfigs.debug
+            debuggable false
+            jniDebuggable false
+            matchingFallbacks = ['release']
+        }
     }
 
     defaultConfig {
@@ -85,31 +101,36 @@ dependencies {
 
 if (withStarter) {
     def starter = file('../server/models/ggml-base-q5_1.bin')
+    def live = file('../server/models/x-asr-160.lsasr')
+    def streaming = file('../models/dual.json')
     def catalog = file('../models/catalog.json')
     def starterDir = layout.buildDirectory.dir('generated/starterAssets')
     def stageStarter = tasks.register('stageStarter', Sync) {
         inputs.file(catalog)
-        inputs.file(starter)
-        from(starter)
+        inputs.files(starter, live, streaming)
+        from(starter, live)
         into(starterDir)
         doFirst {
             def model = new JsonSlurper().parse(catalog).find { it.id == 'base-q5_1' }
-            if (!starter.isFile() || starter.name != model.filename || starter.length() != model.bytes)
-                throw new GradleException('Prepare the trial weight with python3 models/download.py base-q5_1')
-            def sha = MessageDigest.getInstance('SHA-256')
-            starter.withInputStream { input ->
-                byte[] buf = new byte[262144]
-                int n
-                while ((n = input.read(buf)) != -1) sha.update(buf, 0, n)
+            def fast = new JsonSlurper().parse(streaming).find { it.id == 'x-asr-160' }
+            [[starter, model], [live, fast]].each { weight, entry ->
+                if (!weight.isFile() || weight.name != entry.filename || weight.length() != entry.bytes)
+                    throw new GradleException('Run python3 models/download.py base-q5_1 x-asr-160')
+                def sha = MessageDigest.getInstance('SHA-256')
+                weight.withInputStream { input ->
+                    byte[] buf = new byte[262144]
+                    int n
+                    while ((n = input.read(buf)) != -1) sha.update(buf, 0, n)
+                }
+                if (sha.digest().encodeHex().toString() != entry.sha256)
+                    throw new GradleException('Trial model SHA-256 mismatch')
             }
-            if (sha.digest().encodeHex().toString() != model.sha256)
-                throw new GradleException('Trial model SHA-256 mismatch')
         }
     }
     android.sourceSets.trial.java.srcDir('src/offline/java')
     android.sourceSets.trial.assets.srcDir(starterDir)
     tasks.configureEach {
-        if (name.startsWith('mergeTrial') && name.endsWith('Assets')) dependsOn stageStarter
+        if (name == 'preBuild') dependsOn stageStarter
     }
 }
 
