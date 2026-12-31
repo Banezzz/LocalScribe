@@ -16,6 +16,11 @@ internal static class Native
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern int ls_instruction(
+        int preset, [MarshalAs(UnmanagedType.LPUTF8Str)] string custom, out nint result);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     private static extern int ls_rewrite(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string text,
@@ -68,6 +73,12 @@ internal static class Native
     {
         if (!IsLocal(model, ".bin")) throw new InvalidDataException("请选择本机的 .bin 模型文件。");
         var code = ls_transcribe(model, data, length, language, mode, terms, out var output);
+        return Check(code, output);
+    }
+
+    public static string Instruction(int preset, string custom)
+    {
+        var code = ls_instruction(preset, preset == 7 ? custom : "", out var output);
         return Check(code, output);
     }
 
