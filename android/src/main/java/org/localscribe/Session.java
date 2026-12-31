@@ -34,12 +34,13 @@ final class Session {
 
     private void updateCachePolicy() {
         ActivityManager manager = app.getSystemService(ActivityManager.class);
-        boolean keep = recognition() == Recognition.CLASSIC &&
-                prefs.getBoolean("warm", false) && !manager.isLowRamDevice();
+        Recognition active = recognition();
+        boolean keep = active.verifier == null && prefs.getBoolean("warm", false)
+                && !manager.isLowRamDevice();
         if (keep) {
             ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
             manager.getMemoryInfo(info);
-            long model = new File(app.getNoBackupFilesDir(), ASR).length();
+            long model = new File(app.getNoBackupFilesDir(), active.preview).length();
             long editor = new File(app.getNoBackupFilesDir(), LLM).length();
             long reserve = info.threshold + (768L << 20) + 2 * (model + editor);
             keep = !info.lowMemory && info.availMem > reserve;

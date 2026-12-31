@@ -209,7 +209,7 @@ public final class Studio extends Activity implements Session.Display {
         previewSetting.setOnCheckedChangeListener((control, checked) ->
                 session.prefs.edit().putBoolean("preview", checked).apply());
         CheckBox warm = config.add(new CheckBox(this), 10);
-        warm.setText("内存充足时在本机保留模型权重");
+        warm.setText("内存充足时保留经典或极速模型，减少下次等待");
         warm.setChecked(session.prefs.getBoolean("warm", false));
         warm.setOnCheckedChangeListener((control, checked) -> {
             session.prefs.edit().putBoolean("warm", checked).apply();
@@ -676,6 +676,8 @@ public final class Studio extends Activity implements Session.Display {
     private void navigate(int section) {
         if (locked()) return;
         hideIme();
+        if (section == SETTINGS && shell.index != SETTINGS)
+            recognition.setSelection(session.recognition().ordinal());
         if (shell.index == section) shell.top();
         shell.show(section);
         state(initialStatus(), 0);
@@ -730,6 +732,8 @@ public final class Studio extends Activity implements Session.Display {
         boolean need = session.recognition().missing(session) != null;
         boolean home = shell.index == HOME;
         boolean mic = micReady();
+        // Keep visible downloads from being discarded by automatic screen-off.
+        shell.window.setKeepScreenOn(session.busy() && shell.index == MODELS);
         shell.lock(locked());
         advanced.setEnabled(!locked());
         shell.dock.setVisibility(home || session.busy() || !label.equals(initialStatus())
@@ -739,7 +743,6 @@ public final class Studio extends Activity implements Session.Display {
             active.setText(session.modelName(session.recognition().preview) + "  ·  " + session.recognition().label
                     + (session.recognition().verifier != null ? "校对" : "") + "  ·  本机");
         }
-        if (!locked()) recognition.setSelection(session.recognition().ordinal());
         active.setVisibility(home ? View.VISIBLE : View.GONE);
         status.setText(label);
         meter.setProgress(level);
