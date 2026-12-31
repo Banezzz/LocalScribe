@@ -12,6 +12,25 @@ struct KeyboardBridge {
         case preview(String)
         case insert(String)
         case review(source: String, candidate: String?, reason: String)
+        case verification(initial: String, verified: String, reason: String)
+        case rejected(String)
+
+        struct Choices {
+            let first: String
+            let second: String
+            let reason: String
+            let speech: Bool
+        }
+
+        var choices: Choices? {
+            switch self {
+            case let .review(source, candidate, reason):
+                return Choices(first: source, second: candidate ?? "", reason: reason, speech: false)
+            case let .verification(initial, verified, reason):
+                return Choices(first: initial, second: verified, reason: reason, speech: true)
+            default: return nil
+            }
+        }
     }
 
     // The host chooses the execution engine once per session. A keyboard
@@ -20,11 +39,16 @@ struct KeyboardBridge {
         let session: UUID
         let labels: [String]
         let initial: Int
+        let profile: String
+        let verifies: Bool
 
-        init(labels: [String] = ["仅转录"], initial: Int = 0) {
+        init(labels: [String] = ["仅转录"], initial: Int = 0,
+             profile: String = "经典", verifies: Bool = false) {
             self.session = UUID()
             self.labels = labels
             self.initial = labels.indices.contains(initial) ? initial : 0
+            self.profile = profile
+            self.verifies = verifies
         }
     }
 

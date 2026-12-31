@@ -62,7 +62,7 @@ final class KeyboardChannel {
         responseLifetime = 2
         response = nil
         if let delivery {
-            if case .review = delivery { responseLifetime = 30 }
+            if delivery.choices != nil { responseLifetime = 30 }
             response = try? KeyboardBridge.seal(delivery, for: current)
         }
         phase = response == nil ? .failed : .finished

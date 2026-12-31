@@ -21,6 +21,7 @@ final class KeyboardViewController: UIInputViewController {
     private let compare = UIStackView()
     private let preview = UITextView()
     private let accept = UIButton(type: .system)
+    private let keep = UIButton(type: .system)
     private var letterRows: [UIStackView] = []
     private var letters: [UIButton] = []
     private var capitalized = false
@@ -92,7 +93,6 @@ final class KeyboardViewController: UIInputViewController {
         preview.font = .systemFont(ofSize: 15)
         preview.layer.cornerRadius = 8
         compare.addArrangedSubview(preview)
-        let keep = UIButton(type: .system)
         keep.setTitle("插入原文", for: .normal)
         keep.addTarget(self, action: #selector(choose(_:)), for: .touchUpInside)
         accept.setTitle("插入建议", for: .normal)
@@ -248,12 +248,11 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func choose(_ button: UIButton) {
-        guard !compare.isHidden, let active = job,
-              case let .review(source, candidate, _)? = delivery(active) else {
+        guard !compare.isHidden, let active = job, let choices = delivery(active)?.choices else {
             endJob("结果已失效，请重新听写")
             return
         }
-        insert(button === accept ? candidate : source, into: active)
+        insert(button === accept ? choices.second : choices.first, into: active)
     }
 
     private func insert(_ text: String?, into active: Job) {
@@ -285,11 +284,21 @@ final class KeyboardViewController: UIInputViewController {
             case .insert(let text):
                 insert(text, into: active)
                 return
-            case let .review(source, candidate, reason):
-                titleLabel.text = reason + " · 未自动写入"
-                preview.text = "原文\n" + source + (candidate.map { "\n\n建议\n" + $0 } ?? "")
+            case let .rejected(reason):
+                endJob(reason)
+                return
+            case .verification, .review:
+                guard let choices = reply.choices else { endJob(); return }
+                titleLabel.text = choices.reason + " · 未自动写入"
+                let firstLabel = choices.speech ? "X-ASR 初稿" : "原文"
+                let secondLabel = choices.speech ? "Qwen3-ASR 校对" : "建议"
+                preview.text = firstLabel + "\n" + (choices.first.isEmpty ? "未识别" : choices.first)
+                    + (choices.second.isEmpty ? "" : "\n\n" + secondLabel + "\n" + choices.second)
                 preview.setContentOffset(.zero, animated: false)
-                accept.isHidden = candidate == nil
+                keep.setTitle(choices.speech ? "插入初稿" : "插入原文", for: .normal)
+                accept.setTitle(choices.speech ? "插入校对稿" : "插入建议", for: .normal)
+                keep.isHidden = choices.first.isEmpty
+                accept.isHidden = choices.second.isEmpty
                 letterRows.forEach { $0.isHidden = true }
                 compare.isHidden = false
             }
@@ -350,9 +359,11 @@ final class KeyboardViewController: UIInputViewController {
                 titleLabel.text = label + "  ·  正在录音  ·  \(seconds) 秒"
             }
         } else if waiting {
-            titleLabel.text = job?.action == .stop ? "正在本机转录" : "正在连接主 App"
+            let processing = status?.menu.verifies == true ? "正在本机校对" : "正在本机转录"
+            titleLabel.text = job?.action == .stop ? processing : "正在连接主 App"
         } else {
-            titleLabel.text = ready ? "LocalScribe  ·  麦克风会话已开启" : "请先在 LocalScribe 开启限时键盘会话"
+            let profile = status?.menu.profile ?? ""
+            titleLabel.text = ready ? "LocalScribe  ·  \(profile)模式  ·  麦克风会话已开启" : "请先在 LocalScribe 开启限时键盘会话"
         }
     }
 }
