@@ -15,6 +15,7 @@ final class KeyboardChannel {
     private var phase: KeyboardBridge.Phase = .idle
     private var response: KeyboardBridge.Envelope?
     private var completed: Date?
+    private var responseLifetime: TimeInterval = 2
     private var lastHeartbeat = Date.distantPast
 
     init(onStart: @escaping () -> Bool, onStop: @escaping () -> Void, onCancel: @escaping () -> Void) {
@@ -47,10 +48,14 @@ final class KeyboardChannel {
     }
 
     // The owner discards results from any job that received onCancel.
-    func finish(text: String?) {
+    func finish(_ delivery: KeyboardBridge.Delivery?) {
         guard phase == .listening || phase == .processing, let current else { return }
         guard liveCommand() != nil else { reset(); return }
-        if let text, !text.isEmpty { response = try? KeyboardBridge.seal(text, for: current) }
+        responseLifetime = 2
+        if let delivery {
+            if case .review = delivery { responseLifetime = 30 }
+            response = try? KeyboardBridge.seal(delivery, for: current)
+        }
         phase = response == nil ? .failed : .finished
         completed = Date()
         publish()
@@ -96,7 +101,10 @@ final class KeyboardChannel {
                 publish()
                 if phase == .processing { onStop() }
             }
-            if let completed, Date().timeIntervalSince(completed) >= 2 { reset(); return }
+            if let completed, !(0..<responseLifetime).contains(Date().timeIntervalSince(completed)) {
+                reset()
+                return
+            }
         }
         if Date().timeIntervalSince(lastHeartbeat) >= 0.5 { publish() }
     }

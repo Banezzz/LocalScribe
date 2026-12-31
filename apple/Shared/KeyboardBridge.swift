@@ -8,6 +8,11 @@ struct KeyboardBridge {
     enum Action: String, Codable { case start, stop, cancel }
     enum Phase: String, Codable { case idle, listening, processing, finished, failed }
 
+    enum Delivery: Codable, Equatable {
+        case insert(String)
+        case review(source: String, candidate: String?, reason: String)
+    }
+
     struct Command: Codable {
         let ticket: UUID
         let request: UUID
@@ -39,21 +44,20 @@ struct KeyboardBridge {
             sharedInfo: Data("LocalScribe/keyboard/v1".utf8), outputByteCount: 32)
     }
 
-    static func seal(_ text: String, for command: Command) throws -> Envelope {
+    static func seal(_ delivery: Delivery, for command: Command) throws -> Envelope {
         let sender = PrivateKey()
         let key = try derive(sender, peer: command.publicKey, request: command.request)
-        let box = try AES.GCM.seal(Data(text.utf8), using: key,
+        let box = try AES.GCM.seal(JSONEncoder().encode(delivery), using: key,
                                    authenticating: Data(command.ticket.uuidString.utf8))
         guard let combined = box.combined else { throw CocoaError(.coderInvalidValue) }
         return Envelope(publicKey: sender.publicKey.rawRepresentation, ciphertext: combined)
     }
 
-    static func decrypt(_ response: Envelope, key: PrivateKey, request: UUID, ticket: UUID) throws -> String {
+    static func decrypt(_ response: Envelope, key: PrivateKey, request: UUID, ticket: UUID) throws -> Delivery {
         let derived = try derive(key, peer: response.publicKey, request: request)
         let box = try AES.GCM.SealedBox(combined: response.ciphertext)
         let bytes = try AES.GCM.open(box, using: derived, authenticating: Data(ticket.uuidString.utf8))
-        guard let text = String(data: bytes, encoding: .utf8) else { throw CocoaError(.coderReadCorrupt) }
-        return text
+        return try JSONDecoder().decode(Delivery.self, from: bytes)
     }
 
     // Different writers for the two files. Atomic replacement prevents torn reads.

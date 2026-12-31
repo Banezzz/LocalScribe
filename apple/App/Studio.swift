@@ -21,6 +21,8 @@ final class Studio: ObservableObject {
     @Published var phase = Phase.idle
     @Published var text = ""
     @Published var original = ""
+    @Published var suggestion = ""
+    @Published var reviewReason = ""
     @Published var history: [String] = []
     @Published var remember = false { didSet { if !remember { history.removeAll() } } }
     @Published var message = ""
@@ -115,7 +117,8 @@ final class Studio: ObservableObject {
     }
 
     func clear() {
-        text = ""; original = ""; history.removeAll(); latency = nil; message = ""
+        text = ""; original = ""; suggestion = ""; reviewReason = ""
+        history.removeAll(); latency = nil; message = ""
     }
 
     private func validate(_ settings: Recipe) throws {
@@ -166,7 +169,6 @@ final class Studio: ObservableObject {
 
     private func prepare(_ destination: Destination?) {
         guard !speechName.isEmpty else { message = "请先导入 Whisper 语音模型"; return }
-        do { try validate(recipe) } catch { message = error.localizedDescription; return }
         current = UUID()
         let id = current
         phase = .permission
@@ -285,6 +287,7 @@ final class Studio: ObservableObject {
                 guard id == current else { return }
                 var instructions = config
                 var source = raw
+                var expand = false
                 switch target {
                 case .command:
                     source = text
@@ -296,9 +299,9 @@ final class Studio: ObservableObject {
                     instructions.custom = raw
                     instructions.preset = 7
                 #endif
-                default: break
+                default: expand = true
                 }
-                try await process(source, instructions, id, stopped)
+                try await process(source, instructions, id, stopped, expand: expand)
             } catch { fail(error, id) }
         }
     }
@@ -310,23 +313,65 @@ final class Studio: ObservableObject {
         target = .draft
         phase = .writing
         pending = Task {
-            do { try validate(recipe); try await process(text, recipe, id, now) }
+            do { try await process(text, recipe, id, now) }
             catch { fail(error, id) }
         }
     }
 
-    private func process(_ source: String, _ settings: Recipe, _ id: UUID, _ stopped: TimeInterval) async throws {
+    private func process(_ source: String, _ settings: Recipe, _ id: UUID, _ stopped: TimeInterval,
+                         expand: Bool = false) async throws {
         try Task.checkCancellation()
-        if !session { original = source; text = source }
-        if settings.engine != .plain {
-            phase = .writing
-            #if os(macOS)
-            indicator.update(phase.rawValue)
-            #endif
+        if !session {
+            original = source
+            text = source
+            suggestion = ""
+            reviewReason = ""
         }
-        let output = try await settings.edit(source)
+        let output: String
+        var warning: String?
+        do {
+            // Match before validating any editor settings. Snippets never enter an editor.
+            if expand, let expansion = try settings.expansion(source) {
+                output = expansion
+            } else if settings.engine == .plain {
+                output = source
+            } else {
+                try validate(settings)
+                phase = .writing
+                #if os(macOS)
+                indicator.update(phase.rawValue)
+                #endif
+                output = try await settings.edit(source)
+                warning = Recipe.review(source, output)
+            }
+        } catch {
+            guard current == id && !Task.isCancelled else { return }
+            #if os(iOS)
+            if case .keyboard = target {
+                let reason = (error as? Failure)?.message ?? "改写失败"
+                channel.finish(.review(source: source, candidate: nil, reason: reason))
+                finish()
+                return
+            }
+            #endif
+            throw error
+        }
         guard current == id && !Task.isCancelled else { return }
         latency = now - stopped
+        if let warning {
+            message = warning + "，未自动写入"
+            if !session {
+                suggestion = output
+                reviewReason = warning
+            }
+            #if os(iOS)
+            if case .keyboard = target {
+                channel.finish(.review(source: source, candidate: output.isEmpty ? nil : output, reason: warning))
+            }
+            #endif
+            finish()
+            return
+        }
         if !session {
             text = output
             if remember { history = Array(([output] + history).prefix(10)) }
@@ -334,7 +379,7 @@ final class Studio: ObservableObject {
         message = "完成"
         switch target {
         #if os(iOS)
-        case .keyboard: channel.finish(text: output)
+        case .keyboard: channel.finish(.insert(output))
         #else
         case .external(let field):
             guard let field, autoInsert, field.insert(output) else {
@@ -355,7 +400,7 @@ final class Studio: ObservableObject {
         guard id == current else { return }
         message = (error as? Failure)?.message ?? "处理失败，未自动写入"
         #if os(iOS)
-        if case .keyboard = target { channel.finish(text: nil) }
+        if case .keyboard = target { channel.finish(nil) }
         #endif
         finish()
     }

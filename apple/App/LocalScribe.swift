@@ -257,6 +257,23 @@ struct Workspace: View {
                 }.disabled(studio.text.isEmpty)
                 Button("清空", role: .destructive) { studio.clear() }
             }
+            if !studio.reviewReason.isEmpty {
+                VStack(alignment: .leading, spacing: 9) {
+                    Label(studio.reviewReason, systemImage: "exclamationmark.triangle")
+                        .font(.subheadline.bold()).foregroundStyle(.orange)
+                    Text("原文").font(.caption.bold()).foregroundStyle(.secondary)
+                    Text(studio.original)
+                    if !studio.suggestion.isEmpty {
+                        Text("建议").font(.caption.bold()).foregroundStyle(.secondary)
+                        Text(studio.suggestion)
+                        HStack {
+                            Button("保留原文") { studio.text = studio.original }
+                            Button("采用建议") { studio.text = studio.suggestion }.buttonStyle(.bordered)
+                        }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                    .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            }
             TextEditor(text: $studio.text).font(.body).scrollContentBackground(.hidden)
                 .autocorrectionDisabled().frame(minHeight: 130)
                 .overlay(alignment: .topLeading) {
@@ -280,7 +297,12 @@ struct Workspace: View {
             if !studio.history.isEmpty {
                 DisclosureGroup("本次会话记录") {
                     ForEach(studio.history.indices, id: \.self) { index in
-                        Button { studio.text = studio.history[index] } label: {
+                        Button {
+                            studio.original = ""
+                            studio.reviewReason = ""
+                            studio.suggestion = ""
+                            studio.text = studio.history[index]
+                        } label: {
                             Text(studio.history[index]).lineLimit(2)
                         }
                     }
