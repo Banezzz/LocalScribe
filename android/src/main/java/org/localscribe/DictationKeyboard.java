@@ -29,6 +29,17 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         state("等待超时，已丢弃", 0);
     };
 
+    private String reviewReason = "";
+    private final Runnable countdown = new Runnable() {
+        @Override public void run() {
+            if (comparison == null || !comparison.pending() || target == null) return;
+            long time = deadline - SystemClock.elapsedRealtime();
+            if (time <= 0) { expire.run(); return; }
+            status.setText(reviewReason + " · 剩余 " + ((time + 999) / 1000) + " 秒");
+            timer.postDelayed(this, Math.min(1000L, time));
+        }
+    };
+
     private void arm(int seconds) {
         timer.removeCallbacks(expire);
         deadline = SystemClock.elapsedRealtime() + seconds * 1000L;
@@ -37,6 +48,8 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
 
     private void clearTarget() {
         timer.removeCallbacks(expire);
+        timer.removeCallbacks(countdown);
+        reviewReason = "";
         deadline = 0;
         target = null;
         connection = null;
@@ -144,7 +157,10 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         arm(30);
         shortcuts.setVisibility(View.GONE);
         comparison.show(source, candidate, speech);
-        state(reason + " · 30 秒内选择", 0);
+        reviewReason = reason;
+        state(reason, 0);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
+        countdown.run();
     }
 
     @Override public void result(String text) {

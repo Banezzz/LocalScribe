@@ -64,15 +64,16 @@ public final class Studio extends Activity implements Session.Display {
         active = dock.title("", 14);
         modes = new SpeechSwitch(page, session, this::quickMode);
         Design mic = page.add(new Design(this, 16, -1), 18);
-        status = dock.title("", 16);
-        meter = dock.level();
-        preview = dock.preview();
         LinearLayout row = dock.row();
         record = dock.button(row, "开始听写", true, this::listen);
         cancel = dock.button(row, "取消", false, () -> {
             comparison.clear();
             session.cancel();
         });
+        // Changing feedback below the main action never moves the stop target.
+        status = dock.title("", 16);
+        meter = dock.level();
+        preview = dock.preview();
         comparison = new Comparison(mic, false, value -> {
             result(value);
             state("已应用选择", 0);
@@ -121,7 +122,19 @@ public final class Studio extends Activity implements Session.Display {
         editor = config.button(row, "导入 .gguf", false, () -> choose(2));
         config.title("语音模型可导入 .bin 和 .lsasr，文字改写导入 .gguf。经典、X-ASR 和两种校对模型分别保留。导入后替换同一栏的旧模型。", 13);
         config.title("请在电脑的项目根目录运行下列命令，依次导入需要的 .lsasr。要使用 480 ms 的版本，请将 x-asr-160 替换为 x-asr-480。", 13);
-        config.title("python3 models/download.py x-asr-160 qwen3-asr-0.6b qwen3-asr-1.7b", 13);
+        config.title("python3 models/download.py x-asr-160", 13).setTextIsSelectable(true);
+        config.title("需要均衡或精准时，再下载对应的校对包。", 13);
+        config.title("python3 models/download.py qwen3-asr-0.6b", 13).setTextIsSelectable(true);
+        config.title("python3 models/download.py qwen3-asr-1.7b", 13).setTextIsSelectable(true);
+        config.button(config.row(), "在浏览器查看设备选型指南", false, () -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(
+                        "https://github.com/Banezzz/LocalScribe/blob/main/docs/hardware.md"))
+                        .addCategory(Intent.CATEGORY_BROWSABLE));
+            } catch (ActivityNotFoundException ex) {
+                Toast.makeText(this, "未找到浏览器，请查阅项目 docs/hardware.md", Toast.LENGTH_LONG).show();
+            }
+        });
         config.title("在电脑的项目根目录运行 python3 models/download.py sensevoice-int8 或 python3 models/download.py paraformer-int8，再导入生成的 .lsasr。", 13);
         CheckBox previewSetting = config.add(new CheckBox(this), 10);
         previewSetting.setText("主应用和键盘中显示本机实时预览");
@@ -250,6 +263,10 @@ public final class Studio extends Activity implements Session.Display {
         edit.button(edit.row(), "处理当前文字", true, () -> {
             scroll.smoothScrollTo(0, 0);
             learnEdit();
+            if (comparison.pending()) {
+                state("请先核对上次结果，再进行改写", 0);
+                return;
+            }
             session.edit(output.getText().toString(), prompt.getText().toString());
         });
 
@@ -524,7 +541,8 @@ public final class Studio extends Activity implements Session.Display {
         }
         welcome.setVisibility(installed ? View.GONE : View.VISIBLE);
         Design.controls(record, cancel, status, meter, session, review, true,
-                need ? "获取语音模型" : "开始听写", "停止并转录");
+                need ? "获取语音模型" : "开始听写",
+                session.recognition().verifier == null ? "停止并转录" : "停止并校对");
         modes.update(review);
         voice.setEnabled(!session.busy());
         editor.setEnabled(!session.busy());

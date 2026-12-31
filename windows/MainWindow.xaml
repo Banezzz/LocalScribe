@@ -212,11 +212,11 @@
             <Separator Margin="0,12" />
             <TextBlock x:Name="SlotsLabel" TextWrapping="Wrap" Margin="0,0,0,8" />
             <TextBlock TextWrapping="Wrap" Margin="0,0,0,6"
-                Text="建议可用内存：极速 0.8 GB，均衡 3 GB，精准 4.5 GB。极速只用 X-ASR，均衡和精准分别用 Qwen3-ASR 0.6B 和 1.7B 校对。三档均支持自动识别、中英文，不支持直接译英。" />
+                Text="极速、均衡、精准建议分别预留 0.8、3、4.5 GB 可用内存。极速只用 X-ASR，均衡和精准分别用 Qwen3-ASR 0.6B 和 1.7B 校对。三档均支持自动识别、中英文，不支持直接译英。" />
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,4"
-                Text="在项目根目录运行下列命令，导入生成的 .lsasr 文件（可多选）。X-ASR 默认示例为 160 ms，改用 480 ms 时只替换 X 模型。文字编辑模型单独配置。" />
+                Text="先运行第一行。均衡另选第二行，精准另选第三行。导入生成的 .lsasr 文件（可多选）。使用 480 ms 时把第一行的 160 改为 480。" />
             <TextBox IsReadOnly="True" Margin="0,0,0,10" FontFamily="Consolas"
-                Text="python3 models/download.py x-asr-160 qwen3-asr-0.6b qwen3-asr-1.7b&#10;python3 models/download.py x-asr-480" />
+                Text="python3 models/download.py x-asr-160&#10;python3 models/download.py qwen3-asr-0.6b&#10;python3 models/download.py qwen3-asr-1.7b" />
             <TextBlock Text="其他经典听写模型" FontWeight="SemiBold" Margin="0,0,0,6" />
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,4"
                 Text="SenseVoice 和 Paraformer 可用以下命令下载打包，在「导入语音模型」中打开 .lsasr，按文件内容识别。" />
