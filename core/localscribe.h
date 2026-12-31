@@ -27,6 +27,16 @@ LS_API int ls_rewrite(const char *gguf, const char *text, const char *instructio
 // Pass the source for language hints (1..6), or the user's instruction (7).
 LS_API int ls_instruction(int preset, const char *context, char **result);
 LS_API int ls_simplify(const char *text, char **result);
+// Only a whole-utterance match for a ::trigger=>expansion entry returns text.
+// A miss is LS_OK with *result == NULL. A nonzero status must not trigger a network fallback.
+LS_API int ls_snippet(const char *dictionary, const char *transcript, char **result);
+
+// Bitwise reasons to withhold automatic delivery. No transcript is retained.
+enum LSChange { LS_NUMBER = 1, LS_NEGATION = 2, LS_LINK = 4, LS_EMPTY = 8 };
+LS_API int ls_review(const char *source, const char *candidate);
+
+// Desktop defaults to retaining weights, mobile to memory-saving mode. No decoder state is reused.
+LS_API void ls_set_warm(int enabled);
 LS_API int ls_prepare(const char *model);
 LS_API void ls_unload(void);
 LS_API void ls_free(char *result);
