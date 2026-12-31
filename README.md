@@ -35,4 +35,4 @@
 
 ## 许可
 
-LocalScribe 自有代码和文档采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)，标识为 `LicenseRef-MITNC-1.0`。这是有使用限制的源码公开许可。请先阅读[冻结版本](https://github.com/the-shop/mitnc/blob/main/versions/MITNC-1.0/LICENSE)和本仓库的适用条款。上游组件保留[原许可](licenses/)，Windows 音频库保留 [NAudio 许可](windows/NAudio.LICENSE.txt)。模型单独分发，使用和再分发请遵循各模型作者的条款。
+LocalScribe 自有代码和文档采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)，标识为 `LicenseRef-MITNC-1.0`。这是有使用限制的源码公开许可。请先阅读[冻结版本](https://github.com/the-shop/mitnc/blob/main/versions/MITNC-1.0/LICENSE)和本仓库的适用条款。上游组件保留[原许可](licenses/)，简体中文预设使用 [OpenCC](https://github.com/BYVoid/OpenCC) 的 TSCharacters 和 TSPhrases 转换数据，取第一候选并按最长匹配处理，保留 [Apache-2.0 许可](licenses/OpenCC.txt)。Windows 音频库保留 [NAudio 许可](windows/NAudio.LICENSE.txt)。模型单独分发，使用和再分发请遵循各模型作者的条款。

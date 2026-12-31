@@ -29,6 +29,9 @@ int main() {
     }
     CHECK(ls_instruction(7, " ", &result) == LS_INVALID && result == nullptr);
     CHECK(ls_instruction(8, "unused", &result) == LS_INVALID && result == nullptr);
+    CHECK(ls_simplify("我們明天下午3點開會，請準備項目資料。API", &result) == LS_OK);
+    CHECK(std::string(result) == "我们明天下午3点开会，请准备项目资料。API");
+    ls_free(result);
     ls_unload();
     ls_free(nullptr);
 }

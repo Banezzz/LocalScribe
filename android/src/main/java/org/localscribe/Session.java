@@ -23,6 +23,7 @@ final class Session {
                                              byte[] language, int mode, byte[] dictionary);
     private static native byte[] rewrite(byte[] model, byte[] text, byte[] instruction);
 
+    private static native byte[] simplify(byte[] text);
     private static native byte[] instruction(int preset, byte[] custom);
 
     static final class Target {
@@ -198,6 +199,11 @@ final class Session {
             }
             if (edited.isEmpty() || edited.length() > 32768 || version != settingsVersion)
                 throw new IOException();
+            if (preset == 6) {
+                byte[] simplified = simplify(edited.getBytes(UTF_8));
+                if (simplified[0] != 0) throw new IOException();
+                edited = decode(simplified);
+            }
             finish(task, "优化完成", edited);
         } catch (Exception ex) {
             ready.cancel(false);

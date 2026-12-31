@@ -25,6 +25,7 @@ LS_API int ls_transcribe(const char *model, const float *samples, int count,
 LS_API int ls_rewrite(const char *gguf, const char *text, const char *instruction, char **result);
 // Presets 1..7: natural, concise, email, actions, English, Simplified Chinese, custom.
 LS_API int ls_instruction(int preset, const char *custom, char **result);
+LS_API int ls_simplify(const char *text, char **result);
 LS_API int ls_prepare(const char *model);
 LS_API void ls_unload(void);
 LS_API void ls_free(char *result);

@@ -56,3 +56,10 @@ Java_org_localscribe_Session_instruction(JNIEnv* env, jclass, jint preset, jbyte
     int status = ls_instruction(preset, bytes(env, custom).c_str(), &result);
     return response(env, status, result);
 }
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_org_localscribe_Session_simplify(JNIEnv* env, jclass, jbyteArray text) {
+    char* result = nullptr;
+    int status = ls_simplify(bytes(env, text).c_str(), &result);
+    return response(env, status, result);
+}

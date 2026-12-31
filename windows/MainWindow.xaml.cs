@@ -342,6 +342,8 @@ public partial class MainWindow : Window
             if (EngineChoice != Editing.None)
                 await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
             if (cancelled) { SetStage(Stage.Ready, "已取消", ""); return; }
+            if (EngineChoice != Editing.None && Preset.SelectedIndex == 5)
+                result = Native.Simplify(result);
             Display(transcript, result);
             if (Keep.IsChecked == true)
             {

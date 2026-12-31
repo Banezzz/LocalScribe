@@ -97,10 +97,14 @@ struct Recipe {
         try Task.checkCancellation()
         if engine == .plain { return text }
         let instruction = try Self.native { ls_instruction(Int32(preset), custom, $0) }
+        let edited: String
         if engine == .device {
-            return try Self.native { ls_rewrite(ModelKind.editor.file.path, text, instruction, $0) }
+            edited = try Self.native { ls_rewrite(ModelKind.editor.file.path, text, instruction, $0) }
+        } else {
+            edited = try await Remote.complete(self, instruction, text)
         }
-        return try await Remote.complete(self, instruction, text)
+        if preset == 6 { return try Self.native { ls_simplify(edited, $0) } }
+        return edited
     }
 }
 

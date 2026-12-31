@@ -28,6 +28,10 @@ internal static class Native
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern int ls_simplify([MarshalAs(UnmanagedType.LPUTF8Str)] string text, out nint result);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     private static extern void ls_free(nint result);
 
     public static bool IsLocal(string path, string extension)
@@ -73,6 +77,12 @@ internal static class Native
     {
         if (!IsLocal(model, ".bin")) throw new InvalidDataException("请选择本机的 .bin 模型文件。");
         var code = ls_transcribe(model, data, length, language, mode, terms, out var output);
+        return Check(code, output);
+    }
+
+    public static string Simplify(string text)
+    {
+        var code = ls_simplify(text, out var output);
         return Check(code, output);
     }
 
