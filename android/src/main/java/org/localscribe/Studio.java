@@ -22,6 +22,8 @@ public final class Studio extends Activity implements Session.Display {
     private Session session;
     private Button record, cancel, voice, editor;
     private SpeechSwitch modes;
+    private VoicePanel speaker;
+    private boolean voicePermissionPending, voiceInterrupted, resumed;
     private StudioLayout shell;
     private Design center, config, setup, keyboardTest;
     private TextView welcome, latency, keyboardState;
@@ -59,6 +61,7 @@ public final class Studio extends Activity implements Session.Display {
         if (android.os.Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         starterTried = saved != null && saved.getBoolean("starterTried");
         triedVoice = saved != null && saved.getBoolean("triedVoice");
+        voiceInterrupted = saved != null && saved.getBoolean("voiceInterrupted");
         shell = new StudioLayout(this, this::navigate);
         hadPermissionRequest = session.prefs.getBoolean("micRequested", false);
         buildHome(shell.pages[HOME], shell.dock);
@@ -75,6 +78,11 @@ public final class Studio extends Activity implements Session.Display {
         active.setSingleLine(true);
         active.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         modes = new SpeechSwitch(page, session, this::quickMode);
+        speaker = new VoicePanel(this, session, page, shell.pages[SETTINGS], () -> {
+            if (locked()) return;
+            navigate(SETTINGS);
+            shell.top();
+        }, this::beginVoice);
         setup = page.add(new Design(this, 14, -1), 12);
         setup.title("第一次听写", 19);
         LinearLayout progress = setup.row();
@@ -201,7 +209,7 @@ public final class Studio extends Activity implements Session.Display {
     }
 
     private void buildSettings(Design page) {
-        config = page.add(new Design(this, 14, -1), 0);
+        config = page.add(new Design(this, 14, -1), 12);
         config.title("听写设置", 19);
         CheckBox previewSetting = config.add(new CheckBox(this), 10);
         previewSetting.setText("主应用和键盘中显示本机实时预览");
@@ -349,6 +357,7 @@ public final class Studio extends Activity implements Session.Display {
     }
 
     @Override protected void onDestroy() {
+        if (speaker != null) speaker.leave();
         if (connections != null) connections.close();
         super.onDestroy();
     }
@@ -472,7 +481,7 @@ public final class Studio extends Activity implements Session.Display {
     }
 
     private void saveRecognition() {
-        if (session.busy()) return;
+        if (locked()) return;
         Recognition next = Recognition.values()[recognition.getSelectedItemPosition()];
         int lang = language.getSelectedItemPosition();
         int format = mode.getSelectedItemPosition();
@@ -496,7 +505,7 @@ public final class Studio extends Activity implements Session.Display {
         String instruction = custom.getText().toString().trim();
         String error = null;
         Target remote = null;
-        if (session.busy()) error = "请先停止当前任务";
+        if (locked()) error = "请先停止当前任务";
         else if (selected == 1 && !session.has(LLM)) error = "请先导入 GGUF 模型";
         else if (selected != 0 && number == 7 && instruction.isEmpty()) error = "请填写自定义指令";
         else if (Transport.AVAILABLE && selected == 2) {
@@ -523,6 +532,7 @@ public final class Studio extends Activity implements Session.Display {
     }
 
     private void choose(int request) {
+        if (locked()) return;
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
@@ -543,6 +553,23 @@ public final class Studio extends Activity implements Session.Display {
             CatalogItem item = catalog[index];
             session.install(intent.getData(), item.slot, item);
         }
+    }
+
+    private void beginVoice() {
+        if (!resumed || locked()) return;
+        hideIme();
+        if (!micReady()) {
+            voicePermissionPending = true;
+            authorize();
+            return;
+        }
+        // Opening the guide does not open the mic. Each take requires its own tap.
+        voicePermissionPending = false;
+        session.beginVoice();
+    }
+
+    @Override public void voiceProgress(int peak, int remainingMs) {
+        if (resumed) speaker.progress(peak, remainingMs);
     }
 
     private void authorize() {
@@ -566,8 +593,13 @@ public final class Studio extends Activity implements Session.Display {
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(code, permissions, grants);
-        if (code != 3) return;
+        if (code != 3 || session.enrolling()) return;
         boolean allowed = grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED;
+        if (voicePermissionPending && allowed) {
+            if (resumed) beginVoice();
+            return;
+        }
+        voicePermissionPending = false;
         String note = allowed ? "麦克风已授权，请点击开始听写" : "请在系统设置的应用权限中允许麦克风";
         refreshAccess();
         state(note, 0);
@@ -575,7 +607,7 @@ public final class Studio extends Activity implements Session.Display {
     }
 
     private void listen() {
-        if (comparison.pending()) return;
+        if (comparison.pending() || session.enrolling()) return;
         if (!session.busy() && session.recognition().missing(session) != null) {
             if (canUseStarter()) {
                 installStarter();
@@ -614,7 +646,7 @@ public final class Studio extends Activity implements Session.Display {
     }
 
     private boolean locked() {
-        return session.busy() || comparison.pending();
+        return session.busy() || session.enrolling() || comparison.pending();
     }
 
     private boolean micReady() {
@@ -661,6 +693,10 @@ public final class Studio extends Activity implements Session.Display {
     }
 
     private void cancelTask() {
+        if (session.enrolling()) {
+            speaker.leave();
+            return;
+        }
         boolean review = comparison.pending();
         comparison.clear();
         session.cancel();
@@ -684,7 +720,8 @@ public final class Studio extends Activity implements Session.Display {
     }
 
     @Override public void onBackPressed() {
-        if (comparison.pending()) {
+        if (session.enrolling()) speaker.leave();
+        else if (comparison.pending()) {
             shell.top();
             status.announceForAccessibility("请选择一份结果或点放弃");
         } else if (session.busy()) cancelTask();
@@ -749,12 +786,13 @@ public final class Studio extends Activity implements Session.Display {
         record.setKeepScreenOn(session.recording());
         String action = need ? (canUseStarter() ? "重试安装" : "选择模型")
                 : !mic ? "允许麦克风" : "开始听写";
-        Design.controls(record, cancel, status, meter, session, review, true, action,
+        Design.controls(record, cancel, status, meter, session, review, !session.enrolling(), action,
                 session.recognition().verifier == null ? "停止并转录" : "停止并校对");
         record.setVisibility(home ? View.VISIBLE : View.GONE);
         cancel.setVisibility(locked() ? View.VISIBLE : View.GONE);
         ((View) record.getParent()).setVisibility(home && !review ? View.VISIBLE : View.GONE);
-        modes.update(review);
+        modes.update(review || session.enrolling());
+        speaker.refresh(label, locked());
         setup.setVisibility((!triedVoice || need || !mic) && !locked() ? View.VISIBLE : View.GONE);
         step(0, "模型", !need, need);
         step(1, "麦克风", mic, !need && !mic);
@@ -808,13 +846,27 @@ public final class Studio extends Activity implements Session.Display {
         super.onSaveInstanceState(out);
         out.putBoolean("starterTried", starterTried);
         out.putBoolean("triedVoice", triedVoice);
+        out.putBoolean("voiceInterrupted", voiceInterrupted || session.enrolling());
         out.putInt("section", shell.index);
     }
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
         refreshAccess();
         if (locked()) return;
+        if (voicePermissionPending) {
+            voicePermissionPending = false;
+            if (micReady()) {
+                beginVoice();
+                return;
+            }
+        }
+        if (voiceInterrupted) {
+            voiceInterrupted = false;
+            state("录入已中断，本次样本已清空。点「只听我」重新开始", 0);
+            return;
+        }
         recognition.setSelection(session.recognition().ordinal());
         if (!starterTried && canUseStarter()) installStarter();
         else state(interrupted ? "离开应用时已取消，请重试" : initialStatus(), 0);
@@ -822,7 +874,10 @@ public final class Studio extends Activity implements Session.Display {
     }
 
     @Override protected void onPause() {
-        if (session.busy()) {
+        resumed = false;
+        voiceInterrupted = session.enrolling();
+        speaker.leave();
+        if (!voiceInterrupted && session.busy()) {
             interrupted = true;
             session.cancel();
         }
