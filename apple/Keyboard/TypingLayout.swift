@@ -58,7 +58,7 @@ struct TypingLayout: Equatable {
     private func numberRows() -> [[Key]] {
         let sign = field == .phone ? "+" : "-"
         let separator = field == .phone ? "#" : Locale.current.decimalSeparator ?? "."
-        let alt = field == .phone ? "*" : field == .decimal ? "." : " "
+        let alt = field == .phone ? "*" : field == .decimal ? (separator == "." ? "," : ".") : " "
         return [
             characters("123") + [back],
             characters("456") + [Key(sign, .write(sign), 1.4)],
