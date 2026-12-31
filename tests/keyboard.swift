@@ -7,17 +7,20 @@ struct KeyboardCheck {
         let bridge = KeyboardBridge(cache: root)!
         defer { try? FileManager.default.removeItem(at: root) }
         var events: [String] = []
-        let host = KeyboardChannel(onStart: { events.append("start"); return true },
+        var presets: [Int] = []
+        let host = KeyboardChannel(onStart: { presets.append($0); events.append("start"); return true },
                                    onStop: { events.append("stop") }, onCancel: { events.append("cancel") })
         host.open(bridge)
         let ticket = bridge.readStatus()!.ticket
         let key = KeyboardBridge.PrivateKey()
         let id = UUID()
-        func send(_ action: KeyboardBridge.Action, ticket: UUID) throws {
+        func send(_ action: KeyboardBridge.Action, ticket: UUID, preset: Int = 0) throws {
             try bridge.send(.init(ticket: ticket, request: id, publicKey: key.publicKey.rawRepresentation,
-                                  action: action, timestamp: Date()))
+                                  action: action, timestamp: Date(), preset: preset))
             host.poll()
         }
+        try send(.start, ticket: ticket, preset: 1)
+        precondition(events.isEmpty && bridge.readStatus()?.phase == .idle)
         try send(.start, ticket: ticket)
         try send(.stop, ticket: ticket)
         let sentence = "Meeting at 3 PM · 测试"
@@ -49,6 +52,15 @@ struct KeyboardCheck {
             try send(.cancel, ticket: fresh)
             precondition(bridge.readStatus()?.response == nil)
         }
+        host.open(bridge, menu: .init(labels: ["仅转录", "本机 · 自然整理"], initial: 1))
+        let enabled = bridge.readStatus()!
+        precondition(enabled.menu.initial == 1)
+        try send(.start, ticket: enabled.ticket, preset: 1)
+        precondition(presets.last == 1)
+        try send(.stop, ticket: enabled.ticket, preset: 0)
+        precondition(events.last == "cancel" && bridge.readStatus()?.phase == .idle)
+        try send(.start, ticket: bridge.readStatus()!.ticket)
+        precondition(presets.last == 0)
         host.close()
         precondition(bridge.readStatus() == nil && bridge.readCommand() == nil)
         print("Keyboard message flow, stale request, cancellation and cleanup passed")

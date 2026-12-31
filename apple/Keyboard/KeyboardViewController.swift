@@ -7,6 +7,7 @@ final class KeyboardViewController: UIInputViewController {
         let key = KeyboardBridge.PrivateKey()
         let document: UUID
         let ticket: UUID
+        let preset: Int
         let started = Date()
         var action: KeyboardBridge.Action = .start
     }
@@ -14,6 +15,9 @@ final class KeyboardViewController: UIInputViewController {
     private let titleLabel = UILabel()
     private let record = UIButton(type: .system)
     private let cancel = UIButton(type: .system)
+    private let presets = UIButton(type: .system)
+    private var menu: KeyboardBridge.Menu?
+    private var preset = 0
     private let compare = UIStackView()
     private let preview = UITextView()
     private let accept = UIButton(type: .system)
@@ -51,8 +55,12 @@ final class KeyboardViewController: UIInputViewController {
         titleLabel.adjustsFontSizeToFitWidth = true
         stack.addArrangedSubview(titleLabel)
 
-        let bar = UIStackView(arrangedSubviews: [record, cancel])
+        let bar = UIStackView(arrangedSubviews: [presets, record, cancel])
         bar.spacing = 6
+        presets.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
+        presets.titleLabel?.adjustsFontSizeToFitWidth = true
+        presets.showsMenuAsPrimaryAction = true
+        presets.widthAnchor.constraint(lessThanOrEqualTo: bar.widthAnchor, multiplier: 0.48).isActive = true
         record.layer.cornerRadius = 11
         record.setTitleColor(.white, for: .normal)
         record.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
@@ -191,8 +199,8 @@ final class KeyboardViewController: UIInputViewController {
                   status.request == active.request, status.phase == .listening else { endJob(); return }
             job?.action = .stop
         } else {
-            guard status.phase == .idle else { return }
-            job = Job(document: textDocumentProxy.documentIdentifier, ticket: status.ticket)
+            guard status.phase == .idle, menu == status.menu, status.menu.labels.indices.contains(preset) else { return }
+            job = Job(document: textDocumentProxy.documentIdentifier, ticket: status.ticket, preset: preset)
             messageUntil = .distantPast
         }
         heartbeat = .distantPast
@@ -206,7 +214,7 @@ final class KeyboardViewController: UIInputViewController {
         heartbeat = Date()
         try bridge.send(.init(ticket: active.ticket, request: active.request,
                               publicKey: active.key.publicKey.rawRepresentation,
-                              action: action, timestamp: heartbeat))
+                              action: action, timestamp: heartbeat, preset: active.preset))
     }
 
     private func endJob(_ message: String? = nil) {
@@ -231,7 +239,7 @@ final class KeyboardViewController: UIInputViewController {
         guard eligible, active.document == textDocumentProxy.documentIdentifier,
               (0..<180).contains(Date().timeIntervalSince(active.started)),
               let command = bridge?.readCommand(), command.ticket == active.ticket,
-              command.request == active.request, command.action != .cancel,
+              command.request == active.request, command.preset == active.preset, command.action != .cancel,
               command.publicKey == active.key.publicKey.rawRepresentation,
               let status = bridge?.readStatus(), status.ticket == active.ticket,
               status.request == active.request, status.phase == .finished,
@@ -260,7 +268,8 @@ final class KeyboardViewController: UIInputViewController {
         guard timer != nil else { return }
         let status = eligible ? bridge?.readStatus() : nil
         guard let active = job else { render(status); return }
-        guard let status, status.ticket == active.ticket,
+        guard let status, status.ticket == active.ticket, status.menu == menu,
+              status.menu.labels.indices.contains(active.preset),
               textDocumentProxy.documentIdentifier == active.document,
               status.request == active.request || (status.phase == .idle && active.action == .start),
               (0..<180).contains(Date().timeIntervalSince(active.started)) else {
@@ -290,7 +299,26 @@ final class KeyboardViewController: UIInputViewController {
         render(status)
     }
 
+    private func configure(_ menu: KeyboardBridge.Menu) {
+        guard menu.labels.indices.contains(preset) else { return }
+        presets.setTitle(menu.labels[preset] + (menu.labels.count > 1 ? " ▾" : ""), for: .normal)
+        presets.menu = UIMenu(children: menu.labels.enumerated().map { index, label in
+            UIAction(title: label, state: preset == index ? .on : .off) { [weak self] _ in
+                guard let self, self.job == nil, self.menu == menu else { return }
+                self.preset = index
+                self.configure(menu)
+            }
+        })
+    }
+
     private func render(_ status: KeyboardBridge.Status?) {
+        if let options = status?.menu, options != menu {
+            menu = options
+            preset = options.initial
+            configure(options)
+        }
+        presets.isHidden = status?.phase != .idle || job != nil
+        presets.isEnabled = (menu?.labels.count ?? 0) > 1
         if !compare.isHidden {
             record.isEnabled = false
             record.backgroundColor = .systemGray
@@ -310,7 +338,8 @@ final class KeyboardViewController: UIInputViewController {
             titleLabel.text = "键入可用 · 跨应用听写需要允许完全访问"
         } else if let active = job, listening {
             let seconds = Int(Date().timeIntervalSince(active.started))
-            titleLabel.text = "正在本机录音  ·  \(seconds) 秒"
+            let label = status?.menu.labels[active.preset] ?? "本机录音"
+            titleLabel.text = label + "  ·  正在录音  ·  \(seconds) 秒"
         } else if waiting {
             titleLabel.text = job?.action == .stop ? "正在本机转录" : "正在连接主 App"
         } else {

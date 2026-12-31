@@ -36,6 +36,7 @@ final class Studio: ObservableObject {
     private let mic = Microphone()
     private var current = UUID()
     private var target = Destination.draft
+    private var requestPreset: Int?
     private var pending: Task<Void, Never>?
     private var timer: Timer?
     private var sessionEnd: TimeInterval = 0
@@ -48,10 +49,10 @@ final class Studio: ObservableObject {
 
     #if os(iOS)
     private lazy var channel = KeyboardChannel(
-        onStart: { [weak self] in
+        onStart: { [weak self] preset in
             guard let self, self.session, !self.busy, self.mic.isRunning else { return false }
             self.current = UUID()
-            self.begin(.keyboard)
+            self.begin(.keyboard, preset: preset)
             return true
         },
         onStop: { [weak self] in self?.stop() },
@@ -190,7 +191,13 @@ final class Studio: ObservableObject {
                     sessionEnd = now + 180
                     remaining = 180
                     phase = .idle
-                    channel.open()
+                    var labels = ["仅转录"]
+                    if recipe.engine != .plain {
+                        let count = recipe.custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 6 : 7
+                        let via = recipe.engine == .server ? "自托管" : "本机"
+                        labels += Recipe.presets.prefix(count).map { via + " · " + $0 }
+                    }
+                    channel.open(menu: .init(labels: labels, initial: recipe.preset))
                     scheduleTimer()
                 }
                 #endif
@@ -202,7 +209,8 @@ final class Studio: ObservableObject {
         }
     }
 
-    private func begin(_ destination: Destination) {
+    private func begin(_ destination: Destination, preset: Int? = nil) {
+        requestPreset = preset
         target = destination
         phase = .recording
         start = now
@@ -274,7 +282,12 @@ final class Studio: ObservableObject {
         let audio = mic.end()
         releaseAudio()
         let id = current
-        let config = recipe
+        var snapshot = recipe
+        if let requestPreset {
+            if requestPreset == 0 { snapshot.engine = .plain }
+            else { snapshot.preset = requestPreset }
+        }
+        let config = snapshot
         let stopped = now
         phase = .recognizing
         #if os(macOS)

@@ -13,12 +13,27 @@ struct KeyboardBridge {
         case review(source: String, candidate: String?, reason: String)
     }
 
+    // The host chooses the execution engine once per session. A keyboard
+    // command can only bypass it or select one of its public preset names.
+    struct Menu: Codable, Equatable {
+        let session: UUID
+        let labels: [String]
+        let initial: Int
+
+        init(labels: [String] = ["仅转录"], initial: Int = 0) {
+            self.session = UUID()
+            self.labels = labels
+            self.initial = labels.indices.contains(initial) ? initial : 0
+        }
+    }
+
     struct Command: Codable {
         let ticket: UUID
         let request: UUID
         let publicKey: Data
         let action: Action
         let timestamp: Date
+        var preset: Int = 0
     }
 
     struct Status: Codable {
@@ -27,6 +42,7 @@ struct KeyboardBridge {
         let phase: Phase
         let response: Envelope?
         let timestamp: Date
+        let menu: Menu
     }
 
     struct Envelope: Codable {
