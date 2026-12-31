@@ -1,0 +1,91 @@
+# 构建与验证
+
+以下操作从仓库根目录执行。构建脚本会下载固定版本的原生依赖，实际听写可完全断网。除 Android 外请使用 CMake 3.22 或更高版本。构建产物不包含模型。[下载模型](models/README.md)或手动导入自己的权重。
+
+## macOS 14+
+
+安装 Command Line Tools、Swift 和 CMake。脚本构建当前架构，CI 目标为 Apple Silicon。
+
+```bash
+bash apple/build-mac.sh
+```
+
+应用在 `build/mac/LocalScribe.app`。本地脚本使用 ad hoc 签名，不包含 Developer ID 签名和公证。普通转录只需麦克风。全局写回和选区编辑还需授予 LocalScribe 辅助功能权限。
+
+## Windows x64
+
+使用 Visual Studio 2022 或更高版本的 C++ 桌面工具及 ClangCL 支持、Windows SDK 和 .NET 8 SDK。在 Developer PowerShell 中执行。
+
+```powershell
+cmake -S . -B build -A x64 -T ClangCL -DLS_TESTS=ON
+cmake --build build --config Release --target contract
+ctest --test-dir build -C Release --output-on-failure
+$project = "windows/LocalScribe.Windows.csproj"
+$argsList = @("-c","Release","-r","win-x64")
+$argsList += @("--self-contained","true","-o","build/windows")
+dotnet publish $project @argsList
+Copy-Item build/Release/localscribe.dll build/windows/
+Copy-Item LICENSE build/windows/
+Copy-Item licenses build/windows/ -Recurse
+```
+
+启动 `build/windows/LocalScribe.Windows.exe`。把整个目录一起分发。运行时需要匹配的 Visual C++ 运行库。
+
+## Android
+
+使用 JDK 17、Gradle 8.11.1 和 Android SDK。确保 `ANDROID_HOME` 已配置。
+
+```bash
+parts=('platforms;android-35' 'build-tools;35.0.0')
+parts+=('ndk;27.2.12479018' 'cmake;3.22.1')
+sdkmanager "${parts[@]}"
+gradle -p android --no-daemon assembleDebug
+```
+
+在 `android/build/outputs/apk/` 下选择 `offline/debug` 或 `connected/debug`。两者均为 arm64-v8a 调试包。安装后先在主应用导入模型并授权麦克风，再到系统输入法设置启用 LocalScribe。发布商店包前需要自行配置发布签名。
+
+## iOS 17+
+
+使用完整 Xcode、CMake 和 XcodeGen。真机版和 Apple Silicon 模拟器版分别执行对应的构建命令。
+
+```bash
+bash apple/build-ios.sh iphoneos
+```
+
+```bash
+bash apple/build-ios.sh iphonesimulator
+```
+
+用 Xcode 打开生成的 `apple/LocalScribe.xcodeproj`，选择 LocalScribe scheme。真机需为主 App 和 ScribeKeyboard 选择相同的签名团队，将 `LS_BUNDLE` 改为自己的唯一标识，配置相同的 App Group，名称与 `LS_GROUP` 一致。修改 `apple/project.yml` 后重新生成项目。CI 只构建无签名版本，不能直接安装到手机。
+
+在系统设置的「通用 → 键盘 → 键盘」里添加 LocalScribe。语音模式开启完全访问后，在主应用点「开启 3 分钟键盘会话」，切到原应用并选择键盘。键盘可用时点开始，录完点停止。会话关闭后，需要重新在主应用开启。
+
+## 核心与服务
+
+```bash
+cmake -S . -B build -DLS_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target contract --parallel 4
+ctest --test-dir build --output-on-failure
+python3 -B -m unittest discover -s server -p 'test_*.py'
+```
+
+macOS 单配置构建可用以下方式核验真实音频和自托管请求。Linux 将库后缀改为 `.so`。测试使用上游公开英文样本和虚构文本，服务仅绑定随机本机端口。
+
+```bash
+python3 models/download.py tiny-q5_1 qwen-1.5b
+export LS_LIBRARY="$PWD/build/liblocalscribe.dylib"
+export LS_MODEL_DIR="$PWD/server/models"
+export LS_GGUF=qwen2.5-1.5b-instruct-q4_k_m.gguf
+sample=build/_deps/whisper_source-src/samples/jfk.wav
+check=(python3 tests/speech.py "$LS_LIBRARY")
+check+=("$LS_MODEL_DIR/ggml-tiny-q5_1.bin" "$sample")
+"${check[@]}" "$LS_MODEL_DIR/$LS_GGUF"
+python3 -B tests/hosted.py
+```
+
+## 真机验收
+
+- 下载模型后断开网络。先只转录，再启用本地整理，录入“会议改到下午三点，预算没有变化”。确认不会在断网时切到外部服务，并核对数字、否定词。
+- 权限拒绝、无语音、取消录音、推理过程中切换目标时检查是否有意外写入。切换目标后不要向新窗口重试。避免使用真实凭据测试。
+- 手机在普通输入框点录音、点停止，确认结果只插入一次。再测试系统中断、锁屏、密码框及键盘切换。iOS 加测待机会话倒计时、超时关闭、无完全访问时普通键入。
+- 自托管模式用合成文本检查服务端只接收指令和文字。断开服务或使用无效凭据时检查失败提示和无法自动写回的行为。

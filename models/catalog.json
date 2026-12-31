@@ -1,0 +1,142 @@
+[
+  {
+    "id": "tiny-q5_1",
+    "kind": "speech",
+    "name": "Whisper Tiny · Q5",
+    "note": "多语言 · 最轻量",
+    "bytes": 32152673,
+    "filename": "ggml-tiny-q5_1.bin",
+    "sha256": "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny-q5_1.bin"
+  },
+  {
+    "id": "base-q5_1",
+    "kind": "speech",
+    "name": "Whisper Base · Q5",
+    "note": "多语言 · 手机推荐",
+    "bytes": 59707625,
+    "filename": "ggml-base-q5_1.bin",
+    "sha256": "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin"
+  },
+  {
+    "id": "tiny",
+    "kind": "speech",
+    "name": "Whisper Tiny",
+    "note": "多语言",
+    "bytes": 77691713,
+    "filename": "ggml-tiny.bin",
+    "sha256": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin"
+  },
+  {
+    "id": "base",
+    "kind": "speech",
+    "name": "Whisper Base",
+    "note": "多语言",
+    "bytes": 147951465,
+    "filename": "ggml-base.bin",
+    "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin"
+  },
+  {
+    "id": "small-q5_1",
+    "kind": "speech",
+    "name": "Whisper Small · Q5",
+    "note": "多语言 · 桌面推荐",
+    "bytes": 190085487,
+    "filename": "ggml-small-q5_1.bin",
+    "sha256": "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin"
+  },
+  {
+    "id": "small",
+    "kind": "speech",
+    "name": "Whisper Small",
+    "note": "多语言",
+    "bytes": 487601967,
+    "filename": "ggml-small.bin",
+    "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin"
+  },
+  {
+    "id": "medium-q5_0",
+    "kind": "speech",
+    "name": "Whisper Medium · Q5",
+    "note": "多语言",
+    "bytes": 539212467,
+    "filename": "ggml-medium-q5_0.bin",
+    "sha256": "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-medium-q5_0.bin"
+  },
+  {
+    "id": "large-v3-turbo-q5_0",
+    "kind": "speech",
+    "name": "Whisper Large v3 Turbo · Q5",
+    "note": "多语言 · 不推荐译英",
+    "bytes": 574041195,
+    "filename": "ggml-large-v3-turbo-q5_0.bin",
+    "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin"
+  },
+  {
+    "id": "large-v3-q5_0",
+    "kind": "speech",
+    "name": "Whisper Large v3 · Q5",
+    "note": "多语言",
+    "bytes": 1081140203,
+    "filename": "ggml-large-v3-q5_0.bin",
+    "sha256": "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-q5_0.bin"
+  },
+  {
+    "id": "tiny.en-q5_1",
+    "kind": "speech",
+    "name": "Whisper Tiny.en · Q5",
+    "note": "仅英语",
+    "bytes": 32166155,
+    "filename": "ggml-tiny.en-q5_1.bin",
+    "sha256": "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.en-q5_1.bin"
+  },
+  {
+    "id": "base.en-q5_1",
+    "kind": "speech",
+    "name": "Whisper Base.en · Q5",
+    "note": "仅英语",
+    "bytes": 59721011,
+    "filename": "ggml-base.en-q5_1.bin",
+    "sha256": "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en-q5_1.bin"
+  },
+  {
+    "id": "small.en-q5_1",
+    "kind": "speech",
+    "name": "Whisper Small.en · Q5",
+    "note": "仅英语",
+    "bytes": 190098681,
+    "filename": "ggml-small.en-q5_1.bin",
+    "sha256": "bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.en-q5_1.bin"
+  },
+  {
+    "id": "qwen-0.5b",
+    "kind": "editor",
+    "name": "Qwen2.5 0.5B · Q4 KM",
+    "note": "多语言文字优化",
+    "bytes": 491400032,
+    "filename": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+    "sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+    "url": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+  },
+  {
+    "id": "qwen-1.5b",
+    "kind": "editor",
+    "name": "Qwen2.5 1.5B · Q4 KM",
+    "note": "多语言文字优化",
+    "bytes": 1117320736,
+    "filename": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+    "sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+    "url": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+  }
+]

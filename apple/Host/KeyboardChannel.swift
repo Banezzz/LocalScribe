@@ -1,0 +1,115 @@
+import Foundation
+
+/// Lives only in the containing app. The audio owner opens this channel after
+/// starting its user-authorized session and closes it on expiry or interruption.
+@MainActor
+final class KeyboardChannel {
+    private let onStart: () -> Bool
+    private let onStop: () -> Void
+    private let onCancel: () -> Void
+    private var bridge: KeyboardBridge?
+    private var timer: Timer?
+    private var pulse: BridgePulse?
+    private var ticket = UUID()
+    private var current: KeyboardBridge.Command?
+    private var phase: KeyboardBridge.Phase = .idle
+    private var response: KeyboardBridge.Envelope?
+    private var completed: Date?
+    private var lastHeartbeat = Date.distantPast
+
+    init(onStart: @escaping () -> Bool, onStop: @escaping () -> Void, onCancel: @escaping () -> Void) {
+        self.onStart = onStart
+        self.onStop = onStop
+        self.onCancel = onCancel
+    }
+
+    deinit { timer?.invalidate() }
+
+    func open(_ transport: KeyboardBridge? = KeyboardBridge()) {
+        close()
+        guard let bridge = transport else { return }
+        self.bridge = bridge
+        bridge.clear()
+        pulse = BridgePulse(.command) { [weak self] in self?.poll() }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.poll() }
+        }
+        publish()
+    }
+
+    func close() {
+        timer?.invalidate()
+        timer = nil
+        pulse = nil
+        bridge?.clear()
+        bridge = nil
+        reset()
+    }
+
+    // The owner discards results from any job that received onCancel.
+    func finish(text: String?) {
+        guard phase == .listening || phase == .processing, let current else { return }
+        guard liveCommand() != nil else { reset(); return }
+        if let text, !text.isEmpty { response = try? KeyboardBridge.seal(text, for: current) }
+        phase = response == nil ? .failed : .finished
+        completed = Date()
+        publish()
+    }
+
+    private func reset() {
+        let cancel = phase == .listening || phase == .processing
+        phase = .idle
+        ticket = UUID()
+        current = nil
+        completed = nil
+        response = nil
+        if cancel { onCancel() }
+        publish()
+    }
+
+    private func liveCommand() -> KeyboardBridge.Command? {
+        guard let current, let command = bridge?.readCommand(), command.ticket == ticket,
+              command.request == current.request, command.publicKey == current.publicKey,
+              command.action != .cancel else { return nil }
+        return command
+    }
+
+    func poll() {
+        guard let bridge else { return }
+        if phase == .idle {
+            if let command = bridge.readCommand(), command.ticket == ticket,
+               command.action == .start, command.publicKey.count == 32 {
+                current = command
+                phase = .listening
+                if !onStart(), current != nil {
+                    phase = .failed
+                    completed = Date()
+                }
+                publish()
+            }
+        } else {
+            // A dead extension cannot maintain its lease. Discard its audio or
+            // result even when the keyboard did not get viewWillDisappear.
+            guard let command = liveCommand() else { reset(); return }
+            if phase == .listening && command.action == .stop {
+                phase = .processing
+                publish()
+                if phase == .processing { onStop() }
+            }
+            if let completed, Date().timeIntervalSince(completed) >= 2 { reset(); return }
+        }
+        if Date().timeIntervalSince(lastHeartbeat) >= 0.5 { publish() }
+    }
+
+    private func publish() {
+        guard let bridge else { return }
+        lastHeartbeat = Date()
+        do {
+            try bridge.publish(.init(ticket: ticket, request: current?.request, phase: phase,
+                                     response: response, timestamp: lastHeartbeat))
+        } catch {
+            // Fail closed on a locked or inaccessible group container.
+            close()
+        }
+    }
+}

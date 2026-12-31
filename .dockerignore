@@ -1,0 +1,9 @@
+**
+!CMakeLists.txt
+!core/
+!core/**
+!server/
+!server/localscribe.py
+!LICENSE
+!licenses/
+!licenses/*.txt

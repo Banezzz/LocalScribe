@@ -1,0 +1,45 @@
+# 自部署文字改写与离线转录
+
+客户端在本机识别语音。只有主动选择自部署改写时，才需要把文字和指令传给自己的服务。服务不接收音频，不保存请求或生成访问日志。推理进程每次重新加载模型，结束后退出。
+
+## 启动
+
+从仓库根目录执行。首次构建需要联网下载编译依赖。以下命令下载并校验 Qwen 1.5B，使用当前非 root 用户读取本地密钥文件。已准备好自己的权重时，跳过下载并将 LS_GGUF 设为该文件在 server/models 中的文件名。
+
+```bash
+python3 models/download.py qwen-1.5b
+export LS_GGUF=qwen2.5-1.5b-instruct-q4_k_m.gguf
+umask 077
+key=server/api.token
+test -e "$key" || openssl rand -hex 32 > "$key"
+export LS_UID=$(id -u)
+export LS_GID=$(id -g)
+docker compose -f server/compose.yaml up --build -d
+```
+
+桌面客户端填写完整地址 `http://127.0.0.1:8787/v1/chat/completions`，模型 ID 默认 `localscribe`。所有端点使用 Bearer 认证，密钥取自本地 api.token。跨设备使用时在宿主机前置 HTTPS 反代，限制访问来源，禁用请求正文缓存和敏感日志。手机上的回环地址指向手机自身。
+
+- `GET /health` 检查进程可用性，模型实际可用性需发送一次请求验证。
+- `GET /v1/models` 返回唯一模型。通过 `LS_GGUF` 设置文件名，`LS_MODEL_ID` 设置客户端显示名。
+- `POST /v1/chat/completions` 仅兼容下列 JSON 子集，结果取 `choices[0].message.content`。
+
+```json
+{"model":"localscribe","messages":[{"role":"system","content":"整理为列表"},{"role":"user","content":"买苹果和牛奶"}],"temperature":0,"stream":false}
+```
+
+请求须有 Content-Length，上限 64 KiB，最多 8 个连接，同时只执行一次推理。忙时返回 429。默认 90 秒超时返回 504，可设置 `LS_TIMEOUT` 为 1 到 600 秒。
+
+不用容器时使用 Python 3.11+ 运行 `server/localscribe.py serve`。指定 `LS_LIBRARY` 原生库路径、`LS_MODEL_DIR` 模型目录和 `LS_TOKEN_FILE` 密钥文件路径（或仅设 `LS_TOKEN`，16 至 4096 个可见 ASCII 字符）。监听地址 `LS_BIND` 和端口 `LS_PORT` 默认为 127.0.0.1 与 8787。
+
+## 离线命令
+
+沿用上文设置的 LS_GGUF，在构建过镜像的机器上执行，输入须为 16 kHz 单声道 16 位 PCM WAV，最长 120 秒。结果输出到标准输出。去掉最后一项 GGUF 参数可仅转录。
+
+```bash
+python3 models/download.py tiny
+cmd=(docker run --rm -i --network none --read-only)
+cmd+=(-v "$PWD/server/models:/models:ro")
+cmd+=(localscribe-server transcribe - --language zh)
+cmd+=(--asr ggml-tiny.bin --gguf "$LS_GGUF")
+"${cmd[@]}" < sample.wav
+```

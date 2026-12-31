@@ -1,0 +1,123 @@
+import CryptoKit
+import Darwin
+import Foundation
+
+// Only these envelopes cross the process boundary. Neither audio nor a private
+// key leaves its owner. A new ticket invalidates every earlier start request.
+struct KeyboardBridge {
+    enum Action: String, Codable { case start, stop, cancel }
+    enum Phase: String, Codable { case idle, listening, processing, finished, failed }
+
+    struct Command: Codable {
+        let ticket: UUID
+        let request: UUID
+        let publicKey: Data
+        let action: Action
+        let timestamp: Date
+    }
+
+    struct Status: Codable {
+        let ticket: UUID
+        let request: UUID?
+        let phase: Phase
+        let response: Envelope?
+        let timestamp: Date
+    }
+
+    struct Envelope: Codable {
+        let publicKey: Data
+        let ciphertext: Data
+    }
+
+    typealias PrivateKey = Curve25519.KeyAgreement.PrivateKey
+
+    private static func derive(_ key: PrivateKey, peer: Data, request: UUID) throws -> SymmetricKey {
+        let other = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: peer)
+        let secret = try key.sharedSecretFromKeyAgreement(with: other)
+        return secret.hkdfDerivedSymmetricKey(
+            using: SHA256.self, salt: Data(request.uuidString.utf8),
+            sharedInfo: Data("LocalScribe/keyboard/v1".utf8), outputByteCount: 32)
+    }
+
+    static func seal(_ text: String, for command: Command) throws -> Envelope {
+        let sender = PrivateKey()
+        let key = try derive(sender, peer: command.publicKey, request: command.request)
+        let box = try AES.GCM.seal(Data(text.utf8), using: key,
+                                   authenticating: Data(command.ticket.uuidString.utf8))
+        guard let combined = box.combined else { throw CocoaError(.coderInvalidValue) }
+        return Envelope(publicKey: sender.publicKey.rawRepresentation, ciphertext: combined)
+    }
+
+    static func decrypt(_ response: Envelope, key: PrivateKey, request: UUID, ticket: UUID) throws -> String {
+        let derived = try derive(key, peer: response.publicKey, request: request)
+        let box = try AES.GCM.SealedBox(combined: response.ciphertext)
+        let bytes = try AES.GCM.open(box, using: derived, authenticating: Data(ticket.uuidString.utf8))
+        guard let text = String(data: bytes, encoding: .utf8) else { throw CocoaError(.coderReadCorrupt) }
+        return text
+    }
+
+    // Different writers for the two files. Atomic replacement prevents torn reads.
+    private let commands: URL
+    private let status: URL
+
+    init?() {
+        let manager = FileManager.default
+        guard let group = Bundle.main.object(forInfoDictionaryKey: "LocalScribeGroup") as? String,
+              !group.isEmpty, let root = manager.containerURL(forSecurityApplicationGroupIdentifier: group)
+        else { return nil }
+        self.init(cache: root.appendingPathComponent("Library/Caches/LocalScribeKeyboard", isDirectory: true))
+    }
+
+    init?(cache: URL) {
+        do {
+            try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        } catch { return nil }
+        commands = cache.appendingPathComponent("command")
+        status = cache.appendingPathComponent("state")
+    }
+
+    private func recent<T: Decodable>(_ url: URL, timestamp: KeyPath<T, Date>) -> T? {
+        guard let data = try? Data(contentsOf: url), data.count < 512 * 1024,
+              let value = try? JSONDecoder().decode(T.self, from: data)
+        else { return nil }
+        let age = Date().timeIntervalSince(value[keyPath: timestamp])
+        return (0...1.6).contains(age) ? value : nil
+    }
+
+    func readCommand() -> Command? { recent(commands, timestamp: \Command.timestamp) }
+    func readStatus() -> Status? { recent(status, timestamp: \Status.timestamp) }
+
+    func send(_ value: Command) throws {
+        try JSONEncoder().encode(value).write(to: commands, options: [.atomic, .completeFileProtection])
+        BridgePulse.Direction.command.post()
+    }
+
+    func publish(_ value: Status) throws {
+        try JSONEncoder().encode(value).write(to: status, options: [.atomic, .completeFileProtection])
+        BridgePulse.Direction.status.post()
+    }
+
+    func clear() {
+        try? FileManager.default.removeItem(at: status)
+        try? FileManager.default.removeItem(at: commands)
+    }
+}
+
+/// Darwin notifications carry no audio, text, file names or session identifiers.
+/// A pulse only schedules a fresh read of the protected App Group state.
+final class BridgePulse {
+    enum Direction: String {
+        case command = "org.localscribe.keyboard.command"
+        case status = "org.localscribe.keyboard.status"
+
+        func post() { _ = notify_post(rawValue) }
+    }
+    private var token: Int32 = -1
+    init(_ direction: Direction, callback: @escaping @MainActor () -> Void) {
+        let result = notify_register_dispatch(direction.rawValue, &token, .main) { _ in
+            Task { @MainActor in callback() }
+        }
+        if result != 0 { token = -1 }
+    }
+    deinit { if token >= 0 { notify_cancel(token) } }
+}

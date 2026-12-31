@@ -1,0 +1,60 @@
+cmake_minimum_required(VERSION 3.22)
+project(LocalScribe VERSION 0.1.0 LANGUAGES C CXX)
+
+include(FetchContent)
+option(LS_REWRITE "Include the optional GGUF instruction engine" ON)
+option(LS_TESTS "Build host-side tests" OFF)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+foreach(flag GGML_NATIVE GGML_OPENMP GGML_RPC GGML_METAL GGML_CCACHE
+             WHISPER_BUILD_TESTS WHISPER_BUILD_EXAMPLES WHISPER_BUILD_SERVER
+             WHISPER_CURL LLAMA_BUILD_COMMON LLAMA_BUILD_TESTS LLAMA_BUILD_TOOLS
+             LLAMA_BUILD_EXAMPLES LLAMA_BUILD_SERVER LLAMA_BUILD_APP)
+    set(${flag} OFF CACHE BOOL "" FORCE)
+endforeach()
+if(ANDROID)
+    set(GGML_CPU_ARM_ARCH armv8-a CACHE STRING "" FORCE)
+endif()
+if(MSVC)
+    add_compile_options(/utf-8 /bigobj)
+endif()
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+
+# Use one copy of ggml for both libraries. Download at build time only.
+if(LS_REWRITE)
+    FetchContent_Declare(llama_source
+        URL https://codeload.github.com/ggml-org/llama.cpp/tar.gz/51831d47d0a47b8a7d07c9ff262ebe4b0a211790
+        URL_HASH SHA256=00ca4456b39fafb5f17f18d5dd2ae52ea76b7942742775e069efc164810ad844)
+    FetchContent_MakeAvailable(llama_source)
+endif()
+FetchContent_Declare(whisper_source
+    URL https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.9.6
+    URL_HASH SHA256=7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445)
+FetchContent_MakeAvailable(whisper_source)
+
+set(kind SHARED)
+if(IOS)
+    set(kind STATIC)
+endif()
+add_library(localscribe ${kind} core/dictate.cpp core/chinese.cpp core/editor.cpp core/rewrite.cpp)
+target_include_directories(localscribe PUBLIC core)
+target_link_libraries(localscribe PRIVATE whisper)
+target_compile_definitions(localscribe PRIVATE LS_BUILDING)
+if(LS_REWRITE)
+    target_compile_definitions(localscribe PRIVATE LS_REWRITE)
+    target_link_libraries(localscribe PRIVATE llama)
+endif()
+if(ANDROID)
+    target_sources(localscribe PRIVATE android/jni.cpp)
+    target_link_libraries(localscribe PRIVATE log android)
+    target_link_options(localscribe PRIVATE -Wl,-z,max-page-size=16384)
+endif()
+if(LS_TESTS)
+    enable_testing()
+    add_executable(contract tests/contract.cpp core/editor.cpp)
+    target_link_libraries(contract PRIVATE localscribe)
+    add_test(NAME contract COMMAND contract)
+endif()

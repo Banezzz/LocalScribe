@@ -1,0 +1,27 @@
+services:
+  rewrite:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    image: localscribe-server
+    read_only: true
+    user: "${LS_UID:-10001}:${LS_GID:-10001}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ulimits:
+      core: 0
+    pids_limit: 128
+    environment:
+      LS_BIND: 0.0.0.0
+      LS_TOKEN_FILE: /run/secrets/api
+      LS_GGUF: ${LS_GGUF:-model.gguf}
+      LS_MODEL_ID: ${LS_MODEL_ID:-localscribe}
+      LS_TIMEOUT: ${LS_TIMEOUT:-90}
+    volumes:
+      - ${LS_MODEL_DIR:-./models}:/models:ro
+    ports:
+      - "127.0.0.1:8787:8787"
+    secrets: [api]
+secrets:
+  api:
+    file: ${LS_TOKEN_FILE:-./api.token}

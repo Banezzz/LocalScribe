@@ -1,0 +1,139 @@
+name: Build and verify
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    name: Native API and offline speech
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          cmake -S . -B build -DLS_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target contract -j 3
+          ctest --test-dir build --output-on-failure
+          python3 models/download.py tiny-q5_1 --dest build/models
+          python3 tests/speech.py build/liblocalscribe.so build/models/ggml-tiny-q5_1.bin build/_deps/whisper_source-src/samples/jfk.wav
+  server:
+    name: Self-hosted service
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -B -m unittest discover -s server -p 'test_*.py'
+          docker compose -f server/compose.yaml config --quiet
+          docker build -f server/Dockerfile -t localscribe-test .
+          docker run --rm --network none --read-only localscribe-test --help
+  windows:
+    name: Windows x64
+    if: github.event.pull_request.draft != true
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
+      - run: cmake -S . -B build -A x64 -T ClangCL -DLS_TESTS=ON
+      - run: cmake --build build --target contract --config Release --parallel 3
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - run: dotnet publish windows/LocalScribe.Windows.csproj -c Release -r win-x64 --self-contained true -o build/windows
+      - run: |
+          Copy-Item build/Release/localscribe.dll build/windows/
+          Copy-Item LICENSE build/windows/
+          Copy-Item licenses build/windows/ -Recurse
+          Compress-Archive -Path build/windows/* -DestinationPath LocalScribe-windows-x64.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Windows-x64
+          path: LocalScribe-windows-x64.zip
+          if-no-files-found: error
+  android:
+    name: Android offline and connected
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          gradle-version: '8.11.1'
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+      - run: gradle -p android --no-daemon --max-workers=3 assembleDebug
+      - name: Check both packaged manifests and models
+        run: |
+          for type in offline connected; do
+            apk=(android/build/outputs/apk/$type/debug/*.apk)
+            test -f "$apk"
+            unzip -p "$apk" assets/catalog.json | cmp - models/catalog.json
+            unzip -tq "$apk" lib/arm64-v8a/liblocalscribe.so
+            "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" > "$RUNNER_TEMP/$type"
+            grep -q android.permission.RECORD_AUDIO "$RUNNER_TEMP/$type"
+          done
+          if grep -q android.permission.INTERNET "$RUNNER_TEMP/offline"; then exit 1; fi
+          grep -q android.permission.INTERNET "$RUNNER_TEMP/connected"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Android-arm64-debug
+          path: android/build/outputs/apk/*/debug/*.apk
+          if-no-files-found: error
+  mac:
+    name: macOS and keyboard handoff
+    if: github.event.pull_request.draft != true
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          test "$(uname -m)" = arm64
+          bash apple/build-mac.sh
+          swiftc -parse-as-library -swift-version 5 -import-objc-header apple/KeyboardBridge.h apple/Shared/*.swift apple/Host/*.swift tests/keyboard.swift -o build/keyboard-check
+          build/keyboard-check "$RUNNER_TEMP"
+          ditto -c -k --keepParent build/mac/LocalScribe.app LocalScribe-macOS-arm64.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macOS-arm64
+          path: LocalScribe-macOS-arm64.zip
+          if-no-files-found: error
+  ios:
+    name: iOS app and keyboard
+    if: github.event.pull_request.draft != true
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+      - run: bash apple/build-ios.sh iphoneos
+      - run: |
+          xcodebuild -project apple/LocalScribe.xcodeproj -scheme LocalScribe -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO build
+          app=build/ios/Build/Products/Release-iphoneos/LocalScribe.app
+          test -x "$app/LocalScribe"
+          test -x "$app/PlugIns/ScribeKeyboard.appex/ScribeKeyboard"
+          cmp models/catalog.json "$app/catalog.json"
