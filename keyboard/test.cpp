@@ -55,7 +55,7 @@ void fixture() {
                  "wo\t我\t950000\nai\t爱\t700000\n"
                  "xian\t先\t840000\nxi an\t西安\t150000\n"
                  "xing\t行\t92000\nhang\t行\t61000\nen\t嗯\t8000\n"
-                 "en\tthe\t980000\nen\thello\t540000\nen\thelp\t90000\n"
+                 "en\tthe\t980000\nen\thello\t540000\nen\thelp\t90000\nen\thel\t1800\n"
                  "en\tcan't\t71000\nen\tLocalScribe\t90000\n";
     for (int i = 1; i <= 105; ++i) std::cout << "shi\t示" << i << "\t" << i << '\n';
 }
@@ -86,6 +86,7 @@ void test(void* db) {
     for (const char* q : {"nihao", "NI HAO", "nh", "nhao", "nih", "ni'hao"}) first(db, q, 0, "你好");
     for (const char* q : {"zhongguo", "zhongg", "zguo", "zg"}) first(db, q, 0, "中国");
     first(db, "jintian", 0, "今天");
+    first(db, "niha", 0, "你好");
     first(db, "woaini", 0, "我爱你");
     first(db, "mingtianxiawusandian", 0, "明天下午三点");
     first(db, "64426", 1, "你好");
@@ -100,6 +101,9 @@ void test(void* db) {
     first(db, "你", 3, "好");
     first(db, "你好", 3, "吗");
     auto prefix = query(db, "ni'hao", 0);
+    auto quick = query(db, "nihao", 0, 3);
+    require(quick.size() == 3 && quick[1].word == "你" && quick[2].word == "你好吗",
+            "known prefixes should precede arbitrary sentence variants");
     bool part = false;
     for (const auto& c : prefix)
         if (c.word == "你") part = c.consumed == 3 && c.reading == "ni";
