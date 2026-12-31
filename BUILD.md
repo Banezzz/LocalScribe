@@ -25,6 +25,8 @@ $argsList = @("-c","Release","-r","win-x64")
 $argsList += @("--self-contained","true","-o","build/windows")
 dotnet publish $project @argsList
 Copy-Item build/Release/localscribe.dll build/windows/
+Copy-Item build/Release/sherpa-onnx-c-api.dll build/windows/
+Copy-Item build/Release/onnxruntime*.dll build/windows/
 Copy-Item LICENSE build/windows/
 Copy-Item licenses build/windows/ -Recurse
 ```
@@ -105,3 +107,10 @@ bench+=("$LS_MODEL_DIR/$LS_GGUF" sample.wav)
 - 设置整句快捷短语。单独说触发词时检查服务端没有请求，再把触发词放在完整句子中确认不会误展开。
 - 检查改写后的预算、会议时间和否定词。出现差异时应暂停自动写入。手机上先比较原文与建议，再测试切换输入框、取消和等待 30 秒后的丢弃。
 - 选两个应用分别指定预设，先检查关闭应用匹配时两者都沿用当前选项，再打开匹配，确认本地模式不会切到自托管。重启后核对已保存规则和本次运行授权的区别。
+
+## 0.3 验收补充
+
+- 录音期间等待两次文本预览，停止后检查仅写入一次。再试取消、切窗、超过分段长度的连续讲话以及预览关闭状态。Mac 可测试暂停再恢复。Apple 和 Android 主应用、Windows 上限 30 分钟，手机键盘 120 秒，iOS 键盘会话总时限 3 分钟。
+- 使用两个有冲突的桌面快捷键验证回退，录音条不应抢走原输入焦点。主应用里试着把“Git Hub”改成“GitHub”，检查学习、撤销、禁用后不再学习。
+- 更新检测默认关闭。用两台设备做[加密配置同步](docs/sync.md)，验证独立口令和旧 ETag 冲突。分别阅读[发行说明](docs/distribution.md)和[中文评测方法](docs/benchmarks.md)。
+- Windows 如需 GPU，在上文 CMake 配置步骤加入 `-DGGML_VULKAN=ON`。需要本机 Vulkan SDK、兼容驱动和运行库。默认 Windows 构建没有捆绑该运行库。Apple 的 Metal 和 Core ML 可分别用 `-DGGML_METAL=OFF` 和 `-DWHISPER_COREML=OFF` 关闭。

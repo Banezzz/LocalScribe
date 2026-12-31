@@ -48,6 +48,26 @@ python3 models/download.py --check base-q5_1 qwen-1.5b
 
 语音引擎接受 [whisper.cpp 格式](https://huggingface.co/ggerganov/whisper.cpp)的 Whisper 权重。文字引擎接受带 llama.cpp 可识别聊天模板的单文件 GGUF 指令模型，目录包含 [Qwen 0.5B](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) 和 [Qwen 1.5B](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF)。编辑上下文为 2048 tokens，其中最多 384 tokens 用于输出。长段落需要分次处理。
 
-## 其他本地引擎
+## SenseVoice 与 Paraformer
 
-Apple 平台另有 [WhisperKit](https://github.com/argmaxinc/WhisperKit)。[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 支持多平台和 [SenseVoice](https://k2-fsa.github.io/sherpa/onnx/sense-voice/index.html)。[Vosk](https://alphacephei.com/vosk/models) 有面向低资源设备的语言包。这些链接供开发者评估，目前客户端只加载上文列出的两类格式，无法直接导入 Core ML、ONNX 或 Vosk 文件。
+这两个权重需要与各自的词表配套。下载器固定上游版本，检查模型和词表的 SHA-256，再将它们封装成单个 `.lsasr` 文件。目录默认指向 `server/models`。
+
+```bash
+python3 models/download.py sensevoice-int8 paraformer-int8
+python3 models/download.py --check sensevoice-int8 paraformer-int8
+```
+
+| 导入文件 | 下载量 | 用途 |
+| --- | --- | --- |
+| [sensevoice-int8.lsasr](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17) | 约 240 MB | 中文、英语、粤语、日语、韩语 |
+| [paraformer-int8.lsasr](https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-small-2024-03-09) | 约 82 MB | 普通话轻量听写 |
+
+在主应用选择「导入语音模型」，选择生成好的文件。手机可经本地文件传输导入，Android 离线版无需联网。当前只支持上述包，不能把任意 ONNX 文件改后缀使用。首次加载会在私有临时目录暂存公开模型和词表，校验后交给引擎，加载完成清理临时文件，需留出额外空间。两款模型不支持 Whisper 直接译英，请先转录再选 LLM 译英。
+
+## 加速
+
+Apple 端将 Metal 内核编入程序。在偏好中打开 Metal 以尝试 GPU 推理。设备不可用时使用 CPU。iOS 键盘的后台会话使用 CPU。ONNX 两款模型使用 CPU。Windows 预览包也使用 CPU，可在安装 Vulkan SDK 的机器上自行构建 GPU 版本。
+
+macOS 的 Core ML 可选配对导入需要同目录的编码器目录。以 Base Q5 为例，下载[上游 Base 编码器](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base-encoder.mlmodelc.zip)，解压后将目录重命名为 `ggml-base-q5_1-encoder.mlmodelc`，与 `ggml-base-q5_1.bin` 放在同一目录。选择配对导入时选该 bin 文件，普通导入会移除旧配对。Core ML 处理编码器部分，具体由系统分配计算设备；未配对时使用常规推理。首次编译和预热可能较慢。
+
+[中文术语评测与复现](../docs/benchmarks.md)

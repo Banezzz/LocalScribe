@@ -2,7 +2,17 @@
 
 按一下录音，再按一下停止。LocalScribe 在设备上识别语音，按你选的预设整理文字，再写回原来的输入框。你可以只用语音模型，也可以再配一个本地或自托管的指令模型。
 
-**0.2 预览版** · [下载安装包](https://github.com/Banezzz/LocalScribe/releases) · [模型下载](models/README.md) · [各端构建](BUILD.md) · [自部署](server/README.md) · [隐私边界](PRIVACY.md) · [MITNC-1.0](LICENSE)
+**0.3 预览版** · [下载安装包](https://github.com/Banezzz/LocalScribe/releases) · [模型下载](models/README.md) · [各端构建](BUILD.md) · [自部署](server/README.md) · [隐私边界](PRIVACY.md) · [MITNC-1.0](LICENSE)
+
+![本机录音中的可变文字预览](docs/streaming.png)
+
+## 0.3 新功能
+
+- 边说边看本地预览，停止后才执行预设和写回。主应用支持 30 分钟有界分段，手机键盘单次仍为 120 秒。当前段每隔约两秒重新识别，已确认段不再重算。预览文字可变，不能当作完成稿。
+- 除 Whisper 外，可通过[下载器](models/README.md)准备 SenseVoice 和 Paraformer Small 量化包，在四端导入。Mac 可选 Metal，并可配对导入 Core ML 编码器。
+- 桌面可自定义全局快捷键和浮窗。手机使用键盘或应用内的录音控件。可在词典中点「添加开发与金融术语」，详见[中文实测](docs/benchmarks.md)。
+- 可主动启用手动纠错学习，并撤销新学的替换规则。风格偏好会随生成指令一起使用。用自托管改写时，偏好随请求发送。
+- 可选[自建加密同步](docs/sync.md)，手动同步词典、短语和风格。应用内版本检查和[受管更新](docs/distribution.md)各自独立，默认不主动检查。
 
 ![改写遗漏时间和否定词时，LocalScribe 高亮差异并等待用户选择](docs/review.png)
 
@@ -28,9 +38,9 @@ Git Hub=>GitHub
 
 ## 开始听写
 
-1. 在主应用的模型目录中下载多语言 **Whisper Base Q5**，约 60 MB。也可以从本机导入可信的 whisper.cpp `.bin`。首次使用只需要语音模型。
-2. 选择自动识别或指定语言，授权麦克风。点一下开始录音，再点停止。一次最多 120 秒，转录在停止后进行。
-3. 如需自动优化，选择带聊天模板的 GGUF 指令模型，建议先试 **Qwen2.5 1.5B Q4**。也可以明确选择[自托管服务](server/README.md)。按下停止后会先转录，再自动运行选定预设。
+1. 在主应用的模型目录中下载多语言 **Whisper Base Q5**，约 60 MB。也可以从本机导入可信的 whisper.cpp `.bin` 或经校验的 `.lsasr`。首次使用只需要语音模型。
+2. 选择自动识别或指定语言，授权麦克风。点一下开始录音，再点停止。录音期间可查看临时识别，停止后才会提交结果。
+3. 如需自动优化，选择带聊天模板的 GGUF 指令模型，建议先试 **Qwen2.5 1.5B Q4**。也可以明确选择[自托管服务](server/README.md)。按下停止后会完成最后一段识别，再运行选定预设。长文本可能超过改写模型的上下文限制，长录音建议选择仅转录，分段改写。
 4. 先用一段不敏感的中文试录，检查日期、数字、否定词和专有名词，再决定是否打开桌面自动写回。小模型有时会改错或漏掉信息。
 
 | 平台 | 如何输入 | 当前边界 |
@@ -45,14 +55,14 @@ Git Hub=>GitHub
 - 不用 LLM 时可选原文、轻度清理、分句列表或 Whisper 译英。个人词典每行一个词，也可用 `Git Hub=>GitHub` 指定替换。原文模式跳过词典。
 - 七套 LLM 预设包括自然整理、精简表达、工作邮件、行动清单、译成英语、译成简体中文和自定义指令。
 - 主应用可编辑草稿。Apple 端还可在草稿非空时点「口述编辑」，例如说“把这段话改成给同事的简短邮件”。
-- 目录收录 12 个语音权重和 2 个文字权重。[所有文件的下载链接、适配范围和校验方法](models/README.md)。
+- 应用内目录有 12 个 Whisper 权重和 2 个文字权重，命令行下载器还提供 2 个 ONNX 语音包。[所有文件的下载链接、适配范围和校验方法](models/README.md)。
 
 ## 实现与限制
 
-四端分别使用 SwiftUI、WPF 和 Android 原生界面，共用 [C 接口](core/localscribe.h)、[whisper.cpp](https://github.com/ggml-org/whisper.cpp) 与 [llama.cpp](https://github.com/ggml-org/llama.cpp)。只有推理权重可在听写之间复用。每次听写使用新的解码状态。服务端提供兼容 OpenAI 的文字改写接口和可在禁网容器中执行的 WAV 命令。
+四端分别使用 SwiftUI、WPF 和 Android 原生界面，共用 [C 接口](core/localscribe.h)、[whisper.cpp](https://github.com/ggml-org/whisper.cpp) 、[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 与 [llama.cpp](https://github.com/ggml-org/llama.cpp)。只有推理权重可在听写之间复用。每次听写使用新的解码状态。服务端提供兼容 OpenAI 的文字改写接口和可在禁网容器中执行的 WAV 命令。
 
-这个版本没有跨设备同步、自动读取附近对话、后台学习个人风格、联网问答或自动网页操作。语音识别、编辑和系统写回各有误差。四端构建成功也不能代替真机录音、权限和焦点测试，详见[验收步骤](BUILD.md#真机验收)。
+这个版本不自动读取附近对话，不同步录音和历史，也不提供联网问答或自动网页操作。语音识别、编辑和系统写回各有误差。四端构建成功也不能代替真机录音、权限和焦点测试，详见[验收步骤](BUILD.md#真机验收)。
 
 ## 许可
 
-LocalScribe 自有代码和文档采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)，标识为 `LicenseRef-MITNC-1.0`。这是有使用限制的源码公开许可。请先阅读[冻结版本](https://github.com/the-shop/mitnc/blob/main/versions/MITNC-1.0/LICENSE)和本仓库的适用条款。上游组件保留[原许可](licenses/)，简体中文预设使用 [OpenCC](https://github.com/BYVoid/OpenCC) 的 TSCharacters 和 TSPhrases 转换数据，取第一候选并按最长匹配处理，保留 [Apache-2.0 许可](licenses/OpenCC.txt)。Windows 音频库保留 [NAudio 许可](windows/NAudio.LICENSE.txt)。模型单独分发，使用和再分发请遵循各模型作者的条款。
+LocalScribe 自有代码和文档采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)，标识为 `LicenseRef-MITNC-1.0`。这是有使用限制的源码公开许可。请先阅读[冻结版本](https://github.com/the-shop/mitnc/blob/main/versions/MITNC-1.0/LICENSE)和本仓库的适用条款。sherpa-onnx、ONNX Runtime、Monocypher 等组件保留[原许可](licenses/)，简体中文预设使用 [OpenCC](https://github.com/BYVoid/OpenCC) 的 TSCharacters 和 TSPhrases 转换数据，取第一候选并按最长匹配处理，保留 [Apache-2.0 许可](licenses/OpenCC.txt)。Windows 音频库保留 [NAudio 许可](windows/NAudio.LICENSE.txt)。模型单独分发，使用和再分发请遵循各模型作者的条款。
