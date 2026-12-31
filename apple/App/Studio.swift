@@ -1,0 +1,371 @@
+import SwiftUI
+import AVFoundation
+
+@MainActor
+final class Studio: ObservableObject {
+    enum Phase: String {
+        case idle = "就绪", permission = "准备麦克风", installing = "正在导入", recording = "正在录音"
+        case recognizing = "正在本机转录", writing = "正在优化"
+    }
+    enum Destination {
+        case draft, command
+        #if os(iOS)
+        case keyboard
+        #else
+        case external(Focus?)
+        case selection(Focus, String)
+        #endif
+    }
+
+    @Published var recipe = Recipe()
+    @Published var phase = Phase.idle
+    @Published var text = ""
+    @Published var original = ""
+    @Published var history: [String] = []
+    @Published var remember = false { didSet { if !remember { history.removeAll() } } }
+    @Published var message = ""
+    @Published var level = 0.0
+    @Published var elapsed = 0.0
+    @Published var remaining = 0
+    @Published var autoInsert = false
+    @Published var speechName = ""
+    @Published var editorName = ""
+    @Published var latency: TimeInterval?
+    private let mic = Microphone()
+    private var current = UUID()
+    private var target = Destination.draft
+    private var pending: Task<Void, Never>?
+    private var timer: Timer?
+    private var sessionEnd: TimeInterval = 0
+    private var start: TimeInterval = 0
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    var busy: Bool { phase != .idle }
+    var session: Bool { remaining > 0 }
+    var canRecord: Bool { !speechName.isEmpty && !session && (!busy || phase == .recording) }
+    var activeModel: String { recipe.engine == .server ? recipe.model : editorName }
+
+    #if os(iOS)
+    private lazy var channel = KeyboardChannel(
+        onStart: { [weak self] in
+            guard let self, self.session, !self.busy, self.mic.isRunning else { return false }
+            self.current = UUID()
+            self.begin(.keyboard)
+            return true
+        },
+        onStop: { [weak self] in self?.stop() },
+        onCancel: { [weak self] in self?.cancel() })
+    #else
+    private var shortcuts: HotKeys?
+    private let indicator = Indicator()
+    #endif
+
+    init(installHotKeys: Bool = true) {
+        let defaults = UserDefaults.standard
+        if ModelKind.speech.installed {
+            speechName = defaults.string(forKey: ModelKind.speech.key) ?? "Whisper"
+        }
+        if ModelKind.editor.installed {
+            editorName = defaults.string(forKey: ModelKind.editor.key) ?? "GGUF"
+            recipe.engine = .device
+        }
+        #if os(macOS)
+        guard installHotKeys else { return }
+        shortcuts = HotKeys { [weak self] action in self?.handle(action) }
+        if shortcuts?.ready == false { message = "部分快捷键已被占用，请使用窗口按钮" }
+        #endif
+    }
+
+    @Published var downloading = false
+
+    func download(_ item: CatalogItem) {
+        guard !busy && !session else { return }
+        phase = .installing
+        message = "下载并校验 " + item.name
+        downloading = true
+        pending = Task {
+            defer { downloading = false; phase = .idle; pending = nil }
+            do {
+                try await item.fetch()
+                if item.type == .speech { speechName = item.name }
+                else { editorName = item.name; recipe.engine = .device }
+                message = "已校验并启用 " + item.name
+            } catch {
+                message = Task.isCancelled ? "下载已取消" : (error as? Failure)?.message ?? "模型下载失败，请检查网络和存储空间"
+            }
+        }
+    }
+
+    func cancelDownload() {
+        if downloading { pending?.cancel() }
+    }
+
+    func install(_ kind: ModelKind, _ url: URL) {
+        guard !busy && !session else { return }
+        phase = .installing
+        message = ""
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) { try kind.install(from: url) }.value
+                if kind == .speech { speechName = url.lastPathComponent }
+                else { editorName = url.lastPathComponent; recipe.engine = .device }
+                message = kind == .speech ? "语音模型已导入" : "已启用本机文本优化"
+            } catch { message = (error as? Failure)?.message ?? "模型导入失败，请检查可用空间和文件权限" }
+            phase = .idle
+        }
+    }
+
+    func clear() {
+        text = ""; original = ""; history.removeAll(); latency = nil; message = ""
+    }
+
+    private func validate(_ settings: Recipe) throws {
+        if settings.engine == .device && !ModelKind.editor.installed { throw Failure("请先导入 GGUF 指令模型") }
+        if settings.engine == .server && settings.url.isEmpty { throw Failure("请先填写自托管服务地址") }
+        if settings.engine != .plain && settings.preset == 7 &&
+            settings.custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw Failure("请填写自定义指令")
+        }
+    }
+
+    func toggle(_ destination: Destination = .draft) {
+        if phase == .recording { stop(); return }
+        guard !busy && !session else { return }
+        prepare(destination)
+    }
+
+    #if os(iOS)
+    func toggleSession() {
+        if session { shutDown() }
+        else if !busy {
+            guard KeyboardBridge() != nil else { message = "App Group 未启用，请检查签名配置"; return }
+            prepare(nil)
+        }
+    }
+    #else
+    private func handle(_ action: Int) {
+        if action == 3 { cancel(); return }
+        if action == 2 {
+            if case .external = target, phase == .recording { stop() }
+            else if phase == .permission { cancel() }
+            return
+        }
+        if action == 4 {
+            if case .selection = target, phase == .recording { stop(); return }
+            guard !busy, autoInsert, recipe.engine == .device,
+                  let field = Focus.capture(), let selected = field.selection(), !selected.isEmpty else {
+                message = "选区编辑需要本机 LLM、写回授权和可编辑选区"; return
+            }
+            prepare(.selection(field, selected))
+            return
+        }
+        if phase == .recording && action == 0 { stop(); return }
+        guard !busy else { return }
+        prepare(.external(autoInsert ? Focus.capture() : nil))
+    }
+    #endif
+
+    private func prepare(_ destination: Destination?) {
+        guard !speechName.isEmpty else { message = "请先导入 Whisper 语音模型"; return }
+        do { try validate(recipe) } catch { message = error.localizedDescription; return }
+        current = UUID()
+        let id = current
+        phase = .permission
+        message = ""
+        Task {
+            let allowed = await Microphone.permission()
+            guard current == id else { return }
+            guard allowed else { phase = .idle; message = "请在系统设置中允许麦克风访问"; return }
+            do {
+                if destination == nil {
+                    let status = await Task.detached { ls_prepare(ModelKind.speech.file.path) }.value
+                    guard current == id else { return }
+                    guard status == 0 else { throw Failure("语音模型无法预热") }
+                }
+                try mic.open()
+                if let destination { begin(destination); return }
+                #if os(iOS)
+                do {
+                    sessionEnd = now + 180
+                    remaining = 180
+                    phase = .idle
+                    channel.open()
+                    scheduleTimer()
+                }
+                #endif
+            } catch {
+                mic.close()
+                phase = .idle
+                message = (error as? Failure)?.message ?? "麦克风不可用，请检查设备和权限"
+            }
+        }
+    }
+
+    private func begin(_ destination: Destination) {
+        target = destination
+        phase = .recording
+        start = now
+        elapsed = 0
+        level = 0
+        latency = nil
+        mic.begin()
+        scheduleTimer()
+        #if os(macOS)
+        if case .external = destination { indicator.display(phase.rawValue) }
+        if case .selection = destination { indicator.display("说出编辑指令") }
+        #endif
+    }
+
+    private func scheduleTimer() {
+        timer?.invalidate()
+        let clock = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        RunLoop.main.add(clock, forMode: .common)
+        timer = clock
+    }
+
+    private func tick() {
+        if session {
+            guard now < sessionEnd, mic.isRunning else { shutDown(); message = "键盘会话已结束"; return }
+            let left = Int(ceil(sessionEnd - now))
+            if left != remaining { remaining = left }
+        }
+        if phase == .recording {
+            guard mic.isRunning else { shutDown(); message = "麦克风连接已中断"; return }
+            (elapsed, level) = mic.meter()
+            if now - start >= 120 || elapsed >= 120 { stop() }
+        }
+    }
+
+    private func releaseAudio() {
+        if !session { timer?.invalidate(); timer = nil; mic.close() }
+        level = 0
+    }
+
+    func cancel() {
+        guard phase != .installing else { return }
+        current = UUID()
+        pending?.cancel()
+        pending = nil
+        _ = mic.end()
+        releaseAudio()
+        target = .draft
+        phase = .idle
+        message = "已取消"
+        #if os(macOS)
+        indicator.hide()
+        #endif
+    }
+
+    func shutDown() {
+        if phase == .installing { return }
+        #if os(iOS)
+        if session { channel.close() }
+        #endif
+        remaining = 0
+        cancel()
+        message = ""
+    }
+
+    func stop() {
+        guard phase == .recording else { return }
+        let audio = mic.end()
+        releaseAudio()
+        let id = current
+        let config = recipe
+        let stopped = now
+        phase = .recognizing
+        #if os(macOS)
+        indicator.update(phase.rawValue)
+        #endif
+        pending = Task {
+            do {
+                guard audio.count >= 3200 else { throw Failure("录音太短") }
+                let raw = try await Task.detached(priority: .userInitiated) { try config.recognize(audio) }.value
+                guard id == current else { return }
+                var instructions = config
+                var source = raw
+                switch target {
+                case .command:
+                    source = text
+                    instructions.custom = raw
+                    instructions.preset = 7
+                #if os(macOS)
+                case .selection(_, let selected):
+                    source = selected
+                    instructions.custom = raw
+                    instructions.preset = 7
+                #endif
+                default: break
+                }
+                try await process(source, instructions, id, stopped)
+            } catch { fail(error, id) }
+        }
+    }
+
+    func revise() {
+        guard !busy && !session && !text.isEmpty && recipe.engine != .plain else { return }
+        current = UUID()
+        let id = current
+        target = .draft
+        phase = .writing
+        pending = Task {
+            do { try validate(recipe); try await process(text, recipe, id, now) }
+            catch { fail(error, id) }
+        }
+    }
+
+    private func process(_ source: String, _ settings: Recipe, _ id: UUID, _ stopped: TimeInterval) async throws {
+        try Task.checkCancellation()
+        if !session { original = source; text = source }
+        if settings.engine != .plain {
+            phase = .writing
+            #if os(macOS)
+            indicator.update(phase.rawValue)
+            #endif
+        }
+        let output = try await settings.edit(source)
+        guard current == id && !Task.isCancelled else { return }
+        latency = now - stopped
+        if !session {
+            text = output
+            if remember { history = Array(([output] + history).prefix(10)) }
+        }
+        message = "完成"
+        switch target {
+        #if os(iOS)
+        case .keyboard: channel.finish(text: output)
+        #else
+        case .external(let field):
+            guard let field, autoInsert, field.insert(output) else {
+                message = "未写入，结果保留在窗口中"; break
+            }
+            message = "已写入原输入框"
+        case .selection(let field, let selection):
+            if !autoInsert || field.selection() != selection || !field.insert(output) {
+                message = "选区已变化或不可写，结果保留在窗口中"
+            } else { message = "已替换选区" }
+        #endif
+        default: break
+        }
+        finish()
+    }
+
+    private func fail(_ error: Error, _ id: UUID) {
+        guard id == current else { return }
+        message = (error as? Failure)?.message ?? "处理失败，未自动写入"
+        #if os(iOS)
+        if case .keyboard = target { channel.finish(text: nil) }
+        #endif
+        finish()
+    }
+
+    private func finish() {
+        #if os(macOS)
+        indicator.hide()
+        #endif
+        phase = .idle
+        pending = nil
+        target = .draft
+    }
+}

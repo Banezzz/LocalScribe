@@ -9,6 +9,7 @@ final class KeyboardChannel {
     private let onCancel: () -> Void
     private var bridge: KeyboardBridge?
     private var timer: Timer?
+    private var pulse: BridgePulse?
     private var ticket = UUID()
     private var current: KeyboardBridge.Command?
     private var phase: KeyboardBridge.Phase = .idle
@@ -24,12 +25,13 @@ final class KeyboardChannel {
 
     deinit { timer?.invalidate() }
 
-    func open() {
+    func open(_ transport: KeyboardBridge? = KeyboardBridge()) {
         close()
-        guard let bridge = KeyboardBridge() else { return }
+        guard let bridge = transport else { return }
         self.bridge = bridge
         bridge.clear()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+        pulse = BridgePulse(.command) { [weak self] in self?.poll() }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
         }
         publish()
@@ -38,6 +40,7 @@ final class KeyboardChannel {
     func close() {
         timer?.invalidate()
         timer = nil
+        pulse = nil
         bridge?.clear()
         bridge = nil
         reset()
@@ -71,7 +74,7 @@ final class KeyboardChannel {
         return command
     }
 
-    private func poll() {
+    func poll() {
         guard let bridge else { return }
         if phase == .idle {
             if let command = bridge.readCommand(), command.ticket == ticket,

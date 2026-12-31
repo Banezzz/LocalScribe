@@ -19,6 +19,7 @@ final class KeyboardViewController: UIInputViewController {
     private var bridge: KeyboardBridge?
     private var job: Job?
     private var timer: Timer?
+    private var pulse: BridgePulse?
     private var heartbeat = Date.distantPast
     private var messageUntil = Date.distantPast
     private let accent = UIColor(red: 0.02, green: 0.42, blue: 0.38, alpha: 1)
@@ -122,7 +123,8 @@ final class KeyboardViewController: UIInputViewController {
         super.viewDidAppear(animated)
         timer?.invalidate()
         bridge = hasFullAccess ? KeyboardBridge() : nil
-        timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+        pulse = BridgePulse(.status) { [weak self] in self?.poll() }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
         }
         poll()
@@ -131,6 +133,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         timer?.invalidate()
         timer = nil
+        pulse = nil
         endJob()
         bridge = nil
         super.viewWillDisappear(animated)

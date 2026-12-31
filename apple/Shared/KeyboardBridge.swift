@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 // Only these envelopes cross the process boundary. Neither audio nor a private
@@ -64,9 +65,12 @@ struct KeyboardBridge {
         guard let group = Bundle.main.object(forInfoDictionaryKey: "LocalScribeGroup") as? String,
               !group.isEmpty, let root = manager.containerURL(forSecurityApplicationGroupIdentifier: group)
         else { return nil }
-        let cache = root.appendingPathComponent("Library/Caches/LocalScribeKeyboard", isDirectory: true)
+        self.init(cache: root.appendingPathComponent("Library/Caches/LocalScribeKeyboard", isDirectory: true))
+    }
+
+    init?(cache: URL) {
         do {
-            try manager.createDirectory(at: cache, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
         } catch { return nil }
         commands = cache.appendingPathComponent("command")
         status = cache.appendingPathComponent("state")
@@ -85,14 +89,35 @@ struct KeyboardBridge {
 
     func send(_ value: Command) throws {
         try JSONEncoder().encode(value).write(to: commands, options: [.atomic, .completeFileProtection])
+        BridgePulse.Direction.command.post()
     }
 
     func publish(_ value: Status) throws {
         try JSONEncoder().encode(value).write(to: status, options: [.atomic, .completeFileProtection])
+        BridgePulse.Direction.status.post()
     }
 
     func clear() {
         try? FileManager.default.removeItem(at: status)
         try? FileManager.default.removeItem(at: commands)
     }
+}
+
+/// Darwin notifications carry no audio, text, file names or session identifiers.
+/// A pulse only schedules a fresh read of the protected App Group state.
+final class BridgePulse {
+    enum Direction: String {
+        case command = "org.localscribe.keyboard.command"
+        case status = "org.localscribe.keyboard.status"
+
+        func post() { _ = notify_post(rawValue) }
+    }
+    private var token: Int32 = -1
+    init(_ direction: Direction, callback: @escaping @MainActor () -> Void) {
+        let result = notify_register_dispatch(direction.rawValue, &token, .main) { _ in
+            Task { @MainActor in callback() }
+        }
+        if result != 0 { token = -1 }
+    }
+    deinit { if token >= 0 { notify_cancel(token) } }
 }

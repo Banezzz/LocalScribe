@@ -1,0 +1,83 @@
+name: LocalScribe
+options:
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: 1
+    LS_BUNDLE: org.localscribe.mobile
+    LS_GROUP: group.$(LS_BUNDLE)
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGN_STYLE: Automatic
+    CODE_SIGN_ENTITLEMENTS: LocalScribe.entitlements
+    ARCHS: arm64
+targets:
+  LocalScribe:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Host
+      - Shared
+      - path: ../models/catalog.json
+        buildPhase: resources
+      - path: ../licenses
+        type: folder
+        buildPhase: resources
+      - path: ../LICENSE
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(LS_BUNDLE)
+        SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/AppBridge.h
+        LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/build/$(PLATFORM_NAME)"
+        OTHER_LDFLAGS: "$(inherited) -lLocalScribeKit -lc++ -framework Accelerate"
+    info:
+      path: build/Info.plist
+      properties:
+        CFBundleDisplayName: LocalScribe
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LocalScribeGroup: $(LS_GROUP)
+        NSMicrophoneUsageDescription: 语音识别在本机运行。键盘会话开启时最多占用麦克风三分钟，未开始听写时直接丢弃音频。
+        UIBackgroundModes: [audio]
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+    dependencies:
+      - target: ScribeKeyboard
+        embed: true
+  ScribeKeyboard:
+    type: app-extension
+    platform: iOS
+    sources: [Keyboard, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(LS_BUNDLE).keyboard
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/KeyboardBridge.h
+        SKIP_INSTALL: YES
+    info:
+      path: build/Keyboard.plist
+      properties:
+        CFBundleDisplayName: LocalScribe
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LocalScribeGroup: $(LS_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionAttributes:
+            IsASCIICapable: true
+            PrefersRightToLeft: false
+            PrimaryLanguage: zh-Hans
+            RequestsOpenAccess: true
+schemes:
+  LocalScribe:
+    build:
+      targets:
+        LocalScribe: all
+    run:
+      config: Debug
