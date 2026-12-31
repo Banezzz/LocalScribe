@@ -39,6 +39,23 @@ int main() {
     CHECK(ls_instruction(3, "明日の会議", &result) == LS_OK);
     CHECK(std::string(result).find("中文") == std::string::npos);
     ls_free(result);
+    const char *shortcuts = "Git Hub=>GitHub\n  ::我的签名=>Thanks,\\nAlex\n::CODE=>::我的签名\n::Drive=>C:\\\\notes";
+    ls::Dictionary hints(shortcuts);
+    CHECK(hints.prompt == "GitHub");
+    CHECK(ls::edit("我的签名", LS_CLEAN, hints) == "我的签名");
+    CHECK(ls_snippet(shortcuts, " 我的簽名。", &result) == LS_OK && result);
+    CHECK(std::string(result) == "Thanks,\nAlex");
+    ls_free(result);
+    CHECK(ls_snippet(shortcuts, "• Code!", &result) == LS_OK && result);
+    CHECK(std::string(result) == "::我的签名");
+    ls_free(result);
+    CHECK(ls_snippet(shortcuts, "Drive", &result) == LS_OK && result);
+    CHECK(std::string(result) == "C:\\notes");
+    ls_free(result);
+    CHECK(ls_snippet(shortcuts, "不要发我的签名。", &result) == LS_OK && !result);
+    CHECK(ls_snippet("::a=>one\n::A=>two","a", &result) == LS_INVALID && !result);
+    CHECK(ls_snippet("::a=>\\n", "a", &result) == LS_INVALID && !result);
+    CHECK(ls_snippet("", "hey", &result) == LS_OK && !result);
     ls_unload();
     ls_free(nullptr);
 }

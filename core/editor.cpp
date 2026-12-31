@@ -15,6 +15,8 @@ Dictionary::Dictionary(const std::string &lines) {
     std::istringstream input(lines);
     std::string line;
     while (std::getline(input, line)) {
+        // Expansion text stays out of the ASR prompt and all ordinary substitutions.
+        if (trim(line).compare(0, 2, "::") == 0) continue;
         auto divider = line.find("=>");
         auto key = trim(line.substr(0, divider));
         auto target = divider == std::string::npos ? key : trim(line.substr(divider + 2));
