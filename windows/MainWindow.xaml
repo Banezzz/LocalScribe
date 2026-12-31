@@ -201,6 +201,39 @@
           </StackPanel>
         </ScrollViewer>
       </TabItem>
+      <TabItem Header="同步">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="0,0,8,0">
+            <TextBlock TextWrapping="Wrap" Text="仅同步词典（含短语）和风格偏好。口令留在本机，遗失后无法解密。服务能看到请求时间和密文长度。凭据仅本次运行有效。" />
+            <TextBlock Text="同步地址 · HTTPS，以 /v1/sync 结尾，本机可用 HTTP" Margin="0,8,0,4" />
+            <TextBox x:Name="SyncAddress" MaxLength="2048" AutomationProperties.Name="同步地址" />
+            <UniformGrid Columns="2" Margin="0,8">
+              <StackPanel Margin="0,0,6,0">
+                <TextBlock Text="同步服务 Bearer 密钥" />
+                <PasswordBox x:Name="SyncBearer" Padding="9,7" MaxLength="4096" AutomationProperties.Name="同步服务密钥" />
+              </StackPanel>
+              <StackPanel>
+                <TextBlock Text="独立同步口令（至少 12 个字符）" />
+                <PasswordBox x:Name="Passphrase" Padding="9,7" MaxLength="1024" AutomationProperties.Name="同步口令" />
+              </StackPanel>
+            </UniformGrid>
+            <WrapPanel>
+              <Button Content="拉取并预览" Click="Pull" />
+              <Button Content="加密并上传" x:Name="PushButton" Click="Push" Margin="8,0" />
+              <Button Content="清除同步凭据" Click="ResetSync" />
+            </WrapPanel>
+            <StackPanel x:Name="Incoming" Visibility="Collapsed" Margin="0,8,0,0">
+              <TextBlock Text="接受会替换当前词典和风格，现有本机文件保持不变。" />
+              <TextBox x:Name="IncomingTerms" IsReadOnly="True" Height="100" AutomationProperties.Name="待接受词典" />
+              <TextBox x:Name="IncomingStyle" IsReadOnly="True" Height="65" AutomationProperties.Name="待接受风格" Margin="0,8" />
+              <WrapPanel>
+                <Button Content="接受并替换" Click="AcceptSync" />
+                <Button Content="放弃预览" Click="RejectSync" Margin="8,0" />
+              </WrapPanel>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
       <TabItem Header="偏好">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Margin="0,0,8,0">

@@ -9,6 +9,38 @@ internal static class Native
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern int ls_seal([MarshalAs(UnmanagedType.LPUTF8Str)] string password,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string terms, [MarshalAs(UnmanagedType.LPUTF8Str)] string style, out nint cipher);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern int ls_unseal([MarshalAs(UnmanagedType.LPUTF8Str)] string password,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string cipher, out nint terms, out nint style);
+
+    public static string Seal(string password, string terms, string style)
+    {
+        int status = ls_seal(password, terms, style, out var output);
+        return Check(status, output);
+    }
+
+    public static (string Terms, string Style) Unseal(string password, string cipher)
+    {
+        int status = ls_unseal(password, cipher, out var terms, out var style);
+        try
+        {
+            if (status != 0 || terms == 0 || style == 0)
+                throw new InvalidDataException("解密失败，请检查同步口令及服务内容。");
+            return (Marshal.PtrToStringUTF8(terms)!, Marshal.PtrToStringUTF8(style)!);
+        }
+        finally
+        {
+            if (terms != 0) ls_free(terms);
+            if (style != 0) ls_free(style);
+        }
+    }
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     private static extern int ls_style([MarshalAs(UnmanagedType.LPUTF8Str)] string instruction,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string style, out nint result);
 

@@ -53,6 +53,9 @@ public partial class MainWindow : Window
             UpdateEngine();
         };
         Endpoint.TextChanged += (_, _) => Bearer.Clear();
+        SyncAddress.TextChanged += (_, _) => { SyncBearer.Clear(); ForgetRevision(); };
+        SyncBearer.PasswordChanged += (_, _) => ForgetRevision();
+        Passphrase.PasswordChanged += (_, _) => ForgetRevision();
         UpdateEngine();
         SourceInitialized += (_, _) =>
         {
@@ -65,6 +68,7 @@ public partial class MainWindow : Window
             closed = cancelled = true;
             activeRequest?.Cancel();
             Bearer.Clear();
+            ClearSync();
             timer.Stop();
             Unregister();
             overlay?.Close();
@@ -553,6 +557,7 @@ public partial class MainWindow : Window
     private void Clear(object sender, RoutedEventArgs e)
     {
         Forget(sender, e);
+        ClearSync();
         Display("", "");
         Bearer.Clear();
         Endpoint.Clear();
