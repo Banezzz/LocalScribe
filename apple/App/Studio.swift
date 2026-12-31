@@ -1,5 +1,8 @@
 import SwiftUI
 import AVFoundation
+#if os(macOS)
+import AppKit
+#endif
 
 @MainActor
 final class Studio: ObservableObject {
@@ -17,7 +20,24 @@ final class Studio: ObservableObject {
         #endif
     }
 
-    @Published var recipe = Recipe()
+    @Published var recipe = Recipe() {
+        didSet {
+            #if !LS_RENDER
+            recipe.remember(changesFrom: oldValue, defaults: .standard)
+            #endif
+        }
+    }
+    @Published var warm = ModelCache.initial {
+        didSet {
+            #if !LS_RENDER
+            UserDefaults.standard.set(warm, forKey: "cache.enabled")
+            ModelCache.configure(warm)
+            #endif
+        }
+    }
+    @Published var rulesMessage = ""
+    @Published var mappings: [String: Int] = [:]
+    @Published var perApp = false
     @Published var phase = Phase.idle
     @Published var text = ""
     @Published var original = ""
@@ -60,22 +80,53 @@ final class Studio: ObservableObject {
     #else
     private var shortcuts: HotKeys?
     private let indicator = Indicator()
+    #if !LS_RENDER
+    private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical])
+    #endif
     #endif
 
     init(installHotKeys: Bool = true) {
+        #if !LS_RENDER
         let defaults = UserDefaults.standard
         if ModelKind.speech.installed {
             speechName = defaults.string(forKey: ModelKind.speech.key) ?? "Whisper"
         }
         if ModelKind.editor.installed {
             editorName = defaults.string(forKey: ModelKind.editor.key) ?? "GGUF"
-            recipe.engine = .device
         }
+        recipe.restore(defaults, installed: !editorName.isEmpty)
+        warm = defaults.object(forKey: "cache.enabled") as? Bool ?? ModelCache.initial
+        ModelCache.configure(warm)
+        do {
+            if let rules = try PersonalRules.read() {
+                recipe.dictionary = rules.dictionary
+                mappings = rules.apps.filter { (1...6).contains($0.value) }
+            }
+        } catch { rulesMessage = "无法读取已保存的规则" }
         #if os(macOS)
+        pressure.setEventHandler { ModelCache.release() }
+        pressure.activate()
         guard installHotKeys else { return }
         shortcuts = HotKeys { [weak self] action in self?.handle(action) }
         if shortcuts?.ready == false { message = "部分快捷键已被占用，请使用窗口按钮" }
         #endif
+        #endif
+    }
+
+    func storeRules(clear: Bool = false) {
+        guard !busy && !session else { return }
+        do {
+            if clear {
+                try PersonalRules.remove()
+                recipe.dictionary = ""
+                mappings.removeAll()
+                perApp = false
+                rulesMessage = "已清空"
+            } else {
+                try PersonalRules(dictionary: recipe.dictionary, apps: mappings).save()
+                rulesMessage = "已保存到本机"
+            }
+        } catch { rulesMessage = "无法更新本机规则，请检查存储权限" }
     }
 
     @Published var downloading = false
@@ -115,6 +166,13 @@ final class Studio: ObservableObject {
             } catch { message = (error as? Failure)?.message ?? "模型导入失败，请检查可用空间和文件权限" }
             phase = .idle
         }
+    }
+
+    func resolve(useSuggestion: Bool) {
+        text = useSuggestion ? suggestion : original
+        reviewReason = ""
+        suggestion = ""
+        message = useSuggestion ? "已采用建议" : "已保留原文"
     }
 
     func clear() {
@@ -170,6 +228,14 @@ final class Studio: ObservableObject {
 
     private func prepare(_ destination: Destination?) {
         guard !speechName.isEmpty else { message = "请先导入 Whisper 语音模型"; return }
+        // Resolve once, before permission UI can change the frontmost app.
+        var preset: Int?
+        #if os(macOS)
+        if case .external? = destination, perApp, recipe.engine != .plain,
+           let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier {
+            preset = mappings[id.lowercased()]
+        }
+        #endif
         current = UUID()
         let id = current
         phase = .permission
@@ -179,13 +245,13 @@ final class Studio: ObservableObject {
             guard current == id else { return }
             guard allowed else { phase = .idle; message = "请在系统设置中允许麦克风访问"; return }
             do {
-                if destination == nil {
+                if destination == nil && warm {
                     let status = await Task.detached { ls_prepare(ModelKind.speech.file.path) }.value
                     guard current == id else { return }
                     guard status == 0 else { throw Failure("语音模型无法预热") }
                 }
                 try mic.open()
-                if let destination { begin(destination); return }
+                if let destination { begin(destination, preset: preset); return }
                 #if os(iOS)
                 do {
                     sessionEnd = now + 180
@@ -309,6 +375,9 @@ final class Studio: ObservableObject {
                 #if os(macOS)
                 case .selection(_, let selected):
                     source = selected
+                    // This is the only path with an external selection. Never
+                    // route it to a server, even if the UI state later changes.
+                    instructions.engine = .device
                     instructions.custom = raw
                     instructions.preset = 7
                 #endif
