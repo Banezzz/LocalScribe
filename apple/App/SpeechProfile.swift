@@ -17,10 +17,10 @@ enum SpeechProfile: String, CaseIterable {
 
     var detail: String {
         switch self {
-        case .classic: return "使用现有 Whisper、SenseVoice 或 Paraformer 模型"
-        case .fast: return "X-ASR 实时识别，停止后直接使用本机转录"
-        case .balanced: return "X-ASR 实时识别，停止后由 Qwen3-ASR 0.6B 在本机校对"
-        case .accurate: return "X-ASR 实时识别，停止后由 Qwen3-ASR 1.7B 在本机校对"
+        case .classic: return "轻量听写，支持 Whisper、SenseVoice 或 Paraformer。"
+        case .fast: return "X-ASR 实时识别，不做二次校对。建议可用内存 0.8 GB。"
+        case .balanced: return "X-ASR 实时识别，Qwen3-ASR 0.6B 校对。建议可用内存 3 GB。"
+        case .accurate: return "X-ASR 实时识别，Qwen3-ASR 1.7B 校对。建议可用内存 4.5 GB。"
         }
     }
 

@@ -193,7 +193,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func toggle() {
-        guard eligible, let status = bridge?.readStatus() else { endJob(); return }
+        guard eligible, let status = bridge?.readStatus(), status.menu.remaining() > 0 else { endJob(); return }
         if let active = job {
             guard active.document == textDocumentProxy.documentIdentifier, active.ticket == status.ticket,
                   status.request == active.request, status.phase == .listening else { endJob(); return }
@@ -241,8 +241,8 @@ final class KeyboardViewController: UIInputViewController {
               let command = bridge?.readCommand(), command.ticket == active.ticket,
               command.request == active.request, command.preset == active.preset, command.action != .cancel,
               command.publicKey == active.key.publicKey.rawRepresentation,
-              let status = bridge?.readStatus(), status.ticket == active.ticket,
-              status.request == active.request, status.phase == .finished,
+              let status = bridge?.readStatus(), status.ticket == active.ticket, status.menu.remaining() > 0,
+              status.request == active.request, status.phase == .finished, status.responseSeconds() > 0,
               let response = status.response else { return nil }
         return try? KeyboardBridge.decrypt(response, key: active.key, request: active.request, ticket: active.ticket)
     }
@@ -265,14 +265,18 @@ final class KeyboardViewController: UIInputViewController {
 
     private func poll() {
         guard timer != nil else { return }
-        let status = eligible ? bridge?.readStatus() : nil
+        let status = eligible ? bridge?.readStatus().flatMap { $0.menu.remaining() > 0 ? $0 : nil } : nil
         guard let active = job else { render(status); return }
+        if !compare.isHidden && (status?.responseSeconds() ?? 0) == 0 {
+            endJob("核对时间已到，本次未插入。请重新听写。")
+            return
+        }
         guard let status, status.ticket == active.ticket, status.menu == menu,
               status.menu.labels.indices.contains(active.preset),
               textDocumentProxy.documentIdentifier == active.document,
               status.request == active.request || (status.phase == .idle && active.action == .start),
               (0..<180).contains(Date().timeIntervalSince(active.started)) else {
-            endJob("会话已切换或超时，已取消听写")
+            endJob("输入目标已变或会话已结束，本次内容已丢弃")
             return
         }
         if status.phase == .finished && compare.isHidden {
@@ -290,6 +294,7 @@ final class KeyboardViewController: UIInputViewController {
             case .verification, .review:
                 guard let choices = reply.choices else { endJob(); return }
                 titleLabel.text = choices.reason + " · 未自动写入"
+                titleLabel.textColor = .systemOrange
                 let firstLabel = choices.speech ? "X-ASR 初稿" : "原文"
                 let secondLabel = choices.speech ? "Qwen3-ASR 校对" : "建议"
                 preview.text = firstLabel + "\n" + (choices.first.isEmpty ? "未识别" : choices.first)
@@ -333,19 +338,24 @@ final class KeyboardViewController: UIInputViewController {
         presets.isEnabled = (menu?.labels.count ?? 0) > 1
         if !compare.isHidden {
             record.isEnabled = false
-            record.backgroundColor = .systemGray
-            record.setTitle("请核对后选择", for: .normal)
+            record.backgroundColor = .systemOrange.withAlphaComponent(0.14)
+            record.setTitleColor(.label, for: .disabled)
+            record.setTitle("请核对后选择 · \(status?.responseSeconds() ?? 0) 秒", for: .normal)
             return
         }
         let listening = job?.action == .start && status?.phase == .listening
+        record.setTitleColor(.white, for: .disabled)
         let ready = status?.phase == .idle && job == nil
         let waiting = job != nil && !listening
         cancel.isHidden = job == nil
         record.isEnabled = ready || listening
         record.backgroundColor = listening ? .systemRed : (ready ? accent : .systemGray)
-        let buttonLabel = listening ? "停止并插入" : (waiting ? "处理中…" : (ready ? "开始听写" : "听写未就绪"))
+        let buttonLabel = listening ? "停止并转录" : (waiting ? "处理中…" : (ready ? "开始听写" : "请先开启键盘会话"))
         record.setTitle(buttonLabel, for: .normal)
         if Date() < messageUntil { return }
+        let left = status?.menu.remaining() ?? 0
+        let clock = String(format: "%02d:%02d", left / 60, left % 60)
+        titleLabel.textColor = left > 0 && left <= 20 ? .systemOrange : .secondaryLabel
         if !hasFullAccess {
             titleLabel.text = "键入可用 · 跨应用听写需要允许完全访问"
         } else if let active = job, listening {
@@ -354,16 +364,16 @@ final class KeyboardViewController: UIInputViewController {
             if let envelope = status?.response,
                case let .preview(text)? = try? KeyboardBridge.decrypt(envelope, key: active.key,
                     request: active.request, ticket: active.ticket) {
-                titleLabel.text = "\(seconds) 秒  ·  " + text
+                titleLabel.text = (left <= 20 ? "剩余 " + clock : "\(seconds) 秒") + "  ·  " + text
             } else {
-                titleLabel.text = label + "  ·  正在录音  ·  \(seconds) 秒"
+                titleLabel.text = label + "  ·  已录 \(seconds) 秒  ·  会话剩余 " + clock
             }
         } else if waiting {
             let processing = status?.menu.verifies == true ? "正在本机校对" : "正在本机转录"
-            titleLabel.text = job?.action == .stop ? processing : "正在连接主 App"
+            titleLabel.text = job?.action == .stop ? processing + " · 剩余 " + clock : "正在连接主 App"
         } else {
             let profile = status?.menu.profile ?? ""
-            titleLabel.text = ready ? "LocalScribe  ·  \(profile)模式  ·  麦克风会话已开启" : "请先在 LocalScribe 开启限时键盘会话"
+            titleLabel.text = ready ? "\(profile)模式  ·  麦克风会话剩余 " + clock : "打开 LocalScribe → 开启 3 分钟键盘会话 → 返回这里"
         }
     }
 }

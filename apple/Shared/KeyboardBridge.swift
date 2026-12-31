@@ -41,14 +41,21 @@ struct KeyboardBridge {
         let initial: Int
         let profile: String
         let verifies: Bool
+        let deadline: TimeInterval
+
+        func remaining(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Int {
+            Int(ceil(min(180, max(0, deadline - uptime))))
+        }
 
         init(labels: [String] = ["仅转录"], initial: Int = 0,
-             profile: String = "经典", verifies: Bool = false) {
+             profile: String = "经典", verifies: Bool = false,
+             deadline: TimeInterval = ProcessInfo.processInfo.systemUptime + 180) {
             self.session = UUID()
             self.labels = labels
             self.initial = labels.indices.contains(initial) ? initial : 0
             self.profile = profile
             self.verifies = verifies
+            self.deadline = deadline
         }
     }
 
@@ -68,6 +75,14 @@ struct KeyboardBridge {
         let response: Envelope?
         let timestamp: Date
         let menu: Menu
+        let responseExpiry: Date?
+
+        func responseSeconds(at date: Date = Date(), uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Int {
+            guard let responseExpiry else { return 0 }
+            let interval = responseExpiry.timeIntervalSince(date)
+            guard interval > 0, interval <= 30 else { return 0 }
+            return min(menu.remaining(at: uptime), Int(ceil(interval)))
+        }
     }
 
     struct Envelope: Codable {
