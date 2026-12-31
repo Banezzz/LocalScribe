@@ -11,7 +11,7 @@ namespace LocalScribe;
 
 public partial class MainWindow : Window
 {
-    private enum Stage { Ready, Listening, Stopping, Thinking, Installing }
+    private enum Stage { Ready, Listening, Stopping, Thinking, Installing, Checking }
     private enum Editing { None, Gguf, Hosted }
     private Editing EngineChoice => (Editing)Engine.SelectedIndex;
     private Stage stage;
@@ -21,7 +21,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(60) };
     private readonly Stopwatch time = new();
     private readonly List<string> recent = new();
-    private string model = "", writer = "";
+    private string writer = "";
     private Target? target;
     private nint handle;
     private bool holding, cancelled, closed;
@@ -45,6 +45,10 @@ public partial class MainWindow : Window
             Message.Text = "模型清单无法读取，请直接选择本地模型。";
         }
         LoadSettings();
+        SpeechPicker.SelectionChanged += (_, _) => RefreshSpeech();
+        LanguagePicker.SelectionChanged += (_, _) => RefreshSpeech();
+        ModePicker.SelectionChanged += (_, _) => RefreshSpeech();
+        RefreshSpeech();
         Loaded += (sender, e) =>
         {
             if (AutoCheck.IsChecked == true) CheckUpdates(sender, e);
@@ -86,9 +90,10 @@ public partial class MainWindow : Window
                 LocalSettings.SavePreferences(new Preferences(
                     (string)((ComboBoxItem)LanguagePicker.SelectedItem).Tag,
                     ModePicker.SelectedIndex, Preset.SelectedIndex + 1,
-                    Native.IsSpeech(model) ? model : "",
+                    speech.Classic,
                     Native.IsLocal(writer, ".gguf") ? writer : "",
-                    EngineChoice == Editing.Gguf, Warm.IsChecked == true, Gpu.IsChecked == true, shortcuts, AutoCheck.IsChecked == true));
+                    EngineChoice == Editing.Gguf, Warm.IsChecked == true, Gpu.IsChecked == true, shortcuts,
+                    AutoCheck.IsChecked == true, speech.Preview, speech.PreviewKind, speech.Small, speech.Large, Profile));
             }
             catch { MessageBox.Show("本次偏好未能保存，请检查本机应用数据目录。", "LocalScribe"); }
         };
@@ -105,12 +110,7 @@ public partial class MainWindow : Window
                 if (prefs.Mode is >= 0 and <= 3) ModePicker.SelectedIndex = prefs.Mode;
                 if (prefs.Preset is >= 1 and <= 7) Preset.SelectedIndex = prefs.Preset - 1;
                 if (prefs.Preset == 7) Instruction.Clear();
-                if (Native.IsSpeech(prefs.SpeechModel))
-                {
-                    model = prefs.SpeechModel;
-                    ModelLabel.Text = Path.GetFileName(model);
-                    StateLabel.Text = "准备就绪";
-                }
+                RestoreSpeech(prefs);
                 if (Native.IsLocal(prefs.EditorModel, ".gguf"))
                 {
                     writer = prefs.EditorModel;
@@ -232,30 +232,17 @@ public partial class MainWindow : Window
         }
     }
 
-    private string? Pick(string extension, TextBlock label)
-    {
-        string filter = extension == ".bin" ? "语音模型|*.bin;*.lsasr" : $"本地模型|*{extension}";
-        var dialog = new OpenFileDialog { Filter = filter, AddToRecent = false };
-        if (dialog.ShowDialog(this) != true) return null;
-        if (!(extension == ".bin" ? Native.IsSpeech(dialog.FileName) : Native.IsLocal(dialog.FileName, extension)))
-        {
-            Message.Text = "请使用本机固定磁盘中的普通模型文件，避开云盘和链接。";
-            return null;
-        }
-        label.Text = Path.GetFileName(dialog.FileName);
-        return dialog.FileName;
-    }
-
-    private void ChooseWhisper(object sender, RoutedEventArgs e)
-    {
-        model = Pick(".bin", ModelLabel) ?? model;
-        if (model.Length > 0) StateLabel.Text = "准备就绪";
-    }
-
     private void ChooseWriter(object sender, RoutedEventArgs e)
     {
-        if (Pick(".gguf", WriterLabel) is not string path) return;
-        writer = path;
+        var dialog = new OpenFileDialog { Filter = "本地文字模型|*.gguf", AddToRecent = false };
+        if (dialog.ShowDialog(this) != true) return;
+        if (!Native.IsLocal(dialog.FileName, ".gguf"))
+        {
+            Message.Text = "请使用本机固定磁盘中的普通 GGUF 文件，避开云盘和链接。";
+            return;
+        }
+        writer = dialog.FileName;
+        WriterLabel.Text = Path.GetFileName(writer);
         Engine.SelectedIndex = (int)Editing.Gguf;
         UpdateEngine();
     }
@@ -279,8 +266,13 @@ public partial class MainWindow : Window
             request.Token.ThrowIfCancellationRequested();
             if (entry.Kind == "speech")
             {
-                model = path;
-                ModelLabel.Text = entry.Name;
+                int kind = await Task.Run(() => Native.PackageKind(path, true), request.Token);
+                request.Token.ThrowIfCancellationRequested();
+                if (SpeechModels.Slot(kind) != SpeechSlot.Classic)
+                    throw new InvalidDataException("下载的模型与清单类型不符。");
+                speech = speech.Import(kind, path);
+                SpeechPicker.SelectedIndex = (int)SpeechProfile.Classic;
+                RefreshSpeech();
             }
             else
             {
@@ -346,11 +338,9 @@ public partial class MainWindow : Window
     private void Start(bool global, bool hold)
     {
         if (stage != Stage.Ready) return;
-        if (!Native.IsSpeech(model))
-        {
-            Message.Text = "请先选择本地 .bin 或 .lsasr 模型。";
-            return;
-        }
+        SpeechInput input;
+        try { input = SelectedInput(); }
+        catch (InvalidDataException ex) { Message.Text = ex.Message; return; }
         LearnCorrection();
         effectivePreset = Preset.SelectedIndex + 1;
         bool route = global && RulesEnabled.IsChecked == true && EngineChoice != Editing.None;
@@ -366,8 +356,6 @@ public partial class MainWindow : Window
         Clock.Text = "00:00";
         try
         {
-            string language = (string)((ComboBoxItem)LanguagePicker.SelectedItem).Tag;
-            var input = new SpeechInput(SpeechProfile.Classic, model, "", language, ModePicker.SelectedIndex);
             var session = new Recording(input, Terms.Text, Gpu.IsChecked == true);
             recording = session;
             recorder = new WaveInEvent { WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 50 };
@@ -433,7 +421,8 @@ public partial class MainWindow : Window
         recording?.Cancel();
         Stop();
         CancelButton.IsEnabled = false;
-        Message.Text = stage == Stage.Installing ? "正在取消下载或校验…" : "本次结果将丢弃。正在等待本机任务完成。";
+        Message.Text = stage == Stage.Checking ? "已请求取消。当前文件校验结束后丢弃结果。"
+            : stage == Stage.Installing ? "正在取消下载或校验…" : "本次结果将丢弃。正在等待本机任务完成。";
     }
 
     private async void Finished(Recording session, Exception? error)
