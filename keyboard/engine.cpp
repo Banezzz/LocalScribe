@@ -116,6 +116,8 @@ void offer(Paths& paths, const Path& prior, Word next, double score, int consume
 struct Invalid {};
 
 class Lexicon {
+    void* mapping = MAP_FAILED;
+    size_t mapped = 0;
     const uint8_t* bytes = nullptr;
     size_t size = 0, pool = 0, rows = 0;
     Index index[4]{};
@@ -313,22 +315,18 @@ class Lexicon {
         for (Id id : candidates) emit(id);
     }
 
-public:
-    std::string result;
-    ~Lexicon() { if (bytes) munmap(const_cast<uint8_t*>(bytes), size); }
-
-    bool open(const char* path) {
-        if (!path || !*path) return false;
-        int fd = ::open(path, O_RDONLY | O_CLOEXEC);
-        if (fd < 0) return false;
-        struct stat st{};
-        if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size < static_cast<off_t>(header) ||
-            st.st_size > UINT32_MAX) { close(fd); return false; }
-        size = static_cast<size_t>(st.st_size);
-        void* mapping = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
-        close(fd);
+    bool map(int fd, long long start, long long length, const struct stat& st) {
+        if (!S_ISREG(st.st_mode) || start < 0 || length < static_cast<long long>(header) ||
+            length > UINT32_MAX || start > st.st_size || length > st.st_size - start) return false;
+        const long page = sysconf(_SC_PAGESIZE);
+        if (page <= 0) return false;
+        const size_t leading = static_cast<size_t>(start % page);
+        size = static_cast<size_t>(length);
+        if (leading > SIZE_MAX - size) return false;
+        mapped = leading + size;
+        mapping = mmap(nullptr, mapped, PROT_READ, MAP_PRIVATE, fd, static_cast<off_t>(start - leading));
         if (mapping == MAP_FAILED) return false;
-        bytes = static_cast<const uint8_t*>(mapping);
+        bytes = static_cast<const uint8_t*>(mapping) + leading;
         if (std::memcmp(bytes, "LSK1", 4) || u32(4) != size) return false;
         rows = u32(8);
         pool = u32(12);
@@ -344,6 +342,25 @@ public:
             index[i] = ix;
         }
         return next == pool && !bytes[pool] && !bytes[size - 1];
+    }
+
+public:
+    std::string result;
+    ~Lexicon() { if (mapping != MAP_FAILED) munmap(mapping, mapped); }
+
+    bool open(const char* path) {
+        if (!path || !*path) return false;
+        int fd = ::open(path, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) return false;
+        struct stat st{};
+        bool ok = !fstat(fd, &st) && map(fd, 0, st.st_size, st);
+        ::close(fd);
+        return ok;
+    }
+
+    bool region(int fd, long long start, long long length) {
+        struct stat st{};
+        return fd >= 0 && !fstat(fd, &st) && map(fd, start, length, st);
     }
 
     void lookup(const char* input, int mode, int limit) {
@@ -364,6 +381,11 @@ public:
 extern "C" void* ls_keys_open(const char* path) try {
     auto lexicon = std::make_unique<Lexicon>();
     return lexicon->open(path) ? lexicon.release() : nullptr;
+} catch (...) { return nullptr; }
+
+extern "C" void* ls_keys_open_region(int fd, long long start, long long length) try {
+    auto lexicon = std::make_unique<Lexicon>();
+    return lexicon->region(fd, start, length) ? lexicon.release() : nullptr;
 } catch (...) { return nullptr; }
 
 extern "C" void ls_keys_close(void* handle) { delete static_cast<Lexicon*>(handle); }

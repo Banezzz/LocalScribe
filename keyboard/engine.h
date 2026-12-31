@@ -6,6 +6,9 @@ extern "C" {
 
 // The file is mapped read-only. Use one handle per serial client.
 void* ls_keys_open(const char* path);
+// Map a bounded asset slice. The caller retains the file descriptor and may
+// close it immediately after this call, regardless of success.
+void* ls_keys_open_region(int fd, long long start, long long length);
 void ls_keys_close(void* handle);
 
 // 0: pinyin, 1: keypad, 2: English, 3: Chinese continuations.
