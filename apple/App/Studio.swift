@@ -8,7 +8,7 @@ import AppKit
 final class Studio: ObservableObject {
     enum Phase: String {
         case idle = "就绪", permission = "准备麦克风", installing = "正在导入", recording = "正在录音"
-        case recognizing = "正在本机转录", writing = "正在优化"
+        case recognizing = "正在本机转录", verifying = "正在本机校对", writing = "正在优化"
     }
     enum Destination {
         case draft, command
@@ -81,6 +81,13 @@ final class Studio: ObservableObject {
     @Published var original = ""
     @Published var suggestion = ""
     @Published var reviewReason = ""
+    struct SpeechCheck {
+        let initial: String
+        let verified: String
+        let command: Bool
+    }
+    @Published var speechCheck: SpeechCheck?
+    @Published var chosenInstruction = ""
     @Published var history: [String] = []
     @Published var remember = false { didSet { if !remember { history.removeAll() } } }
     @Published var message = ""
@@ -98,6 +105,25 @@ final class Studio: ObservableObject {
     @Published var remaining = 0
     @Published var autoInsert = false
     @Published var speechName = ""
+    @Published var speechModels: [ModelKind: String] = [:]
+    func name(_ slot: ModelKind) -> String {
+        slot == .speech ? speechName : (speechModels[slot] ?? "")
+    }
+    var missingSpeech: ModelKind? { recipe.speech.requirements.first { name($0).isEmpty } }
+    var installedProfiles: [SpeechProfile] {
+        SpeechProfile.allCases.filter { profile in profile.requirements.allSatisfy { !name($0).isEmpty } }
+    }
+
+    func select(_ profile: SpeechProfile) {
+        guard !busy && !session else { return }
+        recipe.speech = profile
+        message = ""
+        retryDownload = nil
+    }
+    var activeSpeech: String { recipe.speech.requirements.map(name).joined(separator: " + ") }
+    var speechIssue: String? {
+        recipe.speech.configurationIssue(language: recipe.language, mode: recipe.mode)
+    }
     @Published var editorName = ""
     @Published var latency: TimeInterval?
     private let mic = Microphone()
@@ -112,19 +138,30 @@ final class Studio: ObservableObject {
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
     var busy: Bool { phase != .idle }
     var session: Bool { remaining > 0 }
-    var canRecord: Bool { !speechName.isEmpty && !session && (!busy || phase == .recording) }
+    var canRecord: Bool {
+        !session && (phase == .recording || (!busy && reviewReason.isEmpty && missingSpeech == nil && speechIssue == nil))
+    }
     var activeModel: String { recipe.engine == .server ? recipe.model : editorName }
 
     #if os(iOS)
     private lazy var channel = KeyboardChannel(
         onStart: { [weak self] preset in
             guard let self, self.session, !self.busy, self.mic.isRunning else { return false }
+            if let reason = self.recipe.speech.memoryIssue {
+                self.rejectKeyboard(reason)
+                return true
+            }
             self.current = UUID()
             self.begin(.keyboard, preset: preset)
             return true
         },
         onStop: { [weak self] in self?.stop() },
         onCancel: { [weak self] in self?.cancel() })
+
+    private func rejectKeyboard(_ reason: String) {
+        message = reason
+        channel.finish(.rejected(reason))
+    }
     #else
     private var shortcuts: HotKeys?
     @Published var chords = Chord.defaults
@@ -154,6 +191,9 @@ final class Studio: ObservableObject {
         let defaults = UserDefaults.standard
         if ModelKind.speech.installed {
             speechName = defaults.string(forKey: ModelKind.speech.key) ?? "Whisper"
+        }
+        for slot in [ModelKind.preview, .small, .large] where slot.installed {
+            speechModels[slot] = defaults.string(forKey: slot.key) ?? slot.label
         }
         if ModelKind.editor.installed {
             editorName = defaults.string(forKey: ModelKind.editor.key) ?? "GGUF"
@@ -199,10 +239,13 @@ final class Studio: ObservableObject {
     }
 
     @Published var downloading = false
+    @Published private(set) var retryDownload: CatalogItem?
+    @Published private(set) var permissionDenied = false
 
     func download(_ item: CatalogItem) {
         guard !busy && !session else { return }
         phase = .installing
+        retryDownload = nil
         message = "下载并校验 " + item.name
         downloading = true
         pending = Task {
@@ -211,8 +254,9 @@ final class Studio: ObservableObject {
                 try await item.fetch()
                 if item.type == .speech { speechName = item.name }
                 else { editorName = item.name; recipe.engine = .device }
-                message = "已校验并启用 " + item.name
+                message = item.type == .speech ? "已更新经典模型 · " + item.name : "已启用 " + item.name
             } catch {
+                if !Task.isCancelled { retryDownload = item }
                 message = Task.isCancelled ? "下载已取消" : (error as? Failure)?.message ?? "模型下载失败，请检查网络和存储空间"
             }
         }
@@ -224,15 +268,18 @@ final class Studio: ObservableObject {
 
     func install(_ kind: ModelKind, _ url: URL, paired: Bool = false) {
         guard !busy && !session else { return }
+        retryDownload = nil
         phase = .installing
-        message = ""
+        message = kind == .editor ? "正在导入文字模型" : "正在复制并校验语音模型"
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) { try kind.install(from: url, paired: paired) }.value
-                if kind == .speech { speechName = url.lastPathComponent }
-                else { editorName = url.lastPathComponent; recipe.engine = .device }
-                message = paired ? "已导入语音模型和 Core ML 编码器" :
-                    (kind == .speech ? "语音模型已导入" : "已启用本机文本优化")
+                switch kind {
+                case .speech: speechName = url.lastPathComponent
+                case .editor: editorName = url.lastPathComponent; recipe.engine = .device
+                default: speechModels[kind] = url.lastPathComponent
+                }
+                message = paired ? "已导入语音模型和 Core ML 编码器" : "已导入 " + kind.label
             } catch { message = (error as? Failure)?.message ?? "模型导入失败，请检查可用空间和文件权限" }
             phase = .idle
         }
@@ -240,6 +287,20 @@ final class Studio: ObservableObject {
 
     func resolve(useSuggestion: Bool) {
         correctionBase = nil
+        if let check = speechCheck {
+            let choice = useSuggestion ? check.verified : check.initial
+            guard !choice.isEmpty else { return }
+            if check.command {
+                chosenInstruction = choice
+                message = "已选定指令，未执行或发送"
+            } else {
+                text = choice
+                message = "仅更新了本机草稿"
+            }
+            speechCheck = nil
+            reviewReason = ""
+            return
+        }
         text = useSuggestion ? suggestion : original
         reviewReason = ""
         suggestion = ""
@@ -248,6 +309,8 @@ final class Studio: ObservableObject {
 
     func clear() {
         correctionBase = nil
+        speechCheck = nil
+        chosenInstruction = ""
         text = ""; original = ""; suggestion = ""; reviewReason = ""
         history.removeAll(); latency = nil; message = ""
     }
@@ -299,8 +362,10 @@ final class Studio: ObservableObject {
     #endif
 
     private func prepare(_ destination: Destination?) {
+        guard reviewReason.isEmpty else { message = "请先核对上次结果，再开始听写"; return }
         learnEdit()
-        guard !speechName.isEmpty else { message = "请先导入语音模型"; return }
+        if let slot = missingSpeech { message = "请先导入 " + slot.label; return }
+        if let issue = speechIssue ?? recipe.speech.memoryIssue { message = issue; return }
         // Resolve once, before permission UI can change the frontmost app.
         var preset: Int?
         #if os(macOS)
@@ -312,13 +377,20 @@ final class Studio: ObservableObject {
         current = UUID()
         let id = current
         phase = .permission
+        retryDownload = nil
+        permissionDenied = false
         message = ""
         Task {
             let allowed = await Microphone.permission()
             guard current == id else { return }
-            guard allowed else { phase = .idle; message = "请在系统设置中允许麦克风访问"; return }
+            guard allowed else {
+                phase = .idle
+                permissionDenied = true
+                message = "请在系统设置中允许麦克风访问"
+                return
+            }
             do {
-                if destination == nil && warm {
+                if destination == nil && warm && recipe.speech == .classic {
                     let status = await withCheckedContinuation { resume in
                         ModelCache.queue.async {
                             ls_set_acceleration(0)
@@ -341,7 +413,9 @@ final class Studio: ObservableObject {
                         let via = recipe.engine == .server ? "自托管" : "本机"
                         labels += Recipe.presets.prefix(count).map { via + " · " + $0 }
                     }
-                    channel.open(menu: .init(labels: labels, initial: recipe.preset))
+                    channel.open(menu: .init(labels: labels, initial: recipe.preset,
+                                             profile: recipe.speech.title, verifies: recipe.speech.verifier != nil,
+                                             deadline: sessionEnd))
                     scheduleTimer()
                 }
                 #endif
@@ -354,6 +428,7 @@ final class Studio: ObservableObject {
     }
 
     private func begin(_ destination: Destination, preset: Int? = nil) {
+        if !session { chosenInstruction = "" }
         requestPreset = preset
         target = destination
         phase = .recording
@@ -373,7 +448,7 @@ final class Studio: ObservableObject {
 
     private func scheduleTimer() {
         timer?.invalidate()
-        let clock = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+        let clock = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
         RunLoop.main.add(clock, forMode: .common)
@@ -382,7 +457,11 @@ final class Studio: ObservableObject {
 
     private func tick() {
         if session {
-            guard now < sessionEnd, mic.isRunning else { shutDown(); message = "键盘会话已结束"; return }
+            guard now < sessionEnd, mic.isRunning else {
+                shutDown()
+                message = "会话已结束。继续使用时请重新开启键盘会话。"
+                return
+            }
             let left = Int(ceil(sessionEnd - now))
             if left != remaining { remaining = left }
         }
@@ -401,7 +480,8 @@ final class Studio: ObservableObject {
                 message = "处理速度较慢，录音已暂停。可稍后继续。"
             }
             if elapsed >= (session ? 120 : 1800) { stop(); return }
-            if meter.buffered >= 28_000 && previewTask == nil { updatePreview() }
+            let minimum = recipe.speech == .classic ? 28_000 : 1
+            if meter.buffered >= minimum && previewTask == nil { updatePreview() }
         }
     }
 
@@ -424,9 +504,9 @@ final class Studio: ObservableObject {
                 let result = try await stream.feed(chunk, final: false)
                 guard current == id, phase == .recording, let result else { return }
                 #if os(iOS)
-                if session { channel.preview(result); return }
+                if session { channel.preview(result.text); return }
                 #endif
-                preview = result
+                if preview != result.text { preview = result.text }
             } catch {
                 guard current == id && phase == .recording else { return }
                 _ = mic.end()
@@ -487,7 +567,7 @@ final class Studio: ObservableObject {
         }
         let config = snapshot
         let stopped = now
-        phase = .recognizing
+        phase = config.speech.verifier == nil ? .recognizing : .verifying
         #if os(macOS)
         indicator.update(phase.rawValue)
         #endif
@@ -496,11 +576,17 @@ final class Studio: ObservableObject {
                 await lastPreview?.value
                 try Task.checkCancellation()
                 guard elapsed >= 0.2 else { stream.cancel(); throw Failure("录音太短") }
-                guard let raw = try await stream.feed(audio, final: true), !raw.isEmpty else {
+                guard let result = try await stream.feed(audio, final: true) else {
                     throw Failure("没有可用转录")
                 }
-                guard id == current else { return }
+                guard id == current && !Task.isCancelled else { return }
                 preview = ""
+                if let reason = result.reason {
+                    hold(result, reason: reason, stopped: stopped)
+                    return
+                }
+                let raw = result.text
+                guard !raw.isEmpty else { throw Failure("没有可用转录") }
                 var instructions = config
                 var source = raw
                 var expand = false
@@ -525,6 +611,35 @@ final class Studio: ObservableObject {
         }
     }
 
+    // A disputed ASR result never enters the snippet, editor, server, history
+    // or automatic insertion paths, including when a spoken command differs.
+    private func hold(_ result: SpeechResult, reason: String, stopped: TimeInterval) {
+        defer { finish() }
+        let primary = result.initial
+        let candidate = result.alternative
+        let command: Bool
+        switch target {
+        case .command: command = true
+        #if os(iOS)
+        case .keyboard:
+            channel.finish(.verification(initial: primary, verified: candidate, reason: reason))
+            return
+        #else
+        case .selection: command = true
+        #endif
+        default: command = false
+        }
+        latency = now - stopped
+        if !command {
+            original = primary
+            text = primary
+            suggestion = ""
+        }
+        speechCheck = SpeechCheck(initial: primary, verified: candidate, command: command)
+        reviewReason = reason
+        message = command ? "请核对口述指令，原文未变" : "请核对识别结果，未自动写入或发送"
+    }
+
     func revise() {
         guard !busy && !session && !text.isEmpty && recipe.engine != .plain else { return }
         learnEdit()
@@ -542,6 +657,8 @@ final class Studio: ObservableObject {
                          expand: Bool = false) async throws {
         try Task.checkCancellation()
         if !session {
+            speechCheck = nil
+            chosenInstruction = ""
             original = source
             text = source
             suggestion = ""
@@ -620,7 +737,7 @@ final class Studio: ObservableObject {
         guard id == current else { return }
         message = (error as? Failure)?.message ?? "处理失败，未自动写入"
         #if os(iOS)
-        if case .keyboard = target { channel.finish(nil) }
+        if case .keyboard = target { channel.finish(.rejected(message)) }
         #endif
         finish()
     }

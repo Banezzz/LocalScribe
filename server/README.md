@@ -56,4 +56,22 @@ cmd+=(--asr paraformer-int8.lsasr)
 "${cmd[@]}" < sample.wav
 ```
 
+## 断网双模型转录
+
+先查[模型内存与存储要求](../docs/hardware.md)。以下均衡示例与上文使用相同的 WAV 和镜像。
+
+```bash
+python3 models/download.py x-asr-160 qwen3-asr-0.6b
+cmd=(docker run --rm -i --network none --read-only)
+cmd+=(--tmpfs /tmp:size=1536m)
+cmd+=(-v "$PWD/server/models:/models:ro")
+cmd+=(localscribe-server transcribe - --asr x-asr-160.lsasr)
+cmd+=(--verifier qwen3-asr-0.6b.lsasr)
+"${cmd[@]}" < sample.wav
+```
+
+去掉 `--verifier` 一行可运行极速。精准需改用 1.7B 包并把 tmpfs 上限提高到例如 `3072m`。临时展开的权重计入 tmpfs 内存，容器总额度还要覆盖进程和其他运行开销。只有 CLI 读取音频。HTTP 服务仍只接受文字。
+
+退出码 0 表示正常输出。若返回 3，标准输出是待核对的 JSON，含 `review`、`initial` 和 `candidate`。校对失败时 `candidate` 为空。此时跳过 GGUF，调用方应先让用户核对，不要直接使用或自动转发。其他非零退出码按错误处理。
+
 独立的[加密设置同步服务](../docs/sync.md)不加载模型，也不与文字改写共用凭据或端口。

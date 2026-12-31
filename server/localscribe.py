@@ -71,6 +71,12 @@ def string(value):
     return value.encode("utf-8")
 
 
+class NeedsReview(Exception):
+    def __init__(self, flags, initial, candidate):
+        super().__init__("Review required")
+        self.output = {"review": flags, "initial": initial, "candidate": "" if flags & 16 else candidate}
+
+
 class Engine:
     def __init__(self):
         self.lib = c.CDLL(os.getenv("LS_LIBRARY", "/app/liblocalscribe.so"))
@@ -78,6 +84,10 @@ class Engine:
         self.lib.ls_rewrite.argtypes = [c.c_char_p, c.c_char_p, c.c_char_p, output]
         self.lib.ls_stream_open.argtypes = [c.c_char_p, c.c_char_p, c.c_int, c.c_char_p,
                                             c.POINTER(c.c_void_p)]
+        self.lib.ls_package_kind.argtypes = [c.c_char_p, c.c_int]
+        self.lib.ls_stream_open_dual.argtypes = [c.c_char_p, c.c_char_p, c.c_char_p, c.c_int,
+                                                 c.c_char_p, c.POINTER(c.c_void_p)]
+        self.lib.ls_stream_review.argtypes = [c.c_void_p, output]
         self.lib.ls_stream_feed.argtypes = [c.c_void_p, c.POINTER(c.c_float), c.c_int, c.c_int, output]
         self.lib.ls_stream_close.argtypes = [c.c_void_p]
         self.lib.ls_stream_close.restype = None
@@ -104,7 +114,17 @@ class Engine:
     def transcribe(self, args):
         path = model_path(args.asr, (".bin", ".lsasr"))
         state = c.c_void_p()
-        if self.lib.ls_stream_open(path, string(args.language), args.mode, b"", c.byref(state)):
+        kind = self.lib.ls_package_kind(path, 0)
+        verifier = getattr(args, "verifier", None)
+        config = string(args.language), args.mode, b"", c.byref(state)
+        if kind in (3, 4):
+            check = model_path(verifier, ".lsasr") if verifier else b""
+            code = self.lib.ls_stream_open_dual(path, check, *config)
+        elif kind in (0, 1, 2) and not verifier:
+            code = self.lib.ls_stream_open(path, *config)
+        else:
+            raise ValueError
+        if code:
             raise ValueError
         try:
             src = nullcontext(sys.stdin.buffer) if args.wav == "-" else open(args.wav, "rb")
@@ -119,6 +139,15 @@ class Engine:
                         self.lib.ls_free(value)
                         if code:
                             raise RuntimeError
+            initial = c.c_char_p()
+            try:
+                flags = self.lib.ls_stream_review(state, c.byref(initial))
+                if flags:
+                    # An unaudited second pass must never flow to an editor or
+                    # be mistaken for an automatically accepted transcript.
+                    raise NeedsReview(flags, initial.value.decode() if initial.value else "", text)
+            finally:
+                self.lib.ls_free(initial)
         finally:
             self.lib.ls_stream_close(state)
         if args.gguf:
@@ -291,6 +320,7 @@ def main():
     cli = commands.add_parser("transcribe")
     cli.add_argument("wav", help="WAV path or - for stdin")
     cli.add_argument("--asr", required=True)
+    cli.add_argument("--verifier", help="Optional Qwen3-ASR pack for X-ASR only")
     cli.add_argument("--language", default="auto")
     cli.add_argument("--mode", type=int, choices=range(4), default=1)
     cli.add_argument("--gguf")
@@ -306,6 +336,9 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except NeedsReview as review:
+        sys.stdout.buffer.write(json.dumps(review.output, ensure_ascii=False).encode() + b"\n")
+        sys.exit(3)
     except KeyboardInterrupt:
         pass
     except Exception as error:

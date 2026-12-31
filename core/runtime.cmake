@@ -1,4 +1,4 @@
-# No runtime downloads. All consumers use the same release of the C ABI.
+# Use the header shipped with each runtime. iOS requires the XCFramework release.
 FetchContent_Declare(monocypher
     URL https://monocypher.org/download/monocypher-4.0.2.tar.gz
     URL_HASH SHA256=38d07179738c0c90677dba3ceb7a7b8496bcfea758ba1a53e803fed30ae0879c)
@@ -9,30 +9,32 @@ if(WIN32)
     target_link_libraries(localscribe PRIVATE bcrypt)
 endif()
 
+set(sherpa_version 1.13.8)
 if(IOS)
+    set(sherpa_version 1.13.4)
     set(bundle ios-no-tts)
-    set(digest 09fd8d60340ccc191a70abb8c896695cdb4cf0511137fe4db6428d90bc1a70c2)
+    set(digest dcc5f1748144e88bdb17dfb7b9e5d06d194f478cdb6047adc133f9480c473b1a)
 elseif(APPLE)
     set(bundle osx-universal2-shared-no-tts)
-    set(digest 1d0f6fdda1f8d9d785be70359f62f56c135016711ee739e9616861e47e00fc7c)
+    set(digest 636b439c75031d892636dfdd2000a0233e4a30a08b030697e91f8aa389431b83)
 elseif(ANDROID)
     set(bundle android)
-    set(digest 5fb837e72c9dae6fe06d208dc97f2f6d715f7e5e476a6e36d1549e49c7e209d4)
+    set(digest 2ff63469a71cb6009aa2e3ed5f4a670f8abdcbe4bb9ffd23776afc792a6b4f44)
 elseif(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
-    set(bundle win-x64-shared-no-tts)
-    set(digest c10a095df39d10d48d97e22d9297ebd3bc12cca80ec3be70eb71f7a5b4a2f6c3)
+    set(bundle win-x64-shared-MD-Release-no-tts)
+    set(digest 876e6b89b8cf84a3a1b375a397507f2cfe9c227c2a945411a11a668475fcb5d3)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
     set(bundle linux-aarch64-shared-cpu)
-    set(digest d8b90c7e92b153c64be8403fdb3e45180473a646f3ac4447f75737cf4fc67d69)
+    set(digest 4e3734f82bc1379fd91f219f5869c7e9d03b7a4f7561907d8abca4849c51a789)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64")
     set(bundle linux-x64-shared-no-tts)
-    set(digest 7200c1ee5b587d1bcb9a6974f88d4cc3a7d43020eb338b6801d6b9f5d2c565e4)
+    set(digest d0f96c8b65c6cd0974fada22737e337de81bc8cd2abbec2e39caf358b1eec5fc)
 else()
     message(FATAL_ERROR "No verified sherpa-onnx distribution for this target")
 endif()
 
 FetchContent_Declare(sherpa_runtime
-    URL "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.20/sherpa-onnx-v1.12.20-${bundle}.tar.bz2"
+    URL "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${sherpa_version}/sherpa-onnx-v${sherpa_version}-${bundle}.tar.bz2"
     URL_HASH SHA256=${digest})
 FetchContent_MakeAvailable(sherpa_runtime)
 set(pkg "${sherpa_runtime_SOURCE_DIR}")
@@ -41,8 +43,8 @@ set(headers "${pkg}/include")
 # Android and Linux arm64 binary distributions omit the public C header.
 if(ANDROID OR bundle STREQUAL "linux-aarch64-shared-cpu")
     FetchContent_Declare(sherpa_headers
-        URL https://codeload.github.com/k2-fsa/sherpa-onnx/tar.gz/refs/tags/v1.12.20
-        URL_HASH SHA256=1fdd05cd2552875a2d9dae13e415447ef422d939778b89be0bc4ed83ea2b9aef
+        URL https://codeload.github.com/k2-fsa/sherpa-onnx/tar.gz/refs/tags/v${sherpa_version}
+        URL_HASH SHA256=b0374cc56dbc186d442ae73d5de743bb092470b640c4c50ce7b029044c0c4fa8
         SOURCE_SUBDIR headers-only)
     FetchContent_MakeAvailable(sherpa_headers)
     set(headers "${sherpa_headers_SOURCE_DIR}")
@@ -71,7 +73,7 @@ if(NOT IOS)
         file(GLOB runtime_files "${lib}/onnxruntime*.dll" "${lib}/sherpa-onnx-c-api.dll")
     elseif(APPLE)
         set_target_properties(sherpa_api PROPERTIES IMPORTED_LOCATION "${lib}/libsherpa-onnx-c-api.dylib")
-        file(GLOB runtime_files "${lib}/libonnxruntime.*.dylib" "${lib}/libsherpa-onnx-c-api.dylib")
+        file(GLOB runtime_files "${lib}/libonnxruntime.dylib" "${lib}/libsherpa-onnx-c-api.dylib")
         set_target_properties(localscribe PROPERTIES BUILD_WITH_INSTALL_RPATH YES INSTALL_RPATH "@loader_path")
     else()
         set_target_properties(sherpa_api PROPERTIES IMPORTED_LOCATION "${lib}/libsherpa-onnx-c-api.so")

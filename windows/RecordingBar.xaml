@@ -7,13 +7,13 @@
   <StackPanel Margin="16,12">
     <DockPanel>
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-        <Button x:Name="EndButton" Content="停止" Click="End" Focusable="False" Background="#87E4C0" />
-        <Button Content="取消" Click="Cancel" Focusable="False" Margin="8,0,0,0" />
+        <Button x:Name="EndButton" Content="停止" Click="End" Focusable="False" Background="{StaticResource Recording}" Foreground="White" />
+        <Button x:Name="CancelButton" Content="取消" Click="Cancel" Focusable="False" Margin="8,0,0,0" />
       </StackPanel>
       <TextBlock x:Name="Clock" FontFamily="Consolas" Text="00:00" VerticalAlignment="Center"
           DockPanel.Dock="Left" FontSize="20" />
       <ProgressBar x:Name="Level" Height="5" Margin="12,0,18,0" Background="#3A5A60" VerticalAlignment="Center"
-          Maximum="1" Foreground="#7FE3C0" BorderThickness="0" />
+          Maximum="1" Foreground="#FFA0A8" BorderThickness="0" />
     </DockPanel>
     <TextBlock x:Name="Preview" TextTrimming="CharacterEllipsis" Margin="0,9,0,0" />
   </StackPanel>

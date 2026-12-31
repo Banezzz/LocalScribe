@@ -40,6 +40,21 @@ LS_API int ls_review(const char *source, const char *candidate);
 // Each non-null result replaces the entire preview. Only final text is for delivery.
 LS_API int ls_stream_open(const char *model, const char *language, int mode,
                           const char *dictionary, void **state);
+// LSX packages contain only one engine each. Checking a digest streams the
+// complete file and must run off the UI thread. A negative kind means invalid.
+enum LSPackage { LS_X160 = 3, LS_X480 = 4, LS_Q06 = 5, LS_Q17 = 6 };
+LS_API int ls_package_kind(const char *file, int verify);
+
+// Pass an X-ASR model and either an empty string (fast) or a Qwen3-ASR path.
+// Feed every 80-160 ms. Use the same feed/close calls as a standard stream.
+LS_API int ls_stream_open_dual(const char *preview, const char *verifier, const char *language,
+                              int mode, const char *dictionary, void **state);
+// Call after a successful final feed and before close. On risk, skip the LLM
+// and automatic insertion; let the user choose the initial or revised text.
+// Returns LSChange flags, plus 16 on verifier error or 32 for changed acronyms, 64 for unusual length changes. Free a non-null
+// original using ls_free. On failure the final feed keeps the X-ASR result.
+enum { LS_REFINEMENT_FAILED = 16, LS_ACRONYM = 32, LS_DIVERGED = 64 };
+LS_API int ls_stream_review(void *state, char **original);
 LS_API int ls_stream_feed(void *state, const float *samples, int count, int final, char **result);
 LS_API void ls_stream_close(void *state);
 LS_API void ls_set_acceleration(int enabled);

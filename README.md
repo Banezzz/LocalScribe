@@ -2,19 +2,35 @@
 
 按一下录音，再按一下停止。LocalScribe 在设备上识别语音，按你选的预设整理文字，再写回原来的输入框。你可以只用语音模型，也可以再配一个本地或自托管的指令模型。
 
-**0.3 预览版** · [下载安装包](https://github.com/Banezzz/LocalScribe/releases) · [模型下载](models/README.md) · [各端构建](BUILD.md) · [自部署](server/README.md) · [隐私边界](PRIVACY.md) · [MITNC-1.0](LICENSE)
+**0.4 预览版** · [下载安装包](https://github.com/Banezzz/LocalScribe/releases) · [ASR 最低配置与内存实测](docs/hardware.md) · [模型下载](models/README.md) · [各端构建](BUILD.md) · [自部署](server/README.md) · [隐私边界](PRIVACY.md) · [MITNC-1.0](LICENSE)
 
-![本机录音中的可变文字预览](docs/streaming.png)
+| 首次打开 | 实时转录 | 校对差异 |
+| --- | --- | --- |
+| [![准备模型](docs/studio.png)](docs/studio.png) | [![边说边看本机预览](docs/streaming.png)](docs/streaming.png) | [![选择初稿或校对稿](docs/review.png)](docs/review.png) |
 
-## 0.3 新功能
+[操作指南与竞品对照](docs/dictation.md) · [深色模式](docs/dark.png) · [中文和中英混合实测](docs/benchmarks.md)　图为 macOS 界面和模拟内容。
 
-- 边说边看本地预览，停止后才执行预设和写回。主应用支持 30 分钟有界分段，手机键盘单次仍为 120 秒。当前段每隔约两秒重新识别，已确认段不再重算。预览文字可变，不能当作完成稿。
+## 选一个听写方案
+
+| 方案 | 需要的语音模型 | 建议可用内存 | 适合 |
+| --- | --- | ---: | --- |
+| 经典 | Whisper Base Q5，另有 13 个选择 | Base Q5 约 0.5 GB | 初次试用、多种语言 |
+| 极速 | X-ASR 160 ms 或 480 ms | 0.8 GB | 边说边看中英文字 |
+| 均衡 | X-ASR + Qwen3-ASR 0.6B | 3 GB | 需要再听一遍以减少误识别 |
+| 精准 | X-ASR + Qwen3-ASR 1.7B | 4.5 GB | 设备内存充裕、专有名词较多 |
+
+这里的可用内存指运行时余量。iOS、Android 会在启用 X-ASR 前检查内存。系统要求、手机额外限制和全部 18 个语音包的实测见[配置指南](docs/hardware.md)。首次安装可从轻量模型开始，也可在电脑上[下载并校验语音包](models/README.md)，再离线导入。
+
+- 极速、均衡和精准先用 X-ASR 实时预览。后两档还会在本机用语音模型分段校对，之后才按需执行文字优化。数字、缩写和否定词等重要差异可能触发人工核对。待核对时暂停自动写回与外发，校对失败可保留初稿。
+- 每个客户端都提供这四档。当前预览包支持 Apple Silicon Mac、Windows x64 和 Android arm64。iOS 需要自行签名，键盘语音仍需先在主 App 打开限时会话。
+
+## 听写与隐私
+
+- 边说边看本地预览，停止后才执行预设和写回。主应用支持 30 分钟有界分段，手机键盘单次仍为 120 秒。经典模式下当前段每隔约两秒重新识别，已确认段不再重算。预览文字可变，不能当作完成稿。
 - 除 Whisper 外，可通过[下载器](models/README.md)准备 SenseVoice 和 Paraformer Small 量化包，在四端导入。Mac 可选 Metal，并可配对导入 Core ML 编码器。
 - 桌面可自定义全局快捷键和浮窗。手机使用键盘或应用内的录音控件。可在词典中点「添加开发与金融术语」，详见[中文实测](docs/benchmarks.md)。
 - 可主动启用手动纠错学习，并撤销新学的替换规则。风格偏好会随生成指令一起使用。用自托管改写时，偏好随请求发送。
 - 可选[自建加密同步](docs/sync.md)，手动同步词典、短语和风格。应用内版本检查和[受管更新](docs/distribution.md)各自独立，默认不主动检查。
-
-![改写遗漏时间和否定词时，LocalScribe 高亮差异并等待用户选择](docs/review.png)
 
 ## 日常听写
 
@@ -55,7 +71,7 @@ Git Hub=>GitHub
 - 不用 LLM 时可选原文、轻度清理、分句列表或 Whisper 译英。个人词典每行一个词，也可用 `Git Hub=>GitHub` 指定替换。原文模式跳过词典。
 - 七套 LLM 预设包括自然整理、精简表达、工作邮件、行动清单、译成英语、译成简体中文和自定义指令。
 - 主应用可编辑草稿。Apple 端还可在草稿非空时点「口述编辑」，例如说“把这段话改成给同事的简短邮件”。
-- 应用内目录有 12 个 Whisper 权重和 2 个文字权重，命令行下载器还提供 2 个 ONNX 语音包。[所有文件的下载链接、适配范围和校验方法](models/README.md)。
+- 应用内目录有 12 个 Whisper 权重和 2 个文字权重，命令行下载器还提供 6 个 ONNX 语音包。[所有文件的下载链接、适配范围和校验方法](models/README.md)。
 
 ## 实现与限制
 

@@ -6,10 +6,12 @@
 #include <utility>
 
 namespace ls {
+bool changedTerms(const std::string &a, const std::string &b);
 struct Dictionary {
     std::string prompt;
     std::vector<std::pair<std::string,std::string>> rules;
     explicit Dictionary(const std::string &lines);
+    std::string segmentHints(const std::string &initial) const;
 };
 std::string simplified(const std::string &text);
 std::string edit(const std::string &raw, int mode, const Dictionary &words);

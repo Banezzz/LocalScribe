@@ -9,36 +9,48 @@ final class Comparison {
     private final Design panel;
     private final TextView preview;
     private final ScrollView scroller;
-    private final Button accept;
+    private final Button first, accept;
+    private final boolean keyboard;
     private String original, edited;
 
     Comparison(Design owner, boolean keyboard, Consumer<String> apply) {
-        panel = owner.add(new Design(owner.getContext(), 8, -1), 4);
+        this.keyboard = keyboard;
+        panel = owner.add(new Design(owner.getContext(), 8, Design.WARNING), 4);
         scroller = panel.add(new ScrollView(owner.getContext()), 0);
         scroller.getLayoutParams().height = owner.px(keyboard ? 86 : 120);
         preview = new TextView(owner.getContext());
         preview.setTextSize(15);
-        preview.setTextColor(Design.INK);
+        preview.setTextColor(Design.tone(owner.getContext(), Design.INK));
         preview.setSaveEnabled(false);
         scroller.addView(preview);
         LinearLayout row = panel.row();
-        panel.button(row, keyboard ? "插入原文" : "保留原文", false, () -> {
-            if (original != null) apply.accept(original);
+        first = panel.button(row, "", false, () -> {
+            if (original != null && !original.trim().isEmpty()) apply.accept(original);
         });
-        accept = panel.button(row, keyboard ? "插入建议" : "使用建议", false, () -> {
-            if (edited != null && !edited.isEmpty()) apply.accept(edited);
+        accept = panel.button(row, "", false, () -> {
+            if (edited != null && !edited.trim().isEmpty()) apply.accept(edited);
         });
         clear();
     }
 
-    void show(String source, String candidate) {
+    void show(String source, String candidate, boolean speech) {
         original = source;
         edited = candidate;
-        preview.setText("原文\n" + source + (candidate.isEmpty() ? "" : "\n\n建议\n" + candidate));
+        boolean missing = source.trim().isEmpty();
+        boolean noEdit = candidate.trim().isEmpty();
+        String a = speech ? "X-ASR 初稿" : "原文";
+        String b = speech ? "Qwen3-ASR 校对" : "建议";
+        preview.setText(a + "\n" + (missing ? "未识别出内容" : source)
+                + (noEdit ? "" : "\n\n" + b + "\n" + candidate));
+        first.setText((keyboard ? "插入" : "保留") + (speech ? "初稿" : "原文"));
+        accept.setText((keyboard ? "插入" : "使用") + (speech ? "校对稿" : "建议"));
         scroller.scrollTo(0, 0);
-        accept.setVisibility(candidate.isEmpty() ? View.GONE : View.VISIBLE);
+        first.setVisibility(missing ? View.GONE : View.VISIBLE);
+        accept.setVisibility(noEdit ? View.GONE : View.VISIBLE);
         panel.setVisibility(View.VISIBLE);
     }
+
+    boolean pending() { return panel.getVisibility() == View.VISIBLE; }
 
     void clear() {
         original = edited = null;

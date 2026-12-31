@@ -111,12 +111,12 @@ final class Microphone: @unchecked Sendable {
     }
 
     func drain() -> [Float] {
-        var empty: [Float] = []
-        empty.reserveCapacity(limit)
+        // Keep the tap's reserved storage and copy only this tick's frames.
         return guardLock.withLock {
             guard samples != nil else { return [] }
-            swap(&samples!, &empty)
-            return empty
+            let chunk = samples!.withUnsafeBufferPointer { Array($0) }
+            samples?.removeAll(keepingCapacity: true)
+            return chunk
         }
     }
 

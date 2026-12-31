@@ -39,11 +39,13 @@ public partial class RecordingBar : Window
     private void End(object sender, RoutedEventArgs e) => stop();
     private void Cancel(object sender, RoutedEventArgs e) => cancel();
 
-    public void Refresh(string time, double level, string status, bool listening)
+    public void Refresh(string time, double level, string status, bool listening, bool cancelled = false)
     {
         Clock.Text = time;
         Level.Value = level;
-        EndButton.IsEnabled = listening;
+        EndButton.Visibility = listening ? Visibility.Visible : Visibility.Collapsed;
+        CancelButton.IsEnabled = !cancelled;
+        Level.IsIndeterminate = !listening;
         Preview.Text = status.Length <= 26 ? status : "…" + status[^26..];
     }
 }

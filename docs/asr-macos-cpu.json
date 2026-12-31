@@ -1,0 +1,306 @@
+[
+  {
+    "asr": "ggml-base-q5_1.bin",
+    "verifier": null,
+    "duration": 10.053,
+    "cpu_peak_mb": 215,
+    "runs": [
+      {
+        "first_ms": 2500,
+        "updates": 5,
+        "stop_ms": 1248,
+        "review": 0
+      }
+    ]
+  },
+  {
+    "asr": "ggml-base.bin",
+    "verifier": null,
+    "duration": 10.053,
+    "cpu_peak_mb": 297,
+    "runs": [
+      {
+        "first_ms": 2544,
+        "updates": 5,
+        "stop_ms": 1642,
+        "review": 0
+      }
+    ]
+  },
+  {
+    "asr": "ggml-base.en-q5_1.bin",
+    "verifier": null,
+    "duration": 11,
+    "cpu_peak_mb": 230,
+    "runs": [
+      {
+        "first_ms": 2385,
+        "updates": 5,
+        "stop_ms": 388,
+        "review": 0
+      }
+    ]
+  },
+  {
+    "asr": "ggml-large-v3-q5_0.bin",
+    "verifier": null,
+    "duration": 10.053,
+    "cpu_peak_mb": 1649,
+    "runs": [
+      {
+        "first_ms": 9076,
+        "updates": 5,
+        "stop_ms": 32997,
+        "review": 0
+      }
+    ]
+  },
+  {
+    "asr": "ggml-large-v3-turbo-q5_0.bin",
+    "verifier": null,
+    "duration": 10.053,
+    "cpu_peak_mb": 849,
+    "runs": [
+      {
+        "first_ms": 8825,
+        "updates": 5,
+        "stop_ms": 29560,
+        "review": 0
+      }
+    ]
+  },
+  {
+    "asr": "ggml-medium-q5_0.bin",
+    "verifier": null,
+    "duration": 10.053,
+    "cpu_peak_mb": 941,
+    "runs": [
+      {
+        "first_ms": 5832,
+        "updates": 5,
+        "stop_ms": 16045,
+        "review": 0
+      }
+    ]
+  },
+  {
+    "asr": "ggml-small-q5_1.bin",
+    "verifier": null,
+    "duration": 10.053,
+    "cpu_peak_mb": 427,
+    "runs": [
+      {
+        "first_ms": 3077,
+        "updates": 5,
+        "stop_ms": 2809,
+        "review": 0
+      }
+    ]
+  },
+  {
+    "asr": "ggml-small.bin",
+    "verifier": null,
+    "duration": 10.053,
+    "cpu_peak_mb": 753,
+    "runs": [
+      {
+        "first_ms": 3337,
+        "updates": 5,
+        "stop_ms": 5014,
+        "review": 0
+      }
+    ]
+  },
+  {
+    "asr": "ggml-small.en-q5_1.bin",
+    "verifier": null,
+    "duration": 11,
+    "cpu_peak_mb": 458,
+    "runs": [
+      {
+        "first_ms": 2699,
+        "updates": 5,
+        "stop_ms": 774,
+        "review": 0
+      }
+    ]
+  },
+  {
+    "asr": "ggml-tiny-q5_1.bin",
+    "verifier": null,
+    "duration": 10.053,
+    "cpu_peak_mb": 182,
+    "runs": [
+      {
+        "first_ms": 2371,
+        "updates": 5,
+        "stop_ms": 762,
+        "review": 0
+      }
+    ]
+  },
+  {
+    "asr": "ggml-tiny.bin",
+    "verifier": null,
+    "duration": 10.053,
+    "cpu_peak_mb": 221,
+    "runs": [
+      {
+        "first_ms": 2331,
+        "updates": 5,
+        "stop_ms": 473,
+        "review": 0
+      }
+    ]
+  },
+  {
+    "asr": "ggml-tiny.en-q5_1.bin",
+    "verifier": null,
+    "duration": 11,
+    "cpu_peak_mb": 172,
+    "runs": [
+      {
+        "first_ms": 2158,
+        "updates": 5,
+        "stop_ms": 293,
+        "review": 0
+      }
+    ]
+  },
+  {
+    "asr": "paraformer-int8.lsasr",
+    "verifier": null,
+    "duration": 10.053,
+    "cpu_peak_mb": 257,
+    "runs": [
+      {
+        "first_ms": 2418,
+        "updates": 5,
+        "stop_ms": 233,
+        "review": 0
+      }
+    ]
+  },
+  {
+    "asr": "x-asr-160.lsasr",
+    "verifier": "qwen3-asr-0.6b.lsasr",
+    "duration": 10.053,
+    "cpu_peak_mb": 2385,
+    "runs": [
+      {
+        "first_ms": 1612,
+        "updates": 20,
+        "stop_ms": 630,
+        "review": 1
+      },
+      {
+        "first_ms": 1776,
+        "updates": 20,
+        "stop_ms": 613,
+        "review": 1
+      }
+    ]
+  },
+  {
+    "asr": "x-asr-160.lsasr",
+    "verifier": "qwen3-asr-1.7b.lsasr",
+    "duration": 10.053,
+    "cpu_peak_mb": 3400,
+    "runs": [
+      {
+        "first_ms": 1624,
+        "updates": 20,
+        "stop_ms": 1667,
+        "review": 1
+      },
+      {
+        "first_ms": 1629,
+        "updates": 20,
+        "stop_ms": 831,
+        "review": 1
+      }
+    ]
+  },
+  {
+    "asr": "sensevoice-int8.lsasr",
+    "verifier": null,
+    "duration": 10.053,
+    "cpu_peak_mb": 633,
+    "runs": [
+      {
+        "first_ms": 2682,
+        "updates": 5,
+        "stop_ms": 612,
+        "review": 0
+      }
+    ]
+  },
+  {
+    "asr": "x-asr-160.lsasr",
+    "verifier": null,
+    "duration": 10.053,
+    "cpu_peak_mb": 514,
+    "runs": [
+      {
+        "first_ms": 1629,
+        "updates": 20,
+        "stop_ms": 58,
+        "review": 0
+      },
+      {
+        "first_ms": 1777,
+        "updates": 20,
+        "stop_ms": 205,
+        "review": 0
+      }
+    ]
+  },
+  {
+    "asr": "x-asr-480.lsasr",
+    "verifier": "qwen3-asr-0.6b.lsasr",
+    "duration": 10.053,
+    "cpu_peak_mb": 2269,
+    "runs": [
+      {
+        "first_ms": 1662,
+        "updates": 14,
+        "stop_ms": 1070,
+        "review": 1
+      }
+    ]
+  },
+  {
+    "asr": "x-asr-480.lsasr",
+    "verifier": "qwen3-asr-1.7b.lsasr",
+    "duration": 10.053,
+    "cpu_peak_mb": 3304,
+    "runs": [
+      {
+        "first_ms": 1691,
+        "updates": 14,
+        "stop_ms": 918,
+        "review": 1
+      }
+    ]
+  },
+  {
+    "asr": "x-asr-480.lsasr",
+    "verifier": null,
+    "duration": 10.053,
+    "cpu_peak_mb": 488,
+    "runs": [
+      {
+        "first_ms": 1771,
+        "updates": 14,
+        "stop_ms": 59,
+        "review": 0
+      },
+      {
+        "first_ms": 1715,
+        "updates": 14,
+        "stop_ms": 21,
+        "review": 0
+      }
+    ]
+  }
+]

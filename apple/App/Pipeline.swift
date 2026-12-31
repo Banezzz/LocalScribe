@@ -8,7 +8,27 @@ struct Failure: LocalizedError {
 
 enum ModelKind: String, Identifiable {
     case speech = "bin", editor = "gguf"
+    case preview = "x.lsasr", small = "q06.lsasr", large = "q17.lsasr"
     var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .speech: return "经典语音模型"
+        case .editor: return "文字优化 · GGUF"
+        case .preview: return "X-ASR · 160 或 480 ms"
+        case .small: return "Qwen3-ASR · 0.6B"
+        case .large: return "Qwen3-ASR · 1.7B"
+        }
+    }
+
+    static func speechSlot(for code: Int32) -> Self? {
+        switch code {
+        case 0...2: return .speech
+        case 3, 4: return .preview
+        case 5: return .small
+        case 6: return .large
+        default: return nil
+        }
+    }
     static func encoder(for model: URL) -> URL {
         model.deletingLastPathComponent().appendingPathComponent(
             model.deletingPathExtension().lastPathComponent + "-encoder.mlmodelc", isDirectory: true)
@@ -37,7 +57,7 @@ enum ModelKind: String, Identifiable {
         let source = try FileHandle(forReadingFrom: url)
         defer { try? source.close() }
         let header = String(decoding: try source.read(upToCount: 4) ?? Data(), as: UTF8.self)
-        guard self == .speech ? ["lmgg", "LSA1"].contains(header) : header == "GGUF" else {
+        guard self == .editor ? header == "GGUF" : ["lmgg", "LSA1", "LSA2"].contains(header) else {
             throw Failure("模型格式不匹配，请选择兼容的语音或文字模型")
         }
         let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -46,6 +66,14 @@ enum ModelKind: String, Identifiable {
         defer { if !rollbackNeeded { try? manager.removeItem(at: folder) } }
         let stage = folder.appendingPathComponent(file.lastPathComponent)
         try manager.copyItem(at: url, to: stage)
+        if self != .editor {
+            // Verify the exact staged bytes, without loading the package in Swift.
+            guard let slot = Self.speechSlot(for: ls_package_kind(stage.path, 1)) else {
+                throw Failure("模型包无效或校验失败，已保留原模型")
+            }
+            guard self == slot else { throw Failure("模型类型不匹配，请导入到「" + slot.label + "」") }
+            guard !paired || self == .speech else { throw Failure("只有经典 Whisper 可配对导入") }
+        }
         if self == .speech {
             let incoming = Self.encoder(for: stage)
             if paired {
@@ -94,6 +122,7 @@ enum Engine: Int, CaseIterable {
 }
 
 struct Recipe {
+    var speech = SpeechProfile.classic
     var language = "auto"
     var mode = 1
     var dictionary = ""
@@ -136,13 +165,19 @@ struct Recipe {
     }
 
     static func review(_ source: String, _ candidate: String) -> String? {
-        let flags = ls_review(source, candidate)
+        review(flags: ls_review(source, candidate))
+    }
+
+    static func review(flags: Int32, speech: Bool = false) -> String? {
         guard flags != 0 else { return nil }
+        if flags & 16 != 0 { return "校对失败，请确认 X-ASR 原稿" }
         var changes: [String] = []
         if flags & 1 != 0 { changes.append("数字、时间或金额") }
         if flags & 2 != 0 { changes.append("否定或方向词") }
         if flags & 4 != 0 { changes.append("链接或邮箱") }
-        if flags & 8 != 0 { return "改写结果为空" }
+        if flags & 32 != 0 { changes.append("英文缩写") }
+        if flags & 64 != 0 { changes.append("语段长度") }
+        if flags & 8 != 0 { return speech ? "两次识别中有空结果，请核对" : "改写结果为空" }
         return changes.isEmpty ? "请核对改写结果" : changes.joined(separator: " / ") + "有变化"
     }
 
