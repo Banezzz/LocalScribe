@@ -27,6 +27,7 @@ final class AudioStream {
     private final ArrayBlockingQueue<short[]> queue;
     private final int chunk, readSize;
     private final byte[] verifier;
+    private final VoiceSession voice;
     private int reviewFlags;
     private String original = "";
     private final BooleanSupplier active, recording;
@@ -35,10 +36,11 @@ final class AudioStream {
     private volatile boolean closed, done, loading = true;
     private volatile String failure;
 
-    AudioStream(BooleanSupplier active, BooleanSupplier recording, int seconds, byte[] verifier,
+    AudioStream(BooleanSupplier active, BooleanSupplier recording, int seconds, byte[] verifier, VoiceSession voice,
                 Events events) {
         this.verifier = verifier;
-        chunk = verifier == null ? RATE * 2 : RATE * 160 / 1000;
+        this.voice = voice;
+        chunk = verifier == null && voice == null ? RATE * 2 : RATE * 160 / 1000;
         readSize = verifier == null ? 1600 : chunk;
         queue = new ArrayBlockingQueue<>(BACKLOG / chunk);
         this.active = active;
@@ -117,13 +119,15 @@ final class AudioStream {
             throws InterruptedException {
         Thread reader = new Thread(this::capture, "microphone");
         // Classic models can coalesce a backlog. X-ASR always gets incremental 160 ms frames.
-        float[] batch = new float[verifier == null ? BACKLOG : chunk];
+        float[] batch = new float[verifier == null && voice == null ? BACKLOG : chunk];
         long state = 0;
         try {
             // Capture the first syllable while native weights load. The producer never
             // touches the stream handle or waits for the decoder.
             if (!active.getAsBoolean() || !recording.getAsBoolean()) return new byte[]{3};
             reader.start();
+            if (voice != null) voice.open();
+            if (!active.getAsBoolean()) return new byte[]{5};
             state = open(cache, model, verifier, language, mode, terms);
             if (state == 0) return new byte[]{2};
             loading = false;
@@ -144,8 +148,21 @@ final class AudioStream {
                 }
                 boolean last = done && queue.isEmpty();
                 if (failure != null || !active.getAsBoolean()) break;
-                byte[] result = feed(state, batch, n, last);
-                Arrays.fill(batch, 0, n, 0f);
+                byte[] result;
+                if (voice == null) {
+                    result = feed(state, batch, n, last);
+                    Arrays.fill(batch, 0, n, 0f);
+                } else {
+                    // Nothing reaches any recognizer, even a provisional one, without a vote.
+                    float[] approved = voice.filter(batch, n, last);
+                    Arrays.fill(batch, 0, n, 0f);
+                    if (approved == null && !last) continue;
+                    try {
+                        if (!active.getAsBoolean() || failure != null) return new byte[]{5};
+                        result = approved == null ? feed(state, batch, 0, true)
+                                : feed(state, approved, approved.length, last);
+                    } finally { if (approved != null) Arrays.fill(approved, 0f); }
+                }
                 if (result[0] != 0) return result;
                 if (last) {
                     byte[] initial = review(state);
@@ -160,6 +177,9 @@ final class AudioStream {
                 }
             }
             return new byte[]{5};
+        } catch (java.io.IOException | LinkageError e) {
+            failure = e instanceof VoiceGate.Problem ? e.getMessage() : "声纹核对失败，已停止听写。请检查声纹或重新绑定";
+            return new byte[]{5};
         } finally {
             closed = true;
             try {
@@ -168,6 +188,7 @@ final class AudioStream {
                 clearQueue();
                 Arrays.fill(batch, 0f);
                 if (state != 0) close(state);
+                if (voice != null) voice.close();
             }
         }
     }
@@ -184,6 +205,7 @@ final class AudioStream {
         while ((frame = queue.poll()) != null) Arrays.fill(frame, (short) 0);
     }
 
+    boolean voiceReview() { return voice != null && voice.requiresReview(); }
     int reviewFlags() { return reviewFlags; }
     String original() { return original; }
     String error() { return failure; }

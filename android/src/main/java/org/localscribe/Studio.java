@@ -780,6 +780,7 @@ public final class Studio extends Activity implements Session.Display {
             active.setText(session.modelName(session.recognition().preview) + "  ·  " + session.recognition().label
                     + (session.recognition().verifier != null ? "校对" : "") + "  ·  本机");
         }
+        if (session.voiceEnabled()) active.setText(session.processing());
         active.setVisibility(home ? View.VISIBLE : View.GONE);
         status.setText(label);
         meter.setProgress(level);

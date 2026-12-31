@@ -24,6 +24,7 @@ final class VoicePanel {
     private final Session session;
     private final Button entry, configure, toggle, erase;
     private final LinearLayout manage;
+    private final CheckBox separation;
     private final TextView subtitle;
     private AlertDialog confirmation;
     private Wizard wizard;
@@ -43,6 +44,13 @@ final class VoicePanel {
         subtitle.setTextColor(tone(studio, JADE));
         card.title("主应用和语音键盘共用本机声纹。开启后，无法确认的片段不会送去转录或改写。多人说话时会尝试分离你的声音，噪声或重叠说话仍可能导致漏听或误收。", 14);
         card.title("声纹不参与同步，不可用于身份验证。暂停后保留模板，听写不再筛选说话人。", 13);
+        separation = card.add(new CheckBox(studio), 6);
+        separation.setText("双人分离 · 两人同时说话时使用");
+        separation.setChecked(session.prefs.getBoolean(VoiceEngine.SEPARATION, true));
+        separation.setOnClickListener(v -> {
+            if (available()) session.prefs.edit().putBoolean(VoiceEngine.SEPARATION, separation.isChecked()).apply();
+        });
+        card.title("双人分离更耗时。关闭后按声纹分段筛选，无法拆开同时说话的人。只听我开启期间不会调用自托管改写。", 13);
         LinearLayout row = card.row();
         toggle = card.button(row, "", true, () -> {
             if (available() && session.voiceBound()) session.changeVoice(!session.voiceEnabled());
@@ -87,6 +95,8 @@ final class VoicePanel {
         toggle.setVisibility(bound ? View.VISIBLE : View.GONE);
         toggle.setText(enabled ? "暂停筛选" : "开启筛选");
         toggle.setEnabled(!locked);
+        separation.setEnabled(!locked);
+        separation.setChecked(session.prefs.getBoolean(VoiceEngine.SEPARATION, true));
         manage.setVisibility(bound ? View.VISIBLE : View.GONE);
         erase.setEnabled(!locked);
         if (!session.enrolling()) {

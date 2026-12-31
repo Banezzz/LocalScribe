@@ -100,6 +100,10 @@ final class VoiceProfile {
     }
 
     void save(String model, float[] data) throws IOException {
+        save(model, data, () -> true);
+    }
+
+    void save(String model, float[] data, java.util.function.BooleanSupplier active) throws IOException {
         byte[] plain = Payload.encode(model, data);
         synchronized (LOCK) {
             try {
@@ -119,6 +123,7 @@ final class VoiceProfile {
                 try {
                     if (!Arrays.equals(checked, plain)) throw new IOException("声纹写入校验失败");
                 } finally { Arrays.fill(checked, (byte)0); }
+                if (!active.getAsBoolean()) throw new InterruptedIOException();
                 commit();
             } catch (GeneralSecurityException | RuntimeException ex) {
                 throw new IOException("无法安全保存声纹，请检查系统密钥库");
