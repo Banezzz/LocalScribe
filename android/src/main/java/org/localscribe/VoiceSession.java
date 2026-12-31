@@ -21,15 +21,22 @@ final class VoiceSession implements AutoCloseable {
         this.separate = separate;
     }
 
-    void open() throws IOException {
+    String unavailable(Recognition recognition) {
         ActivityManager manager = app.getSystemService(ActivityManager.class);
         ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
         manager.getMemoryInfo(info);
-        long speakerBudget = separate ? 1050_000_000L : 320_000_000L;
-        if (info.lowMemory || info.availMem < info.threshold + speakerBudget ||
+        long speakerBudget = separate ? 1_050_000_000L : 320_000_000L;
+        long recognizerBudget = recognition == Recognition.CLASSIC
+                ? Math.max(500_000_000L, new java.io.File(app.getNoBackupFilesDir(), Session.ASR).length() * 2)
+                : recognition.minimumAvailable();
+        if (info.lowMemory || info.availMem < info.threshold + speakerBudget + recognizerBudget ||
                 (separate && manager.isLowRamDevice()))
-            throw new VoiceGate.Problem(separate ? "内存不足，请在偏好关闭双人分离或释放内存"
-                    : "内存不足，无法核对声纹");
+            return separate ? "内存不足，请在偏好关闭双人分离或释放内存"
+                    : "内存不足，无法核对声纹";
+        return null;
+    }
+
+    void open() throws IOException {
         if (!profile.enabled()) throw new VoiceGate.Problem("声纹状态已改变，请重试");
         float[] record = profile.load(VoiceEngine.VERSION);
         try {

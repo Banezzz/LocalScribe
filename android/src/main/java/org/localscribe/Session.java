@@ -385,6 +385,13 @@ final class Session {
                     if (!recording) ui.state(ending, 0);
                 });
                 VoiceSession filter = filterVoice ? new VoiceSession(app, this.profile, separate, separating) : null;
+                if (filter != null) {
+                    String unavailable = filter.unavailable(profile);
+                    if (unavailable != null) {
+                        finish(task, unavailable, null);
+                        return;
+                    }
+                }
                 AudioStream stream = new AudioStream(() -> generation == task, () -> recording,
                         seconds, verifier, filter, new AudioStream.Events() {
                     public void meter(int peak, int elapsed, boolean loading) {
