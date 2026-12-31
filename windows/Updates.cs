@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Net.Http;
 using System.Text.Json;
-using System.Text.RegularExpressions;
+using System.Reflection;
 using System.Windows;
 
 namespace LocalScribe;
@@ -9,6 +9,8 @@ namespace LocalScribe;
 public partial class MainWindow
 {
     private const string ReleasePage = "https://github.com/Banezzz/LocalScribe/releases";
+    private static readonly string Installed = typeof(MainWindow).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
     private CancellationTokenSource? releaseCheck;
 
     private void AutoChanged(object sender, RoutedEventArgs e)
@@ -29,21 +31,21 @@ public partial class MainWindow
             {
                 AllowAutoRedirect = false, UseCookies = false, UseProxy = false
             }) { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 2 * 1024 * 1024 };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("LocalScribe/0.3.0");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd($"LocalScribe/{Installed}");
             var bytes = await client.GetByteArrayAsync(
                 "https://api.github.com/repos/Banezzz/LocalScribe/releases?per_page=30", cts.Token);
             using var data = JsonDocument.Parse(bytes);
-            var newest = new Version(0, 3, 0);
+            string newest = Installed;
             string label = "最近 30 条发布中未发现新版本。";
             foreach (var item in data.RootElement.EnumerateArray())
             {
                 if (item.GetProperty("draft").GetBoolean()) continue;
                 string tag = item.GetProperty("tag_name").GetString() ?? "";
-                var match = Regex.Match(tag, @"^v?(\d+\.\d+\.\d+)(?:-[A-Za-z0-9.-]+)?$");
-                if (!match.Success || !Version.TryParse(match.Groups[1].Value, out var version)
-                    || version <= newest) continue;
-                newest = version;
-                label = "可用更新 " + tag + (item.GetProperty("prerelease").GetBoolean() ? "（预览版）" : "");
+                if (!ReleaseVersion.Newer(tag, newest)) continue;
+                newest = tag;
+                bool preview = item.GetProperty("prerelease").GetBoolean()
+                    || tag.Contains("-preview.", StringComparison.OrdinalIgnoreCase);
+                label = "可用更新 " + tag + (preview ? "（预览版）" : "");
             }
             UpdateLabel.Text = label;
         }

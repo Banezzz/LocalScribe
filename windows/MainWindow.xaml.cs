@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        UpdateLabel.Text = $"当前版本 {Installed}";
         try
         {
             var entries = ModelCatalog.Read();
