@@ -242,7 +242,7 @@ final class KeyboardViewController: UIInputViewController {
               command.request == active.request, command.preset == active.preset, command.action != .cancel,
               command.publicKey == active.key.publicKey.rawRepresentation,
               let status = bridge?.readStatus(), status.ticket == active.ticket, status.menu.remaining() > 0,
-              status.request == active.request, status.phase == .finished,
+              status.request == active.request, status.phase == .finished, status.responseSeconds() > 0,
               let response = status.response else { return nil }
         return try? KeyboardBridge.decrypt(response, key: active.key, request: active.request, ticket: active.ticket)
     }
@@ -267,6 +267,10 @@ final class KeyboardViewController: UIInputViewController {
         guard timer != nil else { return }
         let status = eligible ? bridge?.readStatus().flatMap { $0.menu.remaining() > 0 ? $0 : nil } : nil
         guard let active = job else { render(status); return }
+        if !compare.isHidden && (status?.responseSeconds() ?? 0) == 0 {
+            endJob("核对时间已到，本次未插入。请重新听写。")
+            return
+        }
         guard let status, status.ticket == active.ticket, status.menu == menu,
               status.menu.labels.indices.contains(active.preset),
               textDocumentProxy.documentIdentifier == active.document,
@@ -334,11 +338,13 @@ final class KeyboardViewController: UIInputViewController {
         presets.isEnabled = (menu?.labels.count ?? 0) > 1
         if !compare.isHidden {
             record.isEnabled = false
-            record.backgroundColor = .systemGray
-            record.setTitle("请核对后选择", for: .normal)
+            record.backgroundColor = .systemOrange.withAlphaComponent(0.14)
+            record.setTitleColor(.label, for: .disabled)
+            record.setTitle("请核对后选择 · \(status?.responseSeconds() ?? 0) 秒", for: .normal)
             return
         }
         let listening = job?.action == .start && status?.phase == .listening
+        record.setTitleColor(.white, for: .disabled)
         let ready = status?.phase == .idle && job == nil
         let waiting = job != nil && !listening
         cancel.isHidden = job == nil

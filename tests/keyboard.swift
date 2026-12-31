@@ -55,6 +55,10 @@ struct KeyboardCheck {
             let choice = KeyboardBridge.Delivery.review(source: sentence, candidate: candidate, reason: "核对")
             host.finish(choice)
             let status = bridge.readStatus()!
+            let expires = status.responseExpiry!
+            precondition(status.responseSeconds(at: expires.addingTimeInterval(-30)) == 30)
+            precondition(status.responseSeconds(at: expires) == 0)
+            precondition(status.responseSeconds(at: expires.addingTimeInterval(-20), uptime: status.menu.deadline - 3) == 3)
             let encoded = try JSONEncoder().encode(status)
             precondition(encoded.range(of: Data("Meeting".utf8)) == nil)
             let actual = try KeyboardBridge.decrypt(status.response!, key: key, request: id, ticket: fresh)
@@ -91,6 +95,10 @@ struct KeyboardCheck {
         precondition(presets.last == 0)
         host.close()
         precondition(bridge.readStatus() == nil && bridge.readCommand() == nil)
+        let beforeExpiry = events
+        host.open(bridge, menu: .init(deadline: -1))
+        try send(.start, ticket: bridge.readStatus()!.ticket)
+        precondition(events == beforeExpiry && bridge.readStatus() == nil)
         print("Keyboard message flow, stale request, cancellation and cleanup passed")
     }
 }

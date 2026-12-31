@@ -82,7 +82,7 @@ final class KeyboardChannel {
     }
 
     private func liveCommand() -> KeyboardBridge.Command? {
-        guard let current, let command = bridge?.readCommand(), command.ticket == ticket,
+        guard menu.remaining() > 0, let current, let command = bridge?.readCommand(), command.ticket == ticket,
               command.request == current.request, command.publicKey == current.publicKey,
               command.preset == current.preset, command.action != .cancel else { return nil }
         return command
@@ -90,6 +90,7 @@ final class KeyboardChannel {
 
     func poll() {
         guard let bridge else { return }
+        guard menu.remaining() > 0 else { close(); return }
         if phase == .idle {
             if let command = bridge.readCommand(), command.ticket == ticket,
                command.action == .start, command.publicKey.count == 32,
@@ -125,7 +126,8 @@ final class KeyboardChannel {
         lastHeartbeat = Date()
         do {
             try bridge.publish(.init(ticket: ticket, request: current?.request, phase: phase,
-                                     response: response, timestamp: lastHeartbeat, menu: menu))
+                                     response: response, timestamp: lastHeartbeat, menu: menu,
+                                     responseExpiry: completed?.addingTimeInterval(responseLifetime)))
         } catch {
             // Fail closed on a locked or inaccessible group container.
             close()

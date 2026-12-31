@@ -75,6 +75,14 @@ struct KeyboardBridge {
         let response: Envelope?
         let timestamp: Date
         let menu: Menu
+        let responseExpiry: Date?
+
+        func responseSeconds(at date: Date = Date(), uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Int {
+            guard let responseExpiry else { return 0 }
+            let interval = responseExpiry.timeIntervalSince(date)
+            guard interval > 0, interval <= 30 else { return 0 }
+            return min(menu.remaining(at: uptime), Int(ceil(interval)))
+        }
     }
 
     struct Envelope: Codable {
