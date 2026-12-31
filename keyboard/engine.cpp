@@ -222,7 +222,7 @@ class Lexicon {
         auto emit = [&](const Path& p) { out.add(p.consumed, p.text, p.reading); };
         const auto& sentences = lattice[q.size()];
         const bool predict = whole.empty() && (sentences.empty() || sentences.front().shortcuts);
-        if (!input.boundary[q.size()] && (predict || out.limit > 1)) {
+        if (!input.boundary[q.size()] && (whole.empty() || out.limit > 1)) {
             for (Id item : prefix(ix, q, 160)) {
                 Word w = word(item);
                 int shorts = input.match(w.reading, item >> 24, 0);
@@ -248,7 +248,13 @@ class Lexicon {
                 emit(path);
             }
         };
-        const bool finishingWord = predict && !completion.empty();
+        // Prefer a frequent word one keystroke away to a speculative split
+        // such as ni + ha. Never outrank an exact entry or an explicit break.
+        const bool nearlyComplete = whole.empty() && q.size() >= 3 && !completion.empty()
+            && completion.front().score >= std::log(20000.0)
+            && std::count_if(completion.front().reading.begin(), completion.front().reading.end(),
+                             [](char c) { return c != ' '; }) == static_cast<int>(q.size() + 1);
+        const bool finishingWord = (predict || nearlyComplete) && !completion.empty();
         if (finishingWord) take(completion, 1);
         if (!whole.empty() && !whole.front().shortcuts) emit(whole.front());
         else if (!finishingWord) take(sentences, 1);
@@ -258,6 +264,7 @@ class Lexicon {
             if (part.reading.find(' ') == Str::npos) { emit(part); break; }
         }
         take(completion, 2);
+        if (nearlyComplete && !predict) take(sentences, 1);
         take(whole, 4);
         take(parts, 3);
         take(completion, 4);
@@ -314,10 +321,9 @@ class Lexicon {
             word(candidates.front()).frequency > 16ULL * word(match).frequency)
             emit(candidates.front());
         if (match != UINT32_MAX) emit(match);
-        for (size_t i = 0; i < std::min<size_t>(4, candidates.size()); ++i) emit(candidates[i]);
-        if (match == UINT32_MAX && !out.full() && !caps && q.size() >= 3 && q.size() <= 20 &&
+        std::vector<Id> edits;
+        if (match == UINT32_MAX && !out.full() && q.size() >= 3 && q.size() <= 20 &&
             q.find('\'') == Str::npos) {
-            std::vector<Id> edits;
             auto check = [&](Str trial) {
                 Id id = exact(trial);
                 if (id != UINT32_MAX) edits.push_back(id);
@@ -338,8 +344,14 @@ class Lexicon {
             }
             std::sort(edits.begin(), edits.end());
             edits.erase(std::unique(edits.begin(), edits.end()), edits.end());
-            for (size_t i = 0; i < std::min<size_t>(3, edits.size()); ++i) emit(edits[i]);
+            // Prefer a common correction ("teh" -> "the") to a rare place name
+            // that happens to begin with the mistyped letters. Never commit it here.
+            if (!edits.empty() && (candidates.empty() ||
+                word(edits.front()).frequency > 8ULL * word(candidates.front()).frequency))
+                emit(edits.front());
         }
+        if (!candidates.empty()) emit(candidates.front());
+        for (size_t i = 0; i < std::min<size_t>(3, edits.size()); ++i) emit(edits[i]);
         for (Id id : candidates) emit(id);
     }
 

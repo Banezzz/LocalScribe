@@ -55,7 +55,7 @@ void fixture() {
                  "wo\t我\t950000\nai\t爱\t700000\n"
                  "xian\t先\t840000\nxi an\t西安\t150000\n"
                  "xing\t行\t92000\nhang\t行\t61000\nen\t嗯\t8000\n"
-                 "en\tthe\t980000\nen\thello\t540000\nen\thelp\t90000\nen\thel\t1800\n"
+                 "en\ttehran\t120\nen\tthe\t980000\nen\thello\t540000\nen\thelp\t90000\nen\thel\t1800\n"
                  "en\tcan't\t71000\nen\tLocalScribe\t90000\n";
     for (int i = 1; i <= 105; ++i) std::cout << "shi\t示" << i << "\t" << i << '\n';
 }
@@ -80,6 +80,21 @@ void region(const char* path) {
     require(mapped && !std::fclose(container), "caller retains file descriptor");
     first(mapped, "nihao", 0, "你好");
     ls_keys_close(mapped);
+}
+
+void production(void* db) {
+    for (const char* q : {"nihao", "nh", "niha", "ni'hao"}) first(db, q, 0, "你好");
+    for (const char* q : {"mingtianxiawusandian", "mingtianxwsd", "mtxwsd"})
+        first(db, q, 0, "明天下午三点");
+    first(db, "mingtianxiawusandiankaihui", 0, "明天下午三点开会");
+    first(db, "zwsrf", 0, "中文输入法");
+    first(db, "xi'an", 0, "西安");
+    first(db, "xian", 0, "先");
+    first(db, "64426", 1, "你好");
+    first(db, "962464", 1, "我爱你");
+    first(db, "helo", 2, "hello");
+    first(db, "teh", 2, "the");
+    first(db, "你", 3, "好");
 }
 
 void test(void* db) {
@@ -133,7 +148,10 @@ int main(int argc, char** argv) try {
     require(argc >= 2, "usage: test --fixture | test PATH.lex [MODE QUERY ...]");
     auto* db = ls_keys_open(argv[1]);
     require(db, "cannot open lexicon");
-    if (argc > 3) {
+    if (argc == 3 && std::string(argv[2]) == "--real") {
+        production(db);
+        std::cout << "Bundled mobile dictionary checks passed\n";
+    } else if (argc > 3) {
         for (int i = 3; i < argc; ++i) std::cout << argv[i] << "\n" << ls_keys_lookup(db, argv[i], std::stoi(argv[2]), 10) << "\n";
     } else {
         region(argv[1]);

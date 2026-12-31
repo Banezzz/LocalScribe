@@ -1,0 +1,24 @@
+Word lists used in the mobile typing dictionary
+
+Simplified Chinese terms and ranking derived from the Jieba dictionary
+(Copyright 2013 Sun Junyi, MIT). See Jieba.txt.
+https://github.com/fxsjy/jieba
+
+Pronunciations derived from mozillazg/pinyin-data and
+mozillazg/phrase-pinyin-data (MIT). See Pinyin-data.txt and Pinyin-phrases.txt.
+The character reading tables include Unicode data. See Unicode.txt.
+https://github.com/mozillazg/pinyin-data
+https://github.com/mozillazg/phrase-pinyin-data
+
+English suggestions adapted from Top English Wordlists by david47k.
+https://github.com/david47k/top-english-wordlists
+https://creativecommons.org/licenses/by/3.0/
+The compilation is available under CC BY 3.0. It uses Google Books Ngrams,
+English 20120701, 1950–2012. We selected common lowercase entries,
+filtered unsuitable spellings, assigned rank-based weights and included
+additional everyday and technical vocabulary.
+
+The source revisions and hashes are pinned in keyboard/sources.json.
+The local index uses normalized spelling, deduplication, language-specific
+ranking and additional pronunciations and terms. All original data remains
+subject to its respective license.
