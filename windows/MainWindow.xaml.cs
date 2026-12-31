@@ -223,10 +223,15 @@ public partial class MainWindow : Window
             return;
         }
         effectivePreset = Preset.SelectedIndex + 1;
+        bool route = global && RulesEnabled.IsChecked == true && EngineChoice != Editing.None;
+        bool deliver = global && Direct.IsChecked == true;
+        nint foreground = route || deliver ? Target.GetForegroundWindow() : 0;
+        if (route) effectivePreset = Target.ChoosePreset(foreground, Rules.Text, effectivePreset);
         holding = hold;
         SetStage(Stage.Listening, "正在录音", "只在本机转录。");
-        target = global && Direct.IsChecked == true ? Target.Capture() : null;
-        Message.Text = (EngineChoice == Editing.Hosted ? "停止后外发转录文字和指令。" : "")
+        target = deliver ? Target.Capture(foreground) : null;
+        Message.Text = (route ? $"本次预设 {effectivePreset}。" : "")
+            + (EngineChoice == Editing.Hosted ? "未命中短语时外发转录文字和指令。" : "")
             + (target == null ? "本次结果只在听写页显示。" : "停止后尝试写入原输入框。请保持焦点。");
         Clock.Text = "00:00";
         length = 0;
@@ -433,6 +438,8 @@ public partial class MainWindow : Window
         HostedModel.Clear();
         Engine.SelectedIndex = (int)Editing.None;
         Terms.Clear();
+        RulesEnabled.IsChecked = false;
+        Rules.Clear();
         Draft.Clear();
         Instruction.Clear();
         Clock.Text = "00:00";

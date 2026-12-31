@@ -184,6 +184,19 @@
           </StackPanel>
         </ScrollViewer>
       </TabItem>
+      <TabItem Header="偏好">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="0,0,8,0">
+            <CheckBox x:Name="RulesEnabled" Content="快捷键听写时，按前台应用选择预设（仅本次运行）" />
+            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,6,0,6"
+                Text="每行写一个进程名（不带 .exe）和预设编号，如 OUTLOOK=&gt;3 或 Teams=&gt;2。只在本机匹配，未匹配时用当前预设，不改变编辑引擎。" />
+            <TextBlock TextWrapping="Wrap" Margin="0,0,0,6"
+                Text="1 自然整理　2 精简　3 工作邮件　4 行动清单　5 译英　6 译简中　7 自定义" />
+            <TextBox x:Name="Rules" AcceptsReturn="True" Height="82" AutomationProperties.Name="按进程名选择预设"
+                ToolTip="OUTLOOK=&gt;3&#10;Teams=&gt;2" />
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
       <TabItem Header="本次记录">
         <DockPanel>
           <CheckBox DockPanel.Dock="Top" x:Name="Keep" Margin="0,0,0,10" Unchecked="Forget"
