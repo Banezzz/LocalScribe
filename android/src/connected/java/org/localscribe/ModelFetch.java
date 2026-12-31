@@ -22,6 +22,16 @@ final class ModelFetch {
     static InputStream open(String url) throws IOException {
         if (!ModelPack.approved(url) || CookieHandler.getDefault() != null)
             throw new IOException("请使用内置清单中的公开下载地址");
+        return fetch(url);
+    }
+
+    // CatalogItem instances are created only by parsing the built-in catalog.
+    static InputStream catalog(CatalogItem item) throws IOException {
+        if (CookieHandler.getDefault() != null) throw new IOException();
+        return fetch(item.uri.toString());
+    }
+
+    private static InputStream fetch(String url) throws IOException {
         URI uri = URI.create(url);
         boolean github = "github.com".equals(uri.getHost());
         for (int hop = 0; hop < 6; hop++) {
