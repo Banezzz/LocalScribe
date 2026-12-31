@@ -6,6 +6,8 @@
     <SolidColorBrush x:Key="Ink" Color="#162B32" />
     <SolidColorBrush x:Key="Teal" Color="#006F65" />
     <SolidColorBrush x:Key="Muted" Color="#53696D" />
+    <SolidColorBrush x:Key="Recording" Color="#BC334A" />
+    <SolidColorBrush x:Key="Risk" Color="#FFD88B" />
     <Style TargetType="Button">
       <Setter Property="Background" Value="#E3EEED" />
       <Setter Property="Foreground" Value="{StaticResource Ink}" />
@@ -15,10 +17,13 @@
         <Setter.Value>
           <ControlTemplate TargetType="Button">
             <Border x:Name="Surface" Background="{TemplateBinding Background}"
-                CornerRadius="7" Padding="{TemplateBinding Padding}">
+                CornerRadius="7" BorderThickness="2" Padding="{TemplateBinding Padding}">
               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True" />
             </Border>
             <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Surface" Property="BorderBrush" Value="#19B398" />
+              </Trigger>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="Surface" Property="Opacity" Value=".83" />
               </Trigger>
@@ -46,7 +51,7 @@
       <Setter Property="Margin" Value="8,0,18,0" />
     </Style>
     <Style TargetType="TabItem">
-      <Setter Property="Padding" Value="14,7" />
+      <Setter Property="Padding" Value="10,6" />
     </Style>
   </Application.Resources>
 </Application>

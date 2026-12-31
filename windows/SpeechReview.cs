@@ -27,7 +27,8 @@ public partial class MainWindow
         if (!UseInitial.IsEnabled) OriginalCaption.Text += "（无结果）";
         if (!UseFinal.IsEnabled) ResultCaption.Text += "（无结果）";
         Tabs.SelectedIndex = 0;
-        SetStage(Stage.Ready, "请核对两次识别", $"请检查：{Native.DescribeChanges(result.Flags)}。未发给编辑模型或写入其他应用。");
+        ShowConcern($"请检查{Native.DescribeChanges(result.Flags)}。未发给编辑模型或写入其他应用。");
+        SetStage(Stage.Ready, "等待选稿", "核对后选择原稿或校对稿。");
     }
 
     private void SelectSpeech(object sender, RoutedEventArgs e)
@@ -42,6 +43,7 @@ public partial class MainWindow
     private void ResetSpeechReview()
     {
         pendingSpeech = null;
+        ReviewNotice.Visibility = Visibility.Collapsed;
         SpeechOptions.Visibility = Visibility.Collapsed;
         DraftActions.Visibility = Visibility.Visible;
         ManualDraft.IsEnabled = true;

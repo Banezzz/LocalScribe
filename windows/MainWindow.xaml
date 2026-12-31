@@ -1,18 +1,18 @@
 <Window x:Class="LocalScribe.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="LocalScribe" Width="800" Height="780" MinWidth="715" MinHeight="690"
+    Title="LocalScribe" Width="820" Height="740" MinWidth="700" MinHeight="665"
     FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" WindowStartupLocation="CenterScreen"
     Foreground="{StaticResource Ink}" Background="#F4F7F6">
-  <DockPanel Margin="24,18">
-    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16">
-      <Border DockPanel.Dock="Right" Background="#DCEFEA" CornerRadius="14" Padding="12,5"
+  <DockPanel Margin="18,12">
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+      <Border x:Name="LocationBadge" DockPanel.Dock="Right" Background="#DCEFEA" CornerRadius="14" Padding="12,5"
           VerticalAlignment="Center">
         <TextBlock x:Name="Badge" Text="●  本机处理" Foreground="{StaticResource Teal}" />
       </Border>
       <TextBlock Text="LocalScribe" FontSize="24" FontWeight="SemiBold" />
     </DockPanel>
-    <Border DockPanel.Dock="Top" Background="#153538" CornerRadius="12" Padding="19">
+    <Border DockPanel.Dock="Top" Background="#153538" CornerRadius="12" Padding="16,12">
       <Grid>
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*" />
@@ -20,33 +20,66 @@
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
         <StackPanel>
-          <TextBlock x:Name="StateLabel" Foreground="White" Text="选择本地模型开始听写" FontSize="17" />
+          <TextBlock x:Name="Route" Foreground="#ACE5D7" TextTrimming="CharacterEllipsis" FontSize="13" Margin="0,0,12,4" />
+          <TextBlock x:Name="StateLabel" AutomationProperties.LiveSetting="Polite" TextTrimming="CharacterEllipsis" Foreground="White" Text="选择本地模型开始听写" FontSize="17" />
           <ProgressBar x:Name="Meter" Height="5" Margin="0,10,26,0" Maximum="1"
               Background="#38585C" Foreground="#7FE3C0" BorderThickness="0" AutomationProperties.Name="录音电平" />
         </StackPanel>
         <TextBlock x:Name="Clock" Grid.Column="1" Text="00:00" FontFamily="Consolas" Foreground="White"
             FontSize="22" VerticalAlignment="Center" Margin="0,0,22,0" />
         <StackPanel Orientation="Horizontal" Grid.Column="2" VerticalAlignment="Center">
-          <Button x:Name="RecordButton" Click="Toggle" Content="开始录音" Background="#87E4C0" MinWidth="103" />
-          <Button x:Name="CancelButton" Click="Cancel" Content="取消" Margin="8,0,0,0" IsEnabled="False" />
+          <Button x:Name="RecordButton" Click="Toggle" Content="开始录音" Background="#87E4C0" Width="130" Padding="12,12" ToolTip="F6 聚焦，空格或回车切换录音" />
+          <Button x:Name="CancelButton" Width="72" Click="Cancel" Content="取消" Margin="8,0,0,0" Padding="14,12" ToolTip="Esc 取消本次操作" IsEnabled="False" />
         </StackPanel>
       </Grid>
     </Border>
-    <StackPanel DockPanel.Dock="Top" x:Name="Setup" Margin="0,14,0,14">
+    <StackPanel DockPanel.Dock="Top" x:Name="Setup" Margin="0,10,0,8">
       <DockPanel>
         <Button Content="导入语音模型" DockPanel.Dock="Right" Click="ImportSpeech" />
-        <TextBlock Text="听写" DockPanel.Dock="Left" VerticalAlignment="Center" />
-        <ComboBox x:Name="SpeechPicker" DockPanel.Dock="Left" SelectedIndex="0" Width="115"
-            AutomationProperties.Name="听写档位">
-          <ComboBoxItem>经典</ComboBoxItem>
-          <ComboBoxItem>极速</ComboBoxItem>
-          <ComboBoxItem>均衡</ComboBoxItem>
-          <ComboBoxItem>精准</ComboBoxItem>
-        </ComboBox>
-        <TextBlock x:Name="ModelLabel" Text="请到「模型中心」下载，或打开本地 .bin 或 .lsasr" TextTrimming="CharacterEllipsis"
+        <ListBox x:Name="SpeechPicker" DockPanel.Dock="Left" Width="262" SelectedIndex="0"
+            Margin="0,0,10,0" Padding="0" BorderThickness="0" Background="#E0EAE8"
+            ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+            AutomationProperties.Name="听写档位" KeyboardNavigation.TabNavigation="Once">
+          <ListBox.ItemsPanel>
+            <ItemsPanelTemplate><UniformGrid Rows="1" Columns="4" /></ItemsPanelTemplate>
+          </ListBox.ItemsPanel>
+          <ListBox.ItemContainerStyle>
+            <Style TargetType="ListBoxItem">
+              <Setter Property="Foreground" Value="{StaticResource Ink}" />
+              <Setter Property="Background" Value="Transparent" />
+              <Setter Property="Template">
+                <Setter.Value>
+                  <ControlTemplate TargetType="ListBoxItem">
+                    <Border Background="{TemplateBinding Background}" CornerRadius="6" Padding="0,7" Margin="1"
+                        BorderThickness="1" BorderBrush="Transparent" x:Name="Chip">
+                      <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True">
+                        <Setter Property="Background" Value="#BFDCD6" />
+                      </Trigger>
+                      <Trigger Property="IsSelected" Value="True">
+                        <Setter Property="Foreground" Value="White" />
+                        <Setter Property="Background" Value="{StaticResource Teal}" />
+                      </Trigger>
+                      <Trigger Property="IsKeyboardFocused" Value="True">
+                        <Setter TargetName="Chip" Property="BorderBrush" Value="#24BDA0" />
+                      </Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </Setter.Value>
+              </Setter>
+            </Style>
+          </ListBox.ItemContainerStyle>
+          <ListBoxItem Content="经典" /><ListBoxItem Content="极速" />
+          <ListBoxItem Content="均衡" /><ListBoxItem Content="精准" />
+        </ListBox>
+        <TextBlock x:Name="ModelLabel" TextWrapping="Wrap" MaxHeight="42" TextTrimming="CharacterEllipsis"
             VerticalAlignment="Center" Margin="0,0,12,0" />
       </DockPanel>
-      <WrapPanel Margin="0,10,0,12">
+      <Expander x:Name="Options" Header="语言、文字编辑和自动写入" Margin="0,7,0,5">
+        <StackPanel>
+      <WrapPanel Margin="0,6,0,6">
         <TextBlock Text="语言" VerticalAlignment="Center" />
         <ComboBox x:Name="LanguagePicker" SelectedIndex="0" AutomationProperties.Name="识别语言">
           <ComboBoxItem Tag="auto">自动识别</ComboBoxItem>
@@ -88,11 +121,13 @@
         <Button Content="配置自托管" Click="ConfigureHosted" Padding="10,5" />
       </WrapPanel>
       <TextBlock x:Name="EngineHint" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Teal}" Margin="0,0,0,6" />
-      <TextBlock x:Name="KeysLabel" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+        </StackPanel>
+      </Expander>
+      <TextBlock x:Name="KeysLabel" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
     </StackPanel>
-    <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
-      <TextBlock x:Name="Message" TextWrapping="Wrap" Foreground="{StaticResource Teal}"
-          Text="录音最长 30 分钟。语言、预设和本机模型等选择会自动记住。" MinHeight="37" />
+    <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+      <TextBlock x:Name="Message" MaxHeight="58" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Foreground="{StaticResource Teal}"
+          Text="点击开始录音，再点一次停止。Esc 取消，单次最长 30 分钟。" MinHeight="37" />
       <DockPanel>
         <Button x:Name="ClearButton" Content="清空本次内容" DockPanel.Dock="Right" Click="Clear" />
         <TextBlock Text="不保存听写记录。已另存的词典和规则可在「偏好」中删除。"
@@ -119,10 +154,14 @@
           </StackPanel>
         </ScrollViewer>
         <DockPanel x:Name="DraftPane">
+          <Border x:Name="ReviewNotice" DockPanel.Dock="Top" Background="#FFF0CE" Visibility="Collapsed"
+              Padding="10,6" CornerRadius="6" Margin="0,0,0,6">
+            <TextBlock x:Name="ReviewText" Foreground="#784006" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive" />
+          </Border>
           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" x:Name="SpeechOptions" Visibility="Collapsed">
             <Button x:Name="UseFinal" Content="选校对稿" Click="SelectSpeech" DockPanel.Dock="Right" Padding="10,4" Margin="6,0,0,0" />
             <Button x:Name="UseInitial" Content="选原稿" Click="SelectSpeech" DockPanel.Dock="Right" Padding="10,4" />
-            <TextBlock Text="请核对后选择一稿。选择只更新此页。" VerticalAlignment="Center" TextWrapping="Wrap" />
+            <TextBlock Text="选稿只更新此页，不会发送。" VerticalAlignment="Center" TextWrapping="Wrap" />
           </DockPanel>
           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" x:Name="DraftActions">
             <Button x:Name="RetryButton" Content="用原文重试" IsEnabled="False" Click="Retry"
@@ -155,7 +194,7 @@
         </Grid>
       </TabItem>
       <TabItem Header="模型中心" x:Name="ModelsTab">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="ModelScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Margin="0,0,8,0">
             <DockPanel Margin="0,0,0,6">
               <Button Content="查看硬件建议 ↗" DockPanel.Dock="Right" Click="OpenHardware" Padding="10,5" />

@@ -9,6 +9,7 @@ public partial class MainWindow
 {
     private SpeechModels speech = new();
     private ModelEntry? starter;
+    private bool speechReady;
 
     private void InstallStarter(object sender, RoutedEventArgs e)
     {
@@ -61,11 +62,23 @@ public partial class MainWindow
         string xName = speech.PreviewKind switch { 3 => "X 160 ms", 4 => "X 480 ms", _ => "X-ASR" };
         SlotsLabel.Text = $"经典　{Label(speech.Classic)}\n{xName}　{Label(speech.Preview)}\n" +
             $"Qwen3-ASR 0.6B　{Label(speech.Small)}\nQwen3-ASR 1.7B　{Label(speech.Large)}";
-        bool firstRun = !Native.IsSpeech(speech.Classic) && !Native.IsSpeech(speech.Preview)
+        bool hasClassic = Native.IsSpeech(speech.Classic);
+        bool hasPreview = Native.IsSpeech(speech.Preview);
+        bool hasSmall = Native.IsSpeech(speech.Small);
+        bool hasLarge = Native.IsSpeech(speech.Large);
+        string[] labels = ["经典", "极速", "均衡", "精准"];
+        bool[] available = [hasClassic, hasPreview, hasPreview && hasSmall, hasPreview && hasLarge];
+        for (int i = 0; i < labels.Length; i++)
+        {
+            var item = (ListBoxItem)SpeechPicker.Items[i];
+            item.Content = available[i] ? labels[i] : $"{labels[i]} +";
+            item.ToolTip = available[i] ? "模型已安装" : "尚缺模型，选择后可查看所需文件";
+        }
+        bool firstRun = !hasClassic && !hasPreview
             && pendingSpeech == null && original.Length == 0 && Editor.Text.Length == 0;
         Welcome.Visibility = firstRun ? Visibility.Visible : Visibility.Collapsed;
         DraftPane.Visibility = firstRun ? Visibility.Collapsed : Visibility.Visible;
-        if (stage == Stage.Ready) RecordButton.Content = "开始录音";
+        speechReady = false;
         try
         {
             var input = SelectedInput();
@@ -76,18 +89,24 @@ public partial class MainWindow
                 SpeechProfile.Accurate => $"{xName} + Qwen3-ASR 1.7B · 建议可用 4.5 GB",
                 _ => Label(input.Model)
             };
-            if (stage == Stage.Ready) StateLabel.Text = "准备就绪";
+            speechReady = true;
+            if (stage == Stage.Ready && pendingSpeech == null) StateLabel.Text = "准备就绪";
         }
         catch (InvalidDataException ex)
         {
-            ModelLabel.Text = ex.Message;
-            if (stage == Stage.Ready)
+            ModelLabel.Text = !hasPreview && Profile == SpeechProfile.Balanced && !hasSmall
+                ? "需要 X-ASR 和 Qwen3-ASR 0.6B"
+                : !hasPreview && Profile == SpeechProfile.Accurate && !hasLarge
+                    ? "需要 X-ASR 和 Qwen3-ASR 1.7B" : ex.Message;
+            if (stage == Stage.Ready && pendingSpeech == null)
             {
                 StateLabel.Text = firstRun ? "首次使用 · 设置语音模型" : "请检查听写设置";
-                RecordButton.Content = "设置听写";
             }
         }
+        ModelLabel.Foreground = speechReady ? (System.Windows.Media.Brush)FindResource("Muted")
+            : System.Windows.Media.Brushes.SaddleBrown;
         ModelLabel.ToolTip = ModelLabel.Text;
+        if (stage == Stage.Ready) StatusControls();
     }
 
     private async void ImportSpeech(object sender, RoutedEventArgs e)
