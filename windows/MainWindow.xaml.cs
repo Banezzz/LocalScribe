@@ -15,7 +15,8 @@ public partial class MainWindow : Window
     private enum Editing { None, Gguf, Hosted }
     private Editing EngineChoice => (Editing)Engine.SelectedIndex;
     private Stage stage;
-    private string original = "", automaticInstruction = "";
+    private string original = "";
+    private int effectivePreset;
     private CancellationTokenSource? activeRequest;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(60) };
     private readonly Stopwatch time = new();
@@ -43,6 +44,7 @@ public partial class MainWindow : Window
             InstallButton.IsEnabled = false;
             Message.Text = "模型清单无法读取，请直接选择本地模型。";
         }
+        LoadSettings();
         timer.Tick += Tick;
         Engine.SelectionChanged += (_, _) => UpdateEngine();
         Preset.SelectionChanged += (_, _) =>
@@ -73,7 +75,89 @@ public partial class MainWindow : Window
             if (holdKey) Target.UnregisterHotKey(handle, 2);
             if (cancelKey) Target.UnregisterHotKey(handle, 3);
             recorder?.Dispose();
+            try
+            {
+                LocalSettings.SavePreferences(new Preferences(
+                    (string)((ComboBoxItem)LanguagePicker.SelectedItem).Tag,
+                    ModePicker.SelectedIndex, Preset.SelectedIndex + 1,
+                    Native.IsLocal(model, ".bin") ? model : "",
+                    Native.IsLocal(writer, ".gguf") ? writer : "",
+                    EngineChoice == Editing.Gguf, Warm.IsChecked == true));
+            }
+            catch { MessageBox.Show("本次偏好未能保存，请检查本机应用数据目录。", "LocalScribe"); }
         };
+    }
+
+    private void LoadSettings()
+    {
+        try
+        {
+            if (LocalSettings.GetPreferences() is { } prefs)
+            {
+                foreach (ComboBoxItem item in LanguagePicker.Items)
+                    if (item.Tag as string == prefs.Language) LanguagePicker.SelectedItem = item;
+                if (prefs.Mode is >= 0 and <= 3) ModePicker.SelectedIndex = prefs.Mode;
+                if (prefs.Preset is >= 1 and <= 7) Preset.SelectedIndex = prefs.Preset - 1;
+                if (prefs.Preset == 7) Instruction.Clear();
+                if (Native.IsLocal(prefs.SpeechModel, ".bin"))
+                {
+                    model = prefs.SpeechModel;
+                    ModelLabel.Text = Path.GetFileName(model);
+                    StateLabel.Text = "准备就绪";
+                }
+                if (Native.IsLocal(prefs.EditorModel, ".gguf"))
+                {
+                    writer = prefs.EditorModel;
+                    WriterLabel.Text = Path.GetFileName(writer);
+                    if (prefs.UseLocalEditor) Engine.SelectedIndex = (int)Editing.Gguf;
+                }
+                Warm.IsChecked = prefs.KeepWarm;
+            }
+        }
+        catch { Message.Text = "无法读取偏好，已使用默认选择。"; }
+        try
+        {
+            if (LocalSettings.GetVocabulary() is { } saved)
+            {
+                Terms.Text = saved.Terms;
+                Rules.Text = saved.Rules;
+            }
+        }
+        catch { Message.Text = "无法读取已存词典和规则。"; }
+        ApplyWarm();
+    }
+
+    private void SaveVocabulary(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            LocalSettings.SaveVocabulary(new Vocabulary(Terms.Text, Rules.Text));
+            Message.Text = "已在本机保存当前词典、短语和应用规则。";
+        }
+        catch { Message.Text = "保存失败，请检查本机应用数据目录。"; }
+    }
+
+    private void DeleteVocabulary(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            LocalSettings.DeleteVocabulary();
+            Message.Text = "已删除本机副本。本次运行中的内容仍可使用，点击「清空本次内容」可清除。";
+        }
+        catch { Message.Text = "删除失败，请检查本机应用数据目录。"; }
+    }
+
+    private void ToggleWarm(object sender, RoutedEventArgs e) => ApplyWarm();
+
+    private void ApplyWarm()
+    {
+        // Only called at startup or with the preferences tab enabled (idle).
+        try { Native.SetWarm(Warm.IsChecked == true); }
+        catch
+        {
+            Warm.IsEnabled = false;
+            Message.Text = "无法设置内存偏好，请检查本地引擎版本。";
+        }
     }
 
     private nint HotKey(nint hwnd, int message, nint id, nint lparam, ref bool handled)
@@ -99,7 +183,6 @@ public partial class MainWindow : Window
         if (next == Stage.Ready)
         {
             timer.Stop();
-            automaticInstruction = "";
             target = null;
             cancelled = false;
         }
@@ -184,32 +267,22 @@ public partial class MainWindow : Window
     {
         ModePicker.IsEnabled = EngineChoice == Editing.None;
         Preset.IsEnabled = EngineChoice != Editing.None;
+        RetryButton.Content = EngineChoice == Editing.Hosted ? "重试并发送原文" : "用原文重试";
         Badge.Text = EngineChoice == Editing.Hosted ? "●  自托管 · 文字外发" : "●  本机处理";
         EngineHint.Text = EngineChoice switch
         {
-            Editing.Hosted => "停止后自动外发转写文字和指令至配置的服务。请确认服务可信，音频不外发。",
+            Editing.Hosted => "未命中短语时，自动外发转写文字和指令。音频留在本机。",
             Editing.Gguf when writer.Length == 0 => "请先选择本机 GGUF 模型。",
             Editing.Gguf => $"停止后自动用 {Path.GetFileName(writer)} 整理转录。自定义指令可在「本地写作」编辑。",
             _ => "只使用上方输出模式。选择编辑模型后将先转录原文，再按预设自动编辑。"
         };
     }
 
-    private bool PrepareEditing()
+    private async void Retry(object sender, RoutedEventArgs e)
     {
-        automaticInstruction = "";
-        if (EngineChoice == Editing.None) return true;
-        try
-        {
-            if (EngineChoice == Editing.Gguf && !Native.IsLocal(writer, ".gguf"))
-                throw new InvalidDataException("请先选择本机 GGUF 模型。");
-            if (EngineChoice == Editing.Hosted)
-                HostedWriter.Validate(Endpoint.Text.Trim(), HostedModel.Text.Trim());
-            if (Preset.SelectedIndex == 6 && string.IsNullOrWhiteSpace(Instruction.Text))
-                throw new InvalidDataException("请在「本地写作」填写自定义指令。");
-            automaticInstruction = Instruction.Text.Trim();
-            return true;
-        }
-        catch (Exception ex) { Fail(ex); return false; }
+        if (stage != Stage.Ready || original.Length == 0) return;
+        effectivePreset = Preset.SelectedIndex + 1;
+        await ProcessTranscript(original, retry: true);
     }
 
     private void Restore(object sender, RoutedEventArgs e)
@@ -232,11 +305,16 @@ public partial class MainWindow : Window
             Message.Text = "请先选择本地 Whisper .bin 模型。";
             return;
         }
-        if (!PrepareEditing()) return;
+        effectivePreset = Preset.SelectedIndex + 1;
+        bool route = global && RulesEnabled.IsChecked == true && EngineChoice != Editing.None;
+        bool deliver = global && Direct.IsChecked == true;
+        nint foreground = route || deliver ? Target.GetForegroundWindow() : 0;
+        if (route) effectivePreset = Target.ChoosePreset(foreground, Rules.Text, effectivePreset);
         holding = hold;
         SetStage(Stage.Listening, "正在录音", "只在本机转录。");
-        target = global && Direct.IsChecked == true ? Target.Capture() : null;
-        Message.Text = (EngineChoice == Editing.Hosted ? "停止后外发转录文字和指令。" : "")
+        target = deliver ? Target.Capture(foreground) : null;
+        Message.Text = (route ? $"本次预设 {effectivePreset}。" : "")
+            + (EngineChoice == Editing.Hosted ? "未命中短语时外发转录文字和指令。" : "")
             + (target == null ? "本次结果只在听写页显示。" : "停止后尝试写入原输入框。请保持焦点。");
         Clock.Text = "00:00";
         length = 0;
@@ -307,7 +385,7 @@ public partial class MainWindow : Window
         if (closed || recorder == null) return;
         recorder.Dispose();
         recorder = null;
-        string? transcript = null;
+        string transcript;
         try
         {
             if (cancelled || error != null || stage != Stage.Stopping)
@@ -320,33 +398,49 @@ public partial class MainWindow : Window
             int mode = EngineChoice == Editing.None ? ModePicker.SelectedIndex : 0;
             string terms = Terms.Text;
             transcript = await Task.Run(() => Native.Dictate(model, pcm, length, language, mode, terms));
-            Array.Clear(pcm);
-            pcm = [];
-            // Deliver any pending Cancel input before starting an outbound request.
+        }
+        catch (Exception ex) { Fail(ex); return; }
+        finally { Array.Clear(pcm); pcm = []; }
+        await ProcessTranscript(transcript, retry: false);
+    }
+
+    private async Task<string> Edit(string transcript)
+    {
+        if (EngineChoice == Editing.None) return transcript;
+        if (effectivePreset == 7 && string.IsNullOrWhiteSpace(Instruction.Text))
+            throw new InvalidDataException("请在「本地写作」填写自定义指令。");
+        string command = Native.Instruction(effectivePreset,
+            effectivePreset == 7 ? Instruction.Text.Trim() : transcript);
+        string value;
+        if (EngineChoice == Editing.Gguf)
+        {
+            SetStage(Stage.Thinking, "正在本机编辑", "使用本机 GGUF 模型处理本次转录。");
+            value = await Task.Run(() => Native.Rewrite(writer, transcript, command));
+        }
+        else if (EngineChoice == Editing.Hosted)
+        {
+            SetStage(Stage.Thinking, "正在自托管编辑", "自托管请求发出后，取消无法撤回文字。");
+            activeRequest = new CancellationTokenSource();
+            value = await HostedWriter.Run(Endpoint.Text.Trim(), HostedModel.Text.Trim(), Bearer.Password,
+                transcript, command, activeRequest.Token);
+        }
+        else throw new InvalidDataException("请选择编辑引擎。");
+        return effectivePreset == 6 ? Native.Simplify(value) : value;
+    }
+
+    private async Task ProcessTranscript(string transcript, bool retry)
+    {
+        SetStage(Stage.Thinking, "正在检查短语", "先在本机匹配完整短语。");
+        try
+        {
+            string? expansion = Native.Snippet(Terms.Text, transcript);
+            // Handle pending Cancel before any external request and before delivery.
             await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
             if (cancelled) { SetStage(Stage.Ready, "已取消", ""); return; }
-
-            if (EngineChoice != Editing.None)
-                automaticInstruction = Native.Instruction(Preset.SelectedIndex + 1,
-                    Preset.SelectedIndex == 6 ? automaticInstruction : transcript);
-            string result = transcript;
-            if (EngineChoice == Editing.Gguf)
-            {
-                SetStage(Stage.Thinking, "正在本机编辑", "使用本机 GGUF 模型处理本次转录。");
-                result = await Task.Run(() => Native.Rewrite(writer, transcript, automaticInstruction));
-            }
-            else if (EngineChoice == Editing.Hosted)
-            {
-                SetStage(Stage.Thinking, "正在自托管编辑", "已请求自托管服务，取消无法撤回已发送的文字。");
-                activeRequest = new CancellationTokenSource();
-                result = await HostedWriter.Run(Endpoint.Text.Trim(), HostedModel.Text.Trim(), Bearer.Password,
-                    transcript, automaticInstruction, activeRequest.Token);
-            }
-            if (EngineChoice != Editing.None)
-                await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
+            string result = expansion ?? await Edit(transcript);
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
             if (cancelled) { SetStage(Stage.Ready, "已取消", ""); return; }
-            if (EngineChoice != Editing.None && Preset.SelectedIndex == 5)
-                result = Native.Simplify(result);
+            string? review = Native.Review(transcript, result);
             Display(transcript, result);
             if (Keep.IsChecked == true)
             {
@@ -354,25 +448,26 @@ public partial class MainWindow : Window
                 if (recent.Count > 10) recent.RemoveAt(10);
                 History.Text = string.Join("\n\n─────────\n\n", recent);
             }
-            var sent = target?.Insert(result) == true;
-            SetStage(Stage.Ready, "转录完成", sent ? "已发送输入，请检查目标应用。"
-                : "请从听写页手动取用。目标不明、焦点变化或多行文本会阻止自动写入。");
+            if (review != null)
+            {
+                SetStage(Stage.Ready, "需要核对", $"请对照原文检查{review}。未自动写入。");
+                return;
+            }
+            bool sent = !retry && target?.Insert(result) == true;
+            SetStage(Stage.Ready, expansion != null ? "已在本机展开短语" : "处理完成",
+                sent ? "已发送输入，请检查目标应用。"
+                : retry ? "重试结果只在此显示。"
+                : "结果已留在听写页。未启用写入、目标不明、焦点变化或多行文本会阻止写入。");
         }
         catch (Exception ex)
         {
             if (cancelled) { SetStage(Stage.Ready, "已取消", ""); return; }
             Fail(ex);
-            if (transcript != null)
-            {
-                Display(transcript, transcript);
-                Message.Text += " 已保留本次转录，请手动检查。";
-            }
+            if (!retry) Display(transcript, transcript);
+            Message.Text += retry ? " 已保留上次草稿。" : " 原文已保留，可调整设置后重试。";
         }
         finally
         {
-            Array.Clear(pcm);
-            pcm = [];
-            automaticInstruction = "";
             activeRequest?.Dispose();
             activeRequest = null;
         }
@@ -380,8 +475,11 @@ public partial class MainWindow : Window
 
     private void Display(string source, string result)
     {
-        original = source;
-        RestoreButton.IsEnabled = true;
+        original = OriginalText.Text = source;
+        RestoreButton.IsEnabled = RetryButton.IsEnabled = source.Length != 0;
+        bool compare = source != result;
+        OriginalColumn.Width = compare ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        OriginalView.Visibility = compare ? Visibility.Visible : Visibility.Collapsed;
         Editor.Text = result;
         Tabs.SelectedIndex = 0;
     }
@@ -417,17 +515,17 @@ public partial class MainWindow : Window
     private void Clear(object sender, RoutedEventArgs e)
     {
         Forget(sender, e);
-        Editor.Clear();
-        original = automaticInstruction = "";
-        RestoreButton.IsEnabled = false;
+        Display("", "");
         Bearer.Clear();
         Endpoint.Clear();
         HostedModel.Clear();
         Engine.SelectedIndex = (int)Editing.None;
         Terms.Clear();
+        RulesEnabled.IsChecked = false;
+        Rules.Clear();
         Draft.Clear();
         Instruction.Clear();
         Clock.Text = "00:00";
-        Message.Text = "本次内容和自托管配置已清空。";
+        Message.Text = "本次内容和自托管配置已清空。已另存的词典和规则可在「偏好」中删除。";
     }
 }

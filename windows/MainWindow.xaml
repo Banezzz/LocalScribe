@@ -84,10 +84,10 @@
     </StackPanel>
     <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
       <TextBlock x:Name="Message" TextWrapping="Wrap" Foreground="{StaticResource Teal}"
-          Text="录音最长 2 分钟。关闭窗口将清空本次内容。" MinHeight="37" />
+          Text="录音最长 2 分钟。语言、预设和本机模型等选择会自动记住。" MinHeight="37" />
       <DockPanel>
         <Button x:Name="ClearButton" Content="清空本次内容" DockPanel.Dock="Right" Click="Clear" />
-        <TextBlock Text="本机不保存录音或文字。敏感内容请勿使用自托管或自动写入。"
+        <TextBlock Text="不保存听写记录。已另存的词典和规则可在「偏好」中删除。"
             Foreground="{StaticResource Muted}" VerticalAlignment="Center" TextWrapping="Wrap" />
       </DockPanel>
     </StackPanel>
@@ -95,12 +95,28 @@
       <TabItem Header="听写">
         <DockPanel>
           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-            <Button Content="恢复本次转录" x:Name="RestoreButton" DockPanel.Dock="Right" Click="Restore"
+            <Button x:Name="RetryButton" Content="用原文重试" IsEnabled="False" Click="Retry"
+                DockPanel.Dock="Right" Padding="10,4" Margin="6,0,0,0" />
+            <Button Content="恢复原文" x:Name="RestoreButton" DockPanel.Dock="Right" Click="Restore"
                 IsEnabled="False" Padding="10,4" />
-            <TextBlock Text="可直接修改结果，或选中文字切换到「本地写作」。"
+            <TextBlock x:Name="EditHint" Text="结果可直接编辑，也可选中后到「本地写作」改写。" TextWrapping="Wrap"
                 Foreground="{StaticResource Muted}" VerticalAlignment="Center" />
           </DockPanel>
-          <TextBox x:Name="Editor" AcceptsReturn="True" FontSize="18" AutomationProperties.Name="听写结果" />
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition x:Name="OriginalColumn" Width="0" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <DockPanel x:Name="OriginalView" Visibility="Collapsed" Margin="0,0,8,0">
+              <TextBlock DockPanel.Dock="Top" Text="转录原文" Margin="0,0,0,4" Foreground="{StaticResource Muted}" />
+              <TextBox x:Name="OriginalText" IsReadOnly="True" AcceptsReturn="True"
+                  FontSize="16" AutomationProperties.Name="转录原文" />
+            </DockPanel>
+            <DockPanel Grid.Column="1">
+              <TextBlock DockPanel.Dock="Top" Text="可编辑结果" Margin="0,0,0,4" Foreground="{StaticResource Muted}" />
+              <TextBox x:Name="Editor" AcceptsReturn="True" FontSize="16" AutomationProperties.Name="听写结果" />
+            </DockPanel>
+          </Grid>
         </DockPanel>
       </TabItem>
       <TabItem Header="模型中心">
@@ -121,7 +137,7 @@
       </TabItem>
       <TabItem Header="个人词典">
         <DockPanel>
-          <TextBlock DockPanel.Dock="Top" Margin="0,0,0,8" Text="每行一个专业词，或输入替换规则，例如「本地听鞋=&gt;本地听写」。仅本次有效。" TextWrapping="Wrap" />
+          <TextBlock DockPanel.Dock="Top" Margin="0,0,0,8" Text="可在「偏好」中另存。每行写一个词、纠错规则「听鞋=&gt;听写」或整句短语「::问候=&gt;你好，\n收到」。短语里用 \n 换行，命中时仅在本机展开。" TextWrapping="Wrap" />
           <TextBox x:Name="Terms" AcceptsReturn="True" AutomationProperties.Name="词典" />
         </DockPanel>
       </TabItem>
@@ -145,7 +161,7 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel>
             <TextBlock TextWrapping="Wrap" Margin="0,0,0,8" Foreground="#914117"
-                Text="仅当编辑引擎选为「自托管」时，录音停止后将转写文字和预设指令发送给指定服务。音频留在本机。服务端可能留存文字。取消不能撤回已发送的内容。" />
+                Text="选为「自托管」后，听写和重试会发送未命中短语的转录文字和预设指令。音频留在本机。服务端可能留存文字，取消不能撤回。" />
             <TextBlock Text="服务地址（HTTPS，或本机 HTTP）" />
             <TextBox x:Name="Endpoint" MaxLength="2048" Margin="0,4,0,8" AutomationProperties.Name="服务地址"
                 ToolTip="https://hostname/v1/chat/completions" />
@@ -165,6 +181,29 @@
                 <PasswordBox x:Name="Bearer" MaxLength="4096" Padding="9,7" Margin="0,4,0,0" AutomationProperties.Name="Bearer 密钥" />
               </StackPanel>
             </Grid>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="偏好">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="0,0,8,0">
+            <CheckBox x:Name="Warm" IsChecked="True" Click="ToggleWarm" Margin="0,0,0,12"
+                Content="保留模型权重，加快下次听写（占用更多内存）" />
+            <CheckBox x:Name="RulesEnabled" Content="快捷键听写时，按前台应用选择预设（仅本次运行）" />
+            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,6,0,6"
+                Text="每行写一个进程名（不带 .exe）和预设编号，如 OUTLOOK=&gt;3 或 Teams=&gt;2。只在本机匹配，未匹配时用当前预设，不改变编辑引擎。" />
+            <TextBlock TextWrapping="Wrap" Margin="0,0,0,6"
+                Text="1 自然整理　2 精简　3 工作邮件　4 行动清单　5 译英　6 译简中　7 自定义" />
+            <TextBox x:Name="Rules" AcceptsReturn="True" Height="82" AutomationProperties.Name="按进程名选择预设"
+                ToolTip="OUTLOOK=&gt;3&#10;Teams=&gt;2" />
+            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,10,0,8"
+                Text="点击保存才会将词典、短语和以上规则以明文存入 %LOCALAPPDATA%&#92;LocalScribe。下次启动自动载入，按应用切换仍需手动开启。修改后请再次保存。" />
+            <WrapPanel>
+              <Button Content="保存词典和规则" Click="SaveVocabulary" Margin="0,0,8,0" />
+              <Button Content="删除已存副本" Click="DeleteVocabulary" />
+            </WrapPanel>
+            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,10,0,0"
+                Text="退出时自动记住语言、输出模式、预设编号、本机模型和内存偏好。自定义指令、自托管配置、凭据和自动写入授权仅本次有效。" />
           </StackPanel>
         </ScrollViewer>
       </TabItem>
