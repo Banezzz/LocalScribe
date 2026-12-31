@@ -151,6 +151,21 @@ public partial class MainWindow : Window
         Message.Text = "已更新规则。开启按应用选择后生效，点击保存可供下次使用。";
     }
 
+    private void AddTerms(object sender, RoutedEventArgs e)
+    {
+        using var stream = typeof(MainWindow).Assembly.GetManifestResourceStream("LocalScribe.Professional");
+        if (stream == null) { Message.Text = "无法载入术语表。"; return; }
+        using var reader = new StreamReader(stream);
+        var existing = Terms.Text.Split('\n', StringSplitOptions.TrimEntries).ToHashSet();
+        var extra = reader.ReadToEnd().Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Where(s => !existing.Contains(s)).ToList();
+        if (extra.Count == 0) { Message.Text = "术语已在词典中。"; return; }
+        var update = string.Join(Environment.NewLine, extra.Prepend(Terms.Text).Where(s => s.Length > 0));
+        if (System.Text.Encoding.UTF8.GetByteCount(update) > 32768) { Message.Text = "词典空间不足。"; return; }
+        Terms.Text = update;
+        Message.Text = $"已加入 {extra.Count} 条，可在偏好中保存到本机。";
+    }
+
     private void SaveVocabulary(object sender, RoutedEventArgs e)
     {
         try
@@ -295,7 +310,6 @@ public partial class MainWindow : Window
 
     private void UpdateEngine()
     {
-        ModePicker.IsEnabled = EngineChoice == Editing.None;
         Preset.IsEnabled = EngineChoice != Editing.None;
         RetryButton.Content = EngineChoice == Editing.Hosted ? "重试并发送原文" : "用原文重试";
         Badge.Text = EngineChoice == Editing.Hosted ? "●  自托管 · 文字外发" : "●  本机处理";
@@ -304,7 +318,7 @@ public partial class MainWindow : Window
             Editing.Hosted => "未命中短语时，自动外发转写文字、指令和风格。音频留在本机。",
             Editing.Gguf when writer.Length == 0 => "请先选择本机 GGUF 模型。",
             Editing.Gguf => $"停止后自动用 {Path.GetFileName(writer)} 整理转录。自定义指令可在「本地写作」编辑。",
-            _ => "只使用上方输出模式。选择编辑模型后将先转录原文，再按预设自动编辑。"
+            _ => "只使用上方输出模式。选择编辑模型后将先使用所选输出模式转录，再按预设自动编辑。"
         };
     }
 
@@ -353,7 +367,7 @@ public partial class MainWindow : Window
         try
         {
             string language = (string)((ComboBoxItem)LanguagePicker.SelectedItem).Tag;
-            var session = new Recording(model, language, EngineChoice == Editing.None ? ModePicker.SelectedIndex : 0,
+            var session = new Recording(model, language, ModePicker.SelectedIndex,
                 Terms.Text, Gpu.IsChecked == true);
             recording = session;
             recorder = new WaveInEvent { WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 50 };

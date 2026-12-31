@@ -461,6 +461,20 @@ struct Workspace: View {
             Text("每行一个词，或用 Git Hub=>GitHub 纠正写法。原文模式跳过纠正。")
             Text("整句命中短语时直接展开，跳过改写和联网。用 \\n 换行。")
             Text("::周报=>本周进展\\n下周计划").font(.system(.caption, design: .monospaced))
+            Button("添加开发与金融术语") {
+                guard let url = Bundle.main.url(forResource: "professional", withExtension: "txt"),
+                      let txt = try? String(contentsOf: url, encoding: .utf8) else {
+                    studio.rulesMessage = "未找到内置术语表"
+                    return
+                }
+                let existing = Set(studio.recipe.dictionary.split(whereSeparator: \.isNewline))
+                let incoming = txt.split(whereSeparator: \.isNewline).filter { !existing.contains($0) }
+                if incoming.isEmpty { studio.rulesMessage = "术语已在词典中"; return }
+                let updated = [studio.recipe.dictionary, incoming.joined(separator: "\n")]
+                    .filter { !$0.isEmpty }.joined(separator: "\n")
+                guard updated.utf8.count <= 32768 else { studio.rulesMessage = "词典空间不足"; return }
+                studio.recipe.dictionary = updated
+            }.buttonStyle(.bordered)
             TextEditor(text: $studio.recipe.dictionary).font(.body).frame(minHeight: 92)
                 .autocorrectionDisabled().padding(6).background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
             Toggle("从手动修改的听写草稿学习纠错", isOn: $studio.learn).toggleStyle(.switch)

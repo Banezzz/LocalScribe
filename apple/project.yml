@@ -26,6 +26,8 @@ targets:
         buildPhase: resources
       - path: ../models/catalog.json
         buildPhase: resources
+      - path: ../models/professional.txt
+        buildPhase: resources
       - path: ../licenses
         type: folder
         buildPhase: resources

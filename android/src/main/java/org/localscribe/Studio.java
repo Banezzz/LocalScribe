@@ -128,6 +128,28 @@ public final class Studio extends Activity implements Session.Display {
         mode = picker(config, MODES, session.prefs.getInt("mode", 1));
         config.title("词典和短语默认保存在本机。整句匹配的短语直接展开，不交给改写模型。", 14);
         terms = config.field("每行一词，或 错写=>正确\n::问候=>您好！\\n很高兴见到您。", 3);
+        config.button(config.row(), "添加开发与金融术语", false, () -> {
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(getAssets().open("professional.txt"), UTF_8))) {
+                String current = terms.getText().toString();
+                java.util.Set<String> known = new java.util.HashSet<>(java.util.Arrays.asList(current.split("\\r?\\n")));
+                StringBuilder update = new StringBuilder(current);
+                String term;
+                while ((term = reader.readLine()) != null) {
+                    if (term.trim().isEmpty() || !known.add(term)) continue;
+                    if (update.length() > 0) update.append('\n');
+                    update.append(term);
+                }
+                if (update.toString().getBytes(UTF_8).length > 32768) {
+                    Toast.makeText(this, "词典空间不足", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                terms.setText(update.toString());
+                Toast.makeText(this, "请确认并保存词典后使用", Toast.LENGTH_SHORT).show();
+            } catch (java.io.IOException e) {
+                Toast.makeText(this, "无法载入术语表", Toast.LENGTH_SHORT).show();
+            }
+        });
         terms.setText(session.prefs.getString("terms", ""));
         preference = config.field("改写风格，例如保留技术名词、使用短句", 2);
         preference.setText(session.prefs.getString("style", ""));

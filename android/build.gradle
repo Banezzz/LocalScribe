@@ -70,6 +70,7 @@ android {
 def catalogDir = layout.buildDirectory.dir('generated/modelCatalog')
 def stageCatalog = tasks.register('stageModelCatalog', Sync) {
     from file('../models/catalog.json')
+    from file('../models/professional.txt')
     from file('../LICENSE')
     from('../licenses') { into 'licenses' }
     into catalogDir

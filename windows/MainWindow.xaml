@@ -155,6 +155,7 @@
             <CheckBox Content="学习我对听写结果的修改（仅本次运行）" x:Name="Learn" Click="ToggleLearning"
                 VerticalAlignment="Center" />
           </DockPanel>
+          <Button DockPanel.Dock="Top" Content="添加开发与金融术语" Click="AddTerms" HorizontalAlignment="Left" Margin="0,0,0,8" />
           <TextBox x:Name="Terms" AcceptsReturn="True" AutomationProperties.Name="词典" />
         </DockPanel>
       </TabItem>
