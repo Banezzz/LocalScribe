@@ -1,0 +1,164 @@
+<Window x:Class="LocalScribe.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="LocalScribe" Width="800" Height="780" MinWidth="715" MinHeight="690"
+    FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" WindowStartupLocation="CenterScreen"
+    Foreground="{StaticResource Ink}" Background="#F4F7F6">
+  <DockPanel Margin="24,18">
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+      <Border DockPanel.Dock="Right" Background="#DCEFEA" CornerRadius="14" Padding="12,5"
+          VerticalAlignment="Center">
+        <TextBlock x:Name="Badge" Text="●  本机处理" Foreground="{StaticResource Teal}" />
+      </Border>
+      <TextBlock Text="LocalScribe" FontSize="24" FontWeight="SemiBold" />
+    </DockPanel>
+    <Border DockPanel.Dock="Top" Background="#153538" CornerRadius="12" Padding="19">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <StackPanel>
+          <TextBlock x:Name="StateLabel" Foreground="White" Text="选择本地模型开始听写" FontSize="17" />
+          <ProgressBar x:Name="Meter" Height="5" Margin="0,10,26,0" Maximum="1"
+              Background="#38585C" Foreground="#7FE3C0" BorderThickness="0" AutomationProperties.Name="录音电平" />
+        </StackPanel>
+        <TextBlock x:Name="Clock" Grid.Column="1" Text="00:00" FontFamily="Consolas" Foreground="White"
+            FontSize="22" VerticalAlignment="Center" Margin="0,0,22,0" />
+        <StackPanel Orientation="Horizontal" Grid.Column="2" VerticalAlignment="Center">
+          <Button x:Name="RecordButton" Click="Toggle" Content="开始录音" Background="#87E4C0" MinWidth="103" />
+          <Button x:Name="CancelButton" Click="Cancel" Content="取消" Margin="8,0,0,0" IsEnabled="False" />
+        </StackPanel>
+      </Grid>
+    </Border>
+    <StackPanel DockPanel.Dock="Top" x:Name="Setup" Margin="0,14,0,14">
+      <DockPanel>
+        <Button Content="选择 Whisper 模型" DockPanel.Dock="Right" Click="ChooseWhisper" />
+        <TextBlock x:Name="ModelLabel" Text="未选择语音模型   ·   GGML .bin" TextTrimming="CharacterEllipsis"
+            VerticalAlignment="Center" Margin="0,0,12,0" />
+      </DockPanel>
+      <WrapPanel Margin="0,10,0,12">
+        <TextBlock Text="语言" VerticalAlignment="Center" />
+        <ComboBox x:Name="LanguagePicker" SelectedIndex="0" AutomationProperties.Name="识别语言">
+          <ComboBoxItem Tag="auto">自动识别</ComboBoxItem>
+          <ComboBoxItem Tag="zh">中文</ComboBoxItem>
+          <ComboBoxItem Tag="en">英语</ComboBoxItem>
+          <ComboBoxItem Tag="ja">日语</ComboBoxItem>
+          <ComboBoxItem Tag="ko">韩语</ComboBoxItem>
+          <ComboBoxItem Tag="fr">法语</ComboBoxItem>
+          <ComboBoxItem Tag="de">德语</ComboBoxItem>
+          <ComboBoxItem Tag="es">西班牙语</ComboBoxItem>
+        </ComboBox>
+        <TextBlock Text="输出" VerticalAlignment="Center" />
+        <ComboBox x:Name="ModePicker" SelectedIndex="1" AutomationProperties.Name="输出模式">
+          <ComboBoxItem>保留原文</ComboBoxItem>
+          <ComboBoxItem>智能清理</ComboBoxItem>
+          <ComboBoxItem>整理为列表</ComboBoxItem>
+          <ComboBoxItem>译成英语</ComboBoxItem>
+        </ComboBox>
+        <CheckBox x:Name="Direct" VerticalAlignment="Center" Content="快捷键听写后写入原输入框" />
+      </WrapPanel>
+      <WrapPanel Margin="0,0,0,10">
+        <TextBlock Text="编辑" VerticalAlignment="Center" />
+        <ComboBox x:Name="Engine" SelectedIndex="0" AutomationProperties.Name="编辑引擎">
+          <ComboBoxItem>仅转录</ComboBoxItem>
+          <ComboBoxItem>本机 GGUF</ComboBoxItem>
+          <ComboBoxItem>自托管</ComboBoxItem>
+        </ComboBox>
+        <TextBlock Text="预设" VerticalAlignment="Center" />
+        <ComboBox x:Name="Preset" SelectedIndex="0" AutomationProperties.Name="自动编辑预设">
+          <ComboBoxItem>自然整理</ComboBoxItem>
+          <ComboBoxItem>精简</ComboBoxItem>
+          <ComboBoxItem>工作邮件</ComboBoxItem>
+          <ComboBoxItem>行动清单</ComboBoxItem>
+          <ComboBoxItem>翻译成英文</ComboBoxItem>
+          <ComboBoxItem>翻译成简体中文</ComboBoxItem>
+          <ComboBoxItem>自定义指令</ComboBoxItem>
+        </ComboBox>
+        <Button Content="选择 GGUF" Click="ChooseWriter" Padding="10,5" Margin="0,0,8,0" />
+        <Button Content="配置自托管" Click="ConfigureHosted" Padding="10,5" />
+      </WrapPanel>
+      <TextBlock x:Name="EngineHint" TextWrapping="Wrap" Foreground="{StaticResource Teal}" Margin="0,0,0,6" />
+      <TextBlock x:Name="KeysLabel" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+    </StackPanel>
+    <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+      <TextBlock x:Name="Message" TextWrapping="Wrap" Foreground="{StaticResource Teal}"
+          Text="录音最长 2 分钟。关闭窗口将清空本次内容。" MinHeight="37" />
+      <DockPanel>
+        <Button x:Name="ClearButton" Content="清空本次内容" DockPanel.Dock="Right" Click="Clear" />
+        <TextBlock Text="本机不保存录音或文字。敏感内容请勿使用自托管或自动写入。"
+            Foreground="{StaticResource Muted}" VerticalAlignment="Center" TextWrapping="Wrap" />
+      </DockPanel>
+    </StackPanel>
+    <TabControl x:Name="Tabs" BorderBrush="#CDDAD9" Padding="12">
+      <TabItem Header="听写">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Button Content="恢复本次转录" x:Name="RestoreButton" DockPanel.Dock="Right" Click="Restore"
+                IsEnabled="False" Padding="10,4" />
+            <TextBlock Text="可直接修改结果，或选中文字切换到「本地写作」。"
+                Foreground="{StaticResource Muted}" VerticalAlignment="Center" />
+          </DockPanel>
+          <TextBox x:Name="Editor" AcceptsReturn="True" FontSize="18" AutomationProperties.Name="听写结果" />
+        </DockPanel>
+      </TabItem>
+      <TabItem Header="个人词典">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Margin="0,0,0,8" Text="每行一个专业词，或输入替换规则，例如「本地听鞋=&gt;本地听写」。仅本次有效。" TextWrapping="Wrap" />
+          <TextBox x:Name="Terms" AcceptsReturn="True" AutomationProperties.Name="词典" />
+        </DockPanel>
+      </TabItem>
+      <TabItem Header="本地写作" x:Name="WriterTab">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,0,0,8"
+              Text="下方指令用于「自定义指令」预设。手动生成草稿只使用本机模型，不会自动写入。" />
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Button Content="选择 GGUF 模型" Click="ChooseWriter" DockPanel.Dock="Right" />
+            <TextBlock x:Name="WriterLabel" VerticalAlignment="Center" Text="对选中文字或整篇听写进行改写、翻译或提问"
+                TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+          </DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Button Content="生成草稿" DockPanel.Dock="Right" Click="Rewrite" Margin="8,0,0,0" />
+            <TextBox x:Name="Instruction" Text="保留原意，改写为简洁自然的中文。" MaxHeight="70" AutomationProperties.Name="写作指令" />
+          </DockPanel>
+          <TextBox x:Name="Draft" AcceptsReturn="True" AutomationProperties.Name="草稿" />
+        </DockPanel>
+      </TabItem>
+      <TabItem Header="自托管" x:Name="HostedTab">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel>
+            <TextBlock TextWrapping="Wrap" Margin="0,0,0,8" Foreground="#914117"
+                Text="仅当编辑引擎选为「自托管」时，录音停止后将转写文字和预设指令发送给指定服务。音频留在本机。服务端可能留存文字。取消不能撤回已发送的内容。" />
+            <TextBlock Text="服务地址（HTTPS，或本机 HTTP）" />
+            <TextBox x:Name="Endpoint" MaxLength="2048" Margin="0,4,0,8" AutomationProperties.Name="服务地址"
+                ToolTip="https://hostname/v1/chat/completions" />
+            <TextBlock Text="地址须以 /v1/chat/completions 结尾，不含查询参数。更改地址会清除密钥。"
+                Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,8" />
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <StackPanel Margin="0,0,8,0">
+                <TextBlock Text="模型名" />
+                <TextBox x:Name="HostedModel" MaxLength="256" Margin="0,4,0,0" AutomationProperties.Name="自托管模型名" />
+              </StackPanel>
+              <StackPanel Grid.Column="1">
+                <TextBlock Text="Bearer 密钥（可选，仅本次使用）" />
+                <PasswordBox x:Name="Bearer" MaxLength="4096" Padding="9,7" Margin="0,4,0,0" AutomationProperties.Name="Bearer 密钥" />
+              </StackPanel>
+            </Grid>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="本次记录">
+        <DockPanel>
+          <CheckBox DockPanel.Dock="Top" x:Name="Keep" Margin="0,0,0,10" Unchecked="Forget"
+              Content="在内存保留最近 10 次听写，取消勾选即清除" />
+          <TextBox x:Name="History" IsReadOnly="True" AcceptsReturn="True" AutomationProperties.Name="本次听写记录" />
+        </DockPanel>
+      </TabItem>
+    </TabControl>
+  </DockPanel>
+</Window>

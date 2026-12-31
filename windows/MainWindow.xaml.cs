@@ -1,0 +1,371 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using NAudio.Wave;
+
+namespace LocalScribe;
+
+public partial class MainWindow : Window
+{
+    private enum Stage { Ready, Listening, Stopping, Thinking }
+    private enum Editing { None, Gguf, Hosted }
+    private Editing EngineChoice => (Editing)Engine.SelectedIndex;
+    private Stage stage;
+    private string original = "", automaticInstruction = "";
+    private CancellationTokenSource? activeRequest;
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(60) };
+    private readonly Stopwatch time = new();
+    private readonly List<string> recent = new();
+    private string model = "", writer = "";
+    private Target? target;
+    private nint handle;
+    private bool toggleKey, holdKey, cancelKey, holding, cancelled, closed;
+    private WaveInEvent? recorder;
+    private float[] pcm = [];
+    private int length;
+    private volatile float level;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        timer.Tick += Tick;
+        Engine.SelectionChanged += (_, _) => UpdateEngine();
+        Preset.SelectionChanged += (_, _) =>
+        {
+            if (Preset.SelectedIndex == 6) WriterTab.IsSelected = true;
+            UpdateEngine();
+        };
+        Endpoint.TextChanged += (_, _) => Bearer.Clear();
+        UpdateEngine();
+        SourceInitialized += (_, _) =>
+        {
+            handle = new WindowInteropHelper(this).Handle;
+            HwndSource.FromHwnd(handle)?.AddHook(HotKey);
+            const uint modifiers = 0x4006; // Control + Shift, no repeats
+            toggleKey = Target.RegisterHotKey(handle, 1, modifiers, 0x77);
+            holdKey = Target.RegisterHotKey(handle, 2, modifiers, 0x78);
+            cancelKey = Target.RegisterHotKey(handle, 3, modifiers, 0x76);
+            KeysLabel.Text = "全局 Ctrl + Shift  ·  F8 " + (toggleKey ? "按一次开始，再按停止" : "不可用")
+                + "  ·  F9 " + (holdKey ? "按住说话" : "不可用") + "  ·  F7 " + (cancelKey ? "取消" : "不可用");
+        };
+        Closed += (_, _) =>
+        {
+            closed = cancelled = true;
+            activeRequest?.Cancel();
+            Bearer.Clear();
+            timer.Stop();
+            if (toggleKey) Target.UnregisterHotKey(handle, 1);
+            if (holdKey) Target.UnregisterHotKey(handle, 2);
+            if (cancelKey) Target.UnregisterHotKey(handle, 3);
+            recorder?.Dispose();
+        };
+    }
+
+    private nint HotKey(nint hwnd, int message, nint id, nint lparam, ref bool handled)
+    {
+        if (message != 0x0312 || !IsEnabled || closed) return 0;
+        handled = true;
+        if (id == 3) Discard();
+        else if (stage == Stage.Ready) Start(true, id == 2);
+        else if (id == 1) Stop();
+        return 0;
+    }
+
+    private void SetStage(Stage next, string title, string note)
+    {
+        stage = next;
+        StateLabel.Text = title;
+        Message.Text = note;
+        Setup.IsEnabled = Tabs.IsEnabled = ClearButton.IsEnabled = next == Stage.Ready;
+        RecordButton.IsEnabled = next is Stage.Ready or Stage.Listening;
+        RecordButton.Content = next == Stage.Listening ? "结束录音" : "开始录音";
+        CancelButton.IsEnabled = next != Stage.Ready && !cancelled;
+        if (next != Stage.Listening) Meter.Value = 0;
+        if (next == Stage.Ready)
+        {
+            timer.Stop();
+            automaticInstruction = "";
+            target = null;
+            cancelled = false;
+        }
+    }
+
+    private string? Pick(string extension, TextBlock label)
+    {
+        var dialog = new OpenFileDialog { Filter = $"本地模型|*{extension}", AddToRecent = false };
+        if (dialog.ShowDialog(this) != true) return null;
+        if (!Native.IsLocal(dialog.FileName, extension))
+        {
+            Message.Text = "请使用本机固定磁盘中的普通模型文件，避开云盘和链接。";
+            return null;
+        }
+        label.Text = Path.GetFileName(dialog.FileName);
+        return dialog.FileName;
+    }
+
+    private void ChooseWhisper(object sender, RoutedEventArgs e)
+    {
+        model = Pick(".bin", ModelLabel) ?? model;
+        if (model.Length > 0) StateLabel.Text = "准备就绪";
+    }
+
+    private void ChooseWriter(object sender, RoutedEventArgs e)
+    {
+        if (Pick(".gguf", WriterLabel) is not string path) return;
+        writer = path;
+        Engine.SelectedIndex = (int)Editing.Gguf;
+        UpdateEngine();
+    }
+
+    private void ConfigureHosted(object sender, RoutedEventArgs e) => HostedTab.IsSelected = true;
+
+    private void UpdateEngine()
+    {
+        ModePicker.IsEnabled = EngineChoice == Editing.None;
+        Preset.IsEnabled = EngineChoice != Editing.None;
+        Badge.Text = EngineChoice == Editing.Hosted ? "●  自托管 · 文字外发" : "●  本机处理";
+        EngineHint.Text = EngineChoice switch
+        {
+            Editing.Hosted => "停止后自动外发转写文字和指令至配置的服务。请确认服务可信，音频不外发。",
+            Editing.Gguf when writer.Length == 0 => "请先选择本机 GGUF 模型。",
+            Editing.Gguf => $"停止后自动用 {Path.GetFileName(writer)} 整理转录。自定义指令可在「本地写作」编辑。",
+            _ => "只使用上方输出模式。选择编辑模型后将先转录原文，再按预设自动编辑。"
+        };
+    }
+
+    private bool PrepareEditing()
+    {
+        automaticInstruction = "";
+        if (EngineChoice == Editing.None) return true;
+        try
+        {
+            if (EngineChoice == Editing.Gguf && !Native.IsLocal(writer, ".gguf"))
+                throw new InvalidDataException("请先选择本机 GGUF 模型。");
+            if (EngineChoice == Editing.Hosted)
+                HostedWriter.Validate(Endpoint.Text.Trim(), HostedModel.Text.Trim());
+            if (Preset.SelectedIndex == 6 && string.IsNullOrWhiteSpace(Instruction.Text))
+                throw new InvalidDataException("请在「本地写作」填写自定义指令。");
+            automaticInstruction = Native.Instruction(Preset.SelectedIndex + 1, Instruction.Text.Trim());
+            return true;
+        }
+        catch (Exception ex) { Fail(ex); return false; }
+    }
+
+    private void Restore(object sender, RoutedEventArgs e)
+    {
+        Editor.Text = original;
+        Message.Text = "已恢复本次转录。";
+    }
+
+    private void Toggle(object sender, RoutedEventArgs e)
+    {
+        if (stage == Stage.Ready) Start(false, false);
+        else Stop();
+    }
+
+    private void Start(bool global, bool hold)
+    {
+        if (stage != Stage.Ready) return;
+        if (!Native.IsLocal(model, ".bin"))
+        {
+            Message.Text = "请先选择本地 Whisper .bin 模型。";
+            return;
+        }
+        if (!PrepareEditing()) return;
+        holding = hold;
+        SetStage(Stage.Listening, "正在录音", "只在本机转录。");
+        target = global && Direct.IsChecked == true ? Target.Capture() : null;
+        Message.Text = (EngineChoice == Editing.Hosted ? "停止后外发转录文字和指令。" : "")
+            + (target == null ? "本次结果只在听写页显示。" : "停止后尝试写入原输入框。请保持焦点。");
+        Clock.Text = "00:00";
+        length = 0;
+        level = 0;
+        pcm = new float[16000 * 120];
+        try
+        {
+            recorder = new WaveInEvent { WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 50 };
+            recorder.DataAvailable += Samples;
+            recorder.RecordingStopped += (_, e) => Dispatcher.InvokeAsync(() => Finished(e.Exception));
+            recorder.StartRecording();
+            time.Restart();
+            timer.Start();
+        }
+        catch
+        {
+            recorder?.Dispose();
+            recorder = null;
+            pcm = [];
+            SetStage(Stage.Ready, "无法录音", "请检查默认麦克风和 Windows 隐私设置。");
+        }
+    }
+
+    private void Samples(object? sender, WaveInEventArgs e)
+    {
+        float peak = 0;
+        for (int i = 0; i + 1 < e.BytesRecorded && length < pcm.Length; i += 2)
+        {
+            float sample = BitConverter.ToInt16(e.Buffer, i) / 32768f;
+            peak = Math.Max(peak, Math.Abs(sample));
+            pcm[length++] = sample;
+        }
+        level = peak;
+        if (length == pcm.Length) Dispatcher.InvokeAsync(Stop);
+    }
+
+    private void Tick(object? sender, EventArgs e)
+    {
+        if (target != null && !target.StillActive()) target = null;
+        if (stage != Stage.Listening) return;
+        Meter.Value = Math.Min(1, level * 3);
+        Clock.Text = time.Elapsed.ToString(@"mm\:ss");
+        if (time.Elapsed.TotalSeconds >= 120 || (holding && Target.GetAsyncKeyState(0x78) >= 0)) Stop();
+    }
+
+    private void Stop()
+    {
+        if (stage != Stage.Listening) return;
+        SetStage(Stage.Stopping, "正在结束录音", "");
+        recorder?.StopRecording();
+    }
+
+    private void Cancel(object sender, RoutedEventArgs e) => Discard();
+
+    private void Discard()
+    {
+        if (stage == Stage.Ready) return;
+        cancelled = true;
+        activeRequest?.Cancel();
+        target = null;
+        Stop();
+        CancelButton.IsEnabled = false;
+        Message.Text = "本次结果将丢弃。正在等待本机任务完成。";
+    }
+
+    private async void Finished(Exception? error)
+    {
+        if (closed || recorder == null) return;
+        recorder.Dispose();
+        recorder = null;
+        string? transcript = null;
+        try
+        {
+            if (cancelled || error != null || stage != Stage.Stopping)
+            {
+                SetStage(Stage.Ready, cancelled ? "已取消" : "录音中断", "录音已丢弃。");
+                return;
+            }
+            SetStage(Stage.Thinking, "正在本机转录", "请稍候…");
+            string language = (string)((ComboBoxItem)LanguagePicker.SelectedItem).Tag;
+            int mode = EngineChoice == Editing.None ? ModePicker.SelectedIndex : 0;
+            string terms = Terms.Text;
+            transcript = await Task.Run(() => Native.Dictate(model, pcm, length, language, mode, terms));
+            Array.Clear(pcm);
+            pcm = [];
+            // Deliver any pending Cancel input before starting an outbound request.
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
+            if (cancelled) { SetStage(Stage.Ready, "已取消", ""); return; }
+
+            string result = transcript;
+            if (EngineChoice == Editing.Gguf)
+            {
+                SetStage(Stage.Thinking, "正在本机编辑", "使用本机 GGUF 模型处理本次转录。");
+                result = await Task.Run(() => Native.Rewrite(writer, transcript, automaticInstruction));
+            }
+            else if (EngineChoice == Editing.Hosted)
+            {
+                SetStage(Stage.Thinking, "正在自托管编辑", "已请求自托管服务，取消无法撤回已发送的文字。");
+                activeRequest = new CancellationTokenSource();
+                result = await HostedWriter.Run(Endpoint.Text.Trim(), HostedModel.Text.Trim(), Bearer.Password,
+                    transcript, automaticInstruction, activeRequest.Token);
+            }
+            if (EngineChoice != Editing.None)
+                await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
+            if (cancelled) { SetStage(Stage.Ready, "已取消", ""); return; }
+            Display(transcript, result);
+            if (Keep.IsChecked == true)
+            {
+                recent.Insert(0, result);
+                if (recent.Count > 10) recent.RemoveAt(10);
+                History.Text = string.Join("\n\n─────────\n\n", recent);
+            }
+            var sent = target?.Insert(result) == true;
+            SetStage(Stage.Ready, "转录完成", sent ? "已发送输入，请检查目标应用。"
+                : "请从听写页手动取用。目标不明、焦点变化或多行文本会阻止自动写入。");
+        }
+        catch (Exception ex)
+        {
+            if (cancelled) { SetStage(Stage.Ready, "已取消", ""); return; }
+            Fail(ex);
+            if (transcript != null)
+            {
+                Display(transcript, transcript);
+                Message.Text += " 已保留本次转录，请手动检查。";
+            }
+        }
+        finally
+        {
+            Array.Clear(pcm);
+            pcm = [];
+            automaticInstruction = "";
+            activeRequest?.Dispose();
+            activeRequest = null;
+        }
+    }
+
+    private void Display(string source, string result)
+    {
+        original = source;
+        RestoreButton.IsEnabled = true;
+        Editor.Text = result;
+        Tabs.SelectedIndex = 0;
+    }
+
+    private async void Rewrite(object sender, RoutedEventArgs e)
+    {
+        var input = Editor.SelectionLength > 0 ? Editor.SelectedText : Editor.Text;
+        var command = Instruction.Text;
+        if (string.IsNullOrWhiteSpace(input) || string.IsNullOrWhiteSpace(command) || writer.Length == 0)
+        {
+            Message.Text = "请先选择写作模型、填写指令，并在听写页提供文字。";
+            return;
+        }
+        SetStage(Stage.Thinking, "正在本机写作", "草稿仅供预览，不会自动写入。");
+        try
+        {
+            var result = await Task.Run(() => Native.Rewrite(writer, input, command));
+            if (!cancelled) Draft.Text = result;
+            SetStage(Stage.Ready, cancelled ? "已取消" : "草稿已生成", "请检查后使用。");
+        }
+        catch (Exception ex) { Fail(ex); }
+    }
+
+    private void Fail(Exception ex) => SetStage(Stage.Ready, "无法完成",
+        ex is InvalidDataException ? ex.Message : "请检查本地引擎 localscribe.dll、运行库及模型文件。");
+
+    private void Forget(object sender, RoutedEventArgs e)
+    {
+        recent.Clear();
+        History?.Clear();
+    }
+
+    private void Clear(object sender, RoutedEventArgs e)
+    {
+        Forget(sender, e);
+        Editor.Clear();
+        original = automaticInstruction = "";
+        RestoreButton.IsEnabled = false;
+        Bearer.Clear();
+        Endpoint.Clear();
+        HostedModel.Clear();
+        Engine.SelectedIndex = (int)Editing.None;
+        Terms.Clear();
+        Draft.Clear();
+        Instruction.Clear();
+        Clock.Text = "00:00";
+        Message.Text = "本次内容和自托管配置已清空。";
+    }
+}
