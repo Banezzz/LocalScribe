@@ -171,8 +171,61 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         return row;
     }
 
+    // Each tap owns its release. The framework's delayed visual unpress from
+    // one tap must not suppress the next tap on the same key. All keystrokes
+    // dispatch in release order, including space and punctuation.
+    private static final class StrokeKey extends Button {
+        private boolean armed, held;
+        private final Runnable hold = () -> {
+            if (armed && isAttachedToWindow()) held = performLongClick();
+        };
+
+        StrokeKey(Context context) { super(context); }
+
+        private void cancelTap() {
+            removeCallbacks(hold);
+            armed = false;
+            setPressed(false);
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            cancelTap();
+            super.onDetachedFromWindow();
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            if (!isEnabled()) { cancelTap(); return false; }
+            boolean inside = event.getX() >= 0 && event.getX() < getWidth()
+                    && event.getY() >= 0 && event.getY() < getHeight();
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    cancelTap();
+                    armed = true;
+                    held = false;
+                    setPressed(true);
+                    if (isLongClickable()) postDelayed(hold, android.view.ViewConfiguration.getLongPressTimeout());
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (!inside) cancelTap();
+                    break;
+                case MotionEvent.ACTION_UP:
+                    boolean click = armed && inside && !held;
+                    cancelTap();
+                    if (click) performClick();
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                case MotionEvent.ACTION_CANCEL:
+                    cancelTap();
+                    break;
+            }
+            return true;
+        }
+
+        @Override public boolean performClick() { return super.performClick(); }
+    }
+
     private Button key(LinearLayout row, String text, String description, float weight, int color, Runnable tap) {
-        Button b = new Button(ime);
+        Button b = new StrokeKey(ime);
         b.setText(text);
         b.setAllCaps(false);
         b.setGravity(Gravity.CENTER);
@@ -455,7 +508,9 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         chip.setMinWidth(dp(42));
         chip.setPadding(dp(9), 0, dp(9), 0);
         chip.setText(text);
-        chip.setTextColor(tone(ime, INK));
+        boolean first = !typing.choices().isEmpty() && typing.choices().get(0) == word;
+        chip.setTypeface(Typeface.DEFAULT, first ? Typeface.BOLD : Typeface.NORMAL);
+        chip.setTextColor(tone(ime, first ? JADE : INK));
         chip.setContentDescription("候选 " + text);
         chip.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
         chip.setSaveEnabled(false);
@@ -476,7 +531,10 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
             @Override public long getItemId(int i) { return i; }
             @Override public View getView(int i, View convert, ViewGroup parent) {
                 TextView chip = suggestion(words.get(i), request, (TextView) convert);
-                chip.setLayoutParams(new AbsListView.LayoutParams(-1, dp(compact ? 36 : 50)));
+                // GridView measures the first cell before attaching it and sets
+                // bookkeeping flags on its LayoutParams. Preserve those on reuse.
+                if (convert == null)
+                    chip.setLayoutParams(new AbsListView.LayoutParams(-1, dp(compact ? 36 : 50)));
                 return chip;
             }
         });
@@ -541,6 +599,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
             }
         }
         HorizontalScrollView bar = new HorizontalScrollView(ime);
+        bar.setHorizontalScrollBarEnabled(false);
         strip.addView(bar, new LayoutParams(0, -1, 1));
         LinearLayout list = new LinearLayout(ime);
         bar.addView(list, new FrameLayout.LayoutParams(-2, -1));

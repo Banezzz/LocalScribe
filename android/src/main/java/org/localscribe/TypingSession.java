@@ -121,6 +121,7 @@ final class TypingSession {
             if (request != revision || !active()) return;
             choices = found;
             awaiting = false;
+            if (found.isEmpty() && !afterLookup.isEmpty()) host.drawChoices();
             if (afterLookup.isEmpty()) {
                 host.drawChoices();
                 return;
