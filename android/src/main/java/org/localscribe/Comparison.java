@@ -15,12 +15,12 @@ final class Comparison {
 
     Comparison(Design owner, boolean keyboard, Consumer<String> apply) {
         this.keyboard = keyboard;
-        panel = owner.add(new Design(owner.getContext(), 8, -1), 4);
+        panel = owner.add(new Design(owner.getContext(), 8, Design.WARNING), 4);
         scroller = panel.add(new ScrollView(owner.getContext()), 0);
         scroller.getLayoutParams().height = owner.px(keyboard ? 86 : 120);
         preview = new TextView(owner.getContext());
         preview.setTextSize(15);
-        preview.setTextColor(Design.INK);
+        preview.setTextColor(Design.tone(owner.getContext(), Design.INK));
         preview.setSaveEnabled(false);
         scroller.addView(preview);
         LinearLayout row = panel.row();
@@ -49,6 +49,8 @@ final class Comparison {
         accept.setVisibility(noEdit ? View.GONE : View.VISIBLE);
         panel.setVisibility(View.VISIBLE);
     }
+
+    boolean pending() { return panel.getVisibility() == View.VISIBLE; }
 
     void clear() {
         original = edited = null;

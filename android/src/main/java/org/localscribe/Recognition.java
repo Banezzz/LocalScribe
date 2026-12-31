@@ -40,7 +40,8 @@ enum Recognition {
 
     String missing(Session session) {
         if (!session.has(preview)) return this == CLASSIC
-                ? "请导入经典模型，或在主应用切换识别方案" : "请先导入 X-ASR 模型";
+                ? "请导入 Whisper Base Q5 或 Paraformer，或切换已安装的方案"
+                : "请先在主应用导入 X-ASR 160 ms 或 480 ms";
         if (verifier != null && !session.has(verifier.slot))
             return "请导入 " + verifier.label + " 或选择极速";
         return null;
@@ -53,7 +54,7 @@ enum Recognition {
         long first = new File(dir, preview).length();
         long second = verifier == null ? 0 : new File(dir, verifier.slot).length();
         long scratch = first + second + (128L << 20);
-        String advice = verifier == null ? "请关闭其他应用或改用较小的经典模型" : "请改用极速或释放内存";
+        String advice = verifier == null ? "请改用经典方案的 Base Q5 或 Paraformer" : "请改用极速或释放内存";
         if (app.getCacheDir().getUsableSpace() < scratch)
             return "展开模型需要约 " + gigabytes(scratch) + " 可用空间，请清理存储";
         ActivityManager manager = app.getSystemService(ActivityManager.class);

@@ -168,11 +168,23 @@ final class Session {
         return Recognition.valueOf(prefs.getString("recognition", Recognition.CLASSIC.name()));
     }
 
+    String switchTo(Recognition next) {
+        String problem = next.missing(this);
+        if (problem == null)
+            problem = next.unsupported(LANG[prefs.getInt("language", 0)], prefs.getInt("mode", 1));
+        if (problem != null) return problem;
+        if (recognition() != next) {
+            prefs.edit().putString("recognition", next.name()).apply();
+            releaseWeights();
+        }
+        return null;
+    }
+
     String processing() {
-        String prefix = recognition().label + "  ·  ";
+        String prefix = recognition().label + " · 本机识别 · ";
         int selectedEngine = engine();
         if (selectedEngine == 0) return prefix + "仅转录";
-        return prefix + (selectedEngine == 2 ? "自托管 • 将发送转写和指令 • " : "本机 GGUF • ")
+        return prefix + (selectedEngine == 2 ? "自托管改写（发送文字）· " : "本机改写 · ")
                 + PRESETS[activePreset() - 1];
     }
 
@@ -219,7 +231,7 @@ final class Session {
         byte[] dictionary = prefs.getString("terms", "").getBytes(UTF_8);
         String preference = prefs.getString("style", "");
         busy = recording = true;
-        ui.state("准备麦克风…", 0);
+        ui.state("正在检查设备资源…", 0);
         run(() -> {
             if (task != generation) return;
             try {
@@ -232,6 +244,10 @@ final class Session {
                 }
                 byte[] verifier = profile == Recognition.CLASSIC ? null :
                         profile.verifier == null ? new byte[0] : path(profile.verifier.slot);
+                if (generation != task || !recording) {
+                    finish(task, "已停止，未开始录音", null);
+                    return;
+                }
                 int seconds = keyboard ? 120 : 1800;
                 boolean showPreview = prefs.getBoolean("preview", true);
                 AudioStream stream = new AudioStream(() -> generation == task, () -> recording,
