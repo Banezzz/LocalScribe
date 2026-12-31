@@ -26,10 +26,9 @@ for name in ggml-metal whisper.coreml; do
 done
 slice=ios-arm64
 if [[ "$sdk" == iphonesimulator ]]; then slice=ios-arm64_x86_64-simulator; fi
-for name in sherpa-onnx onnxruntime; do
-    archive=$(find "$build" -path "*/$name.xcframework/$slice/$name.a" -print -quit)
-    test -n "$archive" || { echo "Missing $name for $slice"; exit 1; }
-    libs+=("$archive")
-done
+sherpa=$(find "$build" -path "*/sherpa-onnx.xcframework/$slice/sherpa-onnx.a" -print -quit)
+ort=$(find "$build" -path "*/onnxruntime.xcframework/$slice/onnxruntime.framework/onnxruntime" -print -quit)
+test -f "$sherpa" && test -f "$ort" || { echo "Missing recognition assets for $slice"; exit 1; }
+libs+=("$sherpa" "$ort")
 xcrun libtool -static -o "$build/libLocalScribeKit.a" "${libs[@]}"
 xcodegen generate --spec apple/project.yml
