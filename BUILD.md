@@ -52,12 +52,14 @@ gradle -p android --no-daemon assembleDebug
 
 ```bash
 python3 models/download.py base-q5_1 x-asr-160
-build=(gradle -p android --no-daemon -PwithStarter=true)
+python3 models/voice.py
+build=(gradle -p android --no-daemon)
+build+=(-PwithStarter=true -PwithVoice=true)
 "${build[@]}" assemblePreview testConnectedPreviewUnitTest
-python3 tests/android_packages.py
+python3 tests/android_packages.py --voice
 ```
 
-产物在 `android/build/outputs/apk/<版本>/preview/` 下，版本为 `trial`、`offline`、`connected`。不提供 `-PwithStarter=true` 时只生成后两版，无需下载权重。试用包只打包两个清单中的指定文件，安装说明见 [Android 指南](docs/android.md)。CI 还会在转换前核验真实 X-ASR 压缩包，比较 Android 和桌面模型摘要，并检查 APK 签名、16 KiB 对齐与权限。正式商店签名仍按[独立流程](android/RELEASE.md)处理。
+产物在 `android/build/outputs/apk/<版本>/preview/` 下，版本为 `trial`、`offline`、`connected`。`-PwithStarter=true` 增加含两款 ASR 的试用包。`-PwithVoice=true` 为各版打包本地声纹、分段与分离模型。省略两项可构建不含权重的轻量版本，轻量版本无法进行声纹绑定。安装说明见 [Android 指南](docs/android.md)。CI 还会在转换前核验真实 X-ASR 压缩包，比较 Android 和桌面模型摘要，并检查 APK 签名、16 KiB 对齐与权限。正式商店签名仍按[独立流程](android/RELEASE.md)处理。
 
 ## iOS 17+
 

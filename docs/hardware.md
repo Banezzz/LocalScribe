@@ -1,10 +1,12 @@
 # 各 ASR 模型最低配置与选型
 
-适用 LocalScribe 0.4 及 Android 0.5 预览版。覆盖 [12 个 Whisper 权重](../models/catalog.json)、[2 个经典 ONNX 包](../models/onnx.json) 和 [4 个流式与校对包](../models/dual.json)。[Android 试用包](android.md)已内置 X-ASR 160 ms 和 Whisper Base Q5。其他包不含权重，[下载和离线导入](../models/README.md)只需选一套。
+适用 LocalScribe 0.4 及 Android 0.6 预览版。覆盖 [12 个 Whisper 权重](../models/catalog.json)、[2 个经典 ONNX 包](../models/onnx.json) 和 [4 个流式与校对包](../models/dual.json)。[Android 试用包](android.md)已内置 X-ASR 160 ms 和 Whisper Base Q5。其他包不含 ASR 权重，[下载和离线导入](../models/README.md)只需选一套。
 
 - **第一次用**，手机从 Whisper Base Q5 开始。只说普通话也可试 Paraformer Small。若不需要语音之外的润色，选择「仅转录」。
 - **想边说边看中英文字**，选极速，先下 X-ASR 160 ms。再根据可用内存添加 0.6B 或 1.7B 校对。两种校对包不用同时安装。
 - **日语、韩语或粤语**，先试 SenseVoice。更多语种优先用多语言 Whisper。文件名含 `.en` 的权重只适合英语。
+
+[Android 只听我](voice.md)的三份通用权重合计约 136.5 MB。启用时需在下表之外再预留 0.32 GB 可用内存，开双人分离时改为 1.05 GB。表内基础峰值均未启用此功能。
 
 ## 先看设备
 

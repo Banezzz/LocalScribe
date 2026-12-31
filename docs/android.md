@@ -1,16 +1,18 @@
 # Android 第一次听写
 
-[下载 Android 预览版](https://github.com/Banezzz/LocalScribe/releases/tag/android-v0.5.0-preview.1) · [各模型内存要求](hardware.md) · [隐私边界](../PRIVACY.md)
+[下载 Android 预览版](https://github.com/Banezzz/LocalScribe/releases/tag/android-v0.6.0-preview.1) · [各模型内存要求](hardware.md) · [隐私边界](../PRIVACY.md)
 
 ## 先试哪一版
 
-需要 Android 8 或更高版本和 64 位 arm64-v8a 系统。推荐先安装 **LocalScribe-trial-preview.apk**。试用版与另两版的应用 ID、数据和键盘名称各自独立，可并排安装。试用包建议留出 1 GB 以上可用空间，安装期间还可能需要系统临时空间。
+需要 Android 8 或更高版本和 64 位 arm64-v8a 系统。推荐先安装 **LocalScribe-trial-preview.apk**。试用版与另两版的应用 ID、数据和键盘名称各自独立，可并排安装。试用包建议留出 1.5 GB 以上可用空间，安装期间还可能需要系统临时空间。
 
 | 安装包 | 模型 | 联网能力 |
 | --- | --- | --- |
-| Trial（LocalScribe 试用）| 自带 X-ASR 160 ms 和 Whisper Base Q5。首次开启在本机校验，通常默认极速 | 没有 INTERNET 权限 |
-| Offline（LocalScribe）| 不带权重，适合已有模型的设备 | 没有 INTERNET 权限 |
-| Connected（LocalScribe Connect）| 不带权重，可从清单直接下载安装 | 有网络权限，自托管改写需自行配置 |
+| Trial（LocalScribe 声纹）| 自带 X-ASR 160 ms 和 Whisper Base Q5。首次开启在本机校验，通常默认极速 | 没有 INTERNET 权限 |
+| Offline（LocalScribe）| 不带 ASR 权重，适合已有模型的设备 | 没有 INTERNET 权限 |
+| Connected（LocalScribe Connect）| 不带 ASR 权重，可从清单直接下载安装 | 有网络权限，自托管改写需自行配置 |
+
+三版预览均含[声纹筛选和双人分离](voice.md)所需的通用模型。首次打开默认不启用。0.6 的「LocalScribe 声纹」试用版与旧 0.5 试用版可共存，切换输入法时注意名称。
 
 三版均为测试签名的优化包。Android 要求同一应用升级时签名匹配。测试签名可能随构建更换，若旧版无法直接升级，可先并排试用另一个版本。卸载会清除该版本的本机模型和偏好，先保留需要的词典与配置。
 
@@ -22,6 +24,8 @@
 4. 可以在飞行模式下重复测试。应用只在点「复制」时主动写剪贴板，系统及其他剪贴板工具可能保留副本。
 
 [首次使用界面](android-home.png) · [两稿核对](android-review.png)
+
+想减少旁人声音时，点「只听我 → 录入声纹」，按提示录三段。开启后不会调用自托管改写。详见[状态、延迟和测试边界](voice.md)。
 
 ## 切到其他应用
 
@@ -40,7 +44,7 @@
 
 ## 在手机上装其他模型
 
-「模型」页提供两种路径。Whisper 和 GGUF 可从单文件清单安装。X-ASR、两款 Qwen3-ASR、SenseVoice 和 Paraformer 在「实时听写与其他语音模型」中选择。只有选择自托管改写时，文字才会发到自选服务。
+「模型」页提供两种路径。Whisper 和 GGUF 可从单文件清单安装。X-ASR、两款 Qwen3-ASR、SenseVoice 和 Paraformer 在「实时听写与其他语音模型」中选择。只有在未开启「只听我」且选择自托管改写时，文字才会发到自选服务。
 
 - Trial 和 Offline 让系统浏览器下载选中的公开文件。回到应用点「校验导入」或「选择源文件」。多文件模型应保留原文件名，一次选齐，压缩包请保留原样。浏览器会连接模型提供方。也可以直接选择其他设备上[提前准备好的权重](../models/README.md)。
 - Connected 可点「下载并安装」，确认后保持应用在前台。取消或主动切走可能中止安装。失败后请检查可用空间、下载来源和文件名，再重试。

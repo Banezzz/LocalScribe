@@ -2,13 +2,15 @@
 
 按一下录音，再按一下停止。LocalScribe 在设备上识别语音，按你选的预设整理文字，再写回原来的输入框。你可以只用语音模型，也可以再配一个本地或自托管的指令模型。
 
-**[Android 0.5 试用指南](docs/android.md)** · **桌面和 iOS 0.4 预览版** · [下载安装包](https://github.com/Banezzz/LocalScribe/releases) · [ASR 最低配置与内存实测](docs/hardware.md) · [模型下载](models/README.md) · [各端构建](BUILD.md) · [自部署](server/README.md) · [隐私边界](PRIVACY.md) · [MITNC-1.0](LICENSE)
+**[Android 0.6 试用指南](docs/android.md)** · **[只听我](docs/voice.md)** · **桌面和 iOS 0.4 预览版** · [下载安装包](https://github.com/Banezzz/LocalScribe/releases) · [ASR 最低配置与内存实测](docs/hardware.md) · [模型下载](models/README.md) · [各端构建](BUILD.md) · [自部署](server/README.md) · [隐私边界](PRIVACY.md) · [MITNC-1.0](LICENSE)
 
 | 首次打开 | 实时转录 | 校对差异 |
 | --- | --- | --- |
 | [![准备模型](docs/studio.png)](docs/studio.png) | [![边说边看本机预览](docs/streaming.png)](docs/streaming.png) | [![选择初稿或校对稿](docs/review.png)](docs/review.png) |
 
 [操作指南与竞品对照](docs/dictation.md) · [深色模式](docs/dark.png) · [中文和中英混合实测](docs/benchmarks.md)　图为 macOS 界面和模拟内容。
+
+Android 0.6 新增可选的[本机声纹筛选](docs/voice.md)。录入三段自己的声音后，主应用和语音键盘按段核对说话人。检测到重叠时可尝试双人分离，结果需要核对。默认关闭，模板不参与同步。
 
 ## 选一个听写方案
 
@@ -81,4 +83,4 @@ Git Hub=>GitHub
 
 ## 许可
 
-LocalScribe 自有代码和文档采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)，标识为 `LicenseRef-MITNC-1.0`。这是有使用限制的源码公开许可。请先阅读[冻结版本](https://github.com/the-shop/mitnc/blob/main/versions/MITNC-1.0/LICENSE)和本仓库的适用条款。sherpa-onnx、ONNX Runtime、Monocypher 等组件保留[原许可](licenses/)，简体中文预设使用 [OpenCC](https://github.com/BYVoid/OpenCC) 的 TSCharacters 和 TSPhrases 转换数据，取第一候选并按最长匹配处理，保留 [Apache-2.0 许可](licenses/OpenCC.txt)。Windows 音频库保留 [NAudio 许可](windows/NAudio.LICENSE.txt)。Android 试用 APK 中的 [X-ASR](licenses/X-ASR.txt) 和 [Whisper](licenses/Whisper-weights.txt) 保留上游许可。其他模型另行下载，使用和再分发请遵循各模型作者的条款。
+LocalScribe 自有代码和文档采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)，标识为 `LicenseRef-MITNC-1.0`。这是有使用限制的源码公开许可。请先阅读[冻结版本](https://github.com/the-shop/mitnc/blob/main/versions/MITNC-1.0/LICENSE)和本仓库的适用条款。sherpa-onnx、ONNX Runtime、Monocypher 等组件保留[原许可](licenses/)，简体中文预设使用 [OpenCC](https://github.com/BYVoid/OpenCC) 的 TSCharacters 和 TSPhrases 转换数据，取第一候选并按最长匹配处理，保留 [Apache-2.0 许可](licenses/OpenCC.txt)。Windows 音频库保留 [NAudio 许可](windows/NAudio.LICENSE.txt)。Android 试用 APK 中的 [X-ASR](licenses/X-ASR.txt) 和 [Whisper](licenses/Whisper-weights.txt) 保留上游许可。Android 声纹包中的[通用权重](licenses/Voice-models.txt)保留各自许可。其他模型另行下载。
