@@ -314,6 +314,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         if (busy || review || !enabled) expanded = false;
         String setup = enabled && !busy && !review ? setupIssue() : null;
         String description = privateInput ? session.recognition().label + " · 私人输入 · 仅本机原文" : session.processing();
+        if (privateInput && session.voiceEnabled()) description = "只听我 · 私人输入 · 仅本机原文";
         route.setText(enabled ? description : "LocalScribe · 受限输入框");
         route.setTextColor(Design.tone(this, !privateInput && session.engine() == 2 ? Design.ALERT : Design.JADE));
         info.setVisibility(compact && (review || expanded) ? View.GONE : View.VISIBLE);

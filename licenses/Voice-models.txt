@@ -1,0 +1,24 @@
+Optional local speaker tools
+
+ERes2Net Base speaker embeddings, 16 kHz. Based on 3D-Speaker by ModelScope,
+iic/speech_eres2net_base_sv_zh-cn_3dspeaker_16k. ONNX conversion distributed
+by csukuangfj/speaker-embedding-models.
+https://github.com/modelscope/3D-Speaker
+https://github.com/modelscope/3D-Speaker/issues/268
+https://huggingface.co/csukuangfj/speaker-embedding-models
+
+MossFormer2 SS 16K. Based on ClearerVoice-Studio by Alibaba Speech Lab.
+INT8 ONNX conversion distributed by ipsilondev.
+https://huggingface.co/alibabasglab/MossFormer2_SS_16K
+https://huggingface.co/ipsilondev/MossFormer2-SS-16K-ONNX
+
+The two models above are distributed under Apache License 2.0. The full
+license is included in sherpa-onnx.txt. LocalScribe uses the original ONNX
+files without modifying their contents. Paths, revisions and SHA-256 values
+are pinned in models/voice.json. These are generic inference weights. No
+speaker profile or enrollment recording is part of the application package.
+
+The separate pyannote/segmentation-3.0 model is an ONNX conversion by
+sherpa-onnx. Copyright (c) 2022 CNRS. MIT license included as Pyannote.txt.
+https://huggingface.co/pyannote/segmentation-3.0
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models

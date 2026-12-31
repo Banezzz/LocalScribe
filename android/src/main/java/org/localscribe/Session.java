@@ -98,6 +98,7 @@ final class Session {
         default void draft(String text) {}
         default void editorInstalled() {}
         default void timing(long millis) {}
+        default void voiceProgress(int peak, int remainingMs) {}
     }
 
     private final Context app;
@@ -120,6 +121,7 @@ final class Session {
         app = context.getApplicationContext();
         prefs = app.getSharedPreferences("preferences", Context.MODE_PRIVATE);
         ui = display;
+        profile = new VoiceProfile(app);
         boolean present = false;
         if (!keyboard) {
             try {
@@ -138,6 +140,92 @@ final class Session {
         return new File(app.getNoBackupFilesDir(), name).getAbsolutePath().getBytes(UTF_8);
     }
 
+    private final VoiceProfile profile;
+    private VoiceEnrollment enrollment;
+
+    boolean voiceBound() { return profile.exists() || profile.enabled(); }
+    boolean voiceEnabled() { return profile.enabled(); }
+    boolean enrolling() { return enrollment != null; }
+    int voiceStep() { return enrollment == null ? 0 : enrollment.step(); }
+
+    void beginVoice() {
+        if (busy || keyboard || enrolling()) return;
+        if (!VoiceEngine.available(app)) {
+            ui.state("请安装包含声纹模型的版本", 0);
+            return;
+        }
+        enrollment = new VoiceEnrollment();
+        ui.state("准备好后，点下方按钮开始朗读", 0);
+    }
+
+    void captureVoice() {
+        VoiceEnrollment current = enrollment;
+        if (busy || keyboard || current == null) return;
+        if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            finishVoiceSetup();
+            ui.state("请先在系统中允许麦克风访问", 0);
+            return;
+        }
+        long task = ++generation;
+        busy = true;
+        ui.state("请朗读上面的句子", 0);
+        run(() -> {
+            boolean complete = false;
+            String message;
+            try {
+                complete = current.next(app, profile, () -> task == generation, (level, ms) ->
+                        MAIN.post(() -> {
+                            if (generation == task && busy && enrollment == current) ui.voiceProgress(level, ms);
+                        }));
+                message = complete ? "已开启「只听我」 · 录音未保存" : "这一段已通过，请继续下一段";
+            } catch (IOException | RuntimeException e) {
+                message = e instanceof VoiceGate.Problem ? e.getMessage() : "录入失败，请检查麦克风或系统密钥库后重试";
+            }
+            final boolean saved = complete;
+            final String result = message;
+            MAIN.post(() -> {
+                if (task != generation || current != enrollment) return;
+                busy = false;
+                if (saved) enrollment = null;
+                ui.state(result, 0);
+            });
+        });
+    }
+
+    void finishVoiceSetup() {
+        if (enrollment != null) cancel();
+    }
+
+    void changeVoice(boolean enable) { updateVoice(false, enable); }
+    void eraseVoice() { updateVoice(true, false); }
+
+    private void updateVoice(boolean erase, boolean enable) {
+        if (busy || keyboard || enrolling()) return;
+        long task = ++generation;
+        busy = true;
+        ui.state(erase ? "正在删除本机声纹…" : "正在检查本机声纹…", 0);
+        run(() -> {
+            if (task != generation) return;
+            try {
+                if (erase) {
+                    profile.erase();
+                    prefs.edit().remove(VoiceEngine.SEPARATION).apply();
+                } else {
+                    if (enable) {
+                        if (!VoiceEngine.available(app)) throw new IOException();
+                        float[] template = profile.load(VoiceEngine.VERSION);
+                        Arrays.fill(template, 0f);
+                    }
+                    if (task != generation) return;
+                    profile.setEnabled(enable);
+                }
+                finish(task, erase ? "已删除本机声纹" : enable ? "已开启「只听我」" : "声纹已暂停，所有声音均可转录", null);
+            } catch (IOException | RuntimeException e) {
+                finish(task, erase ? "删除未完成，请重试" : "声纹无法读取，请重新绑定", null);
+            }
+        });
+    }
+
     // The IME binds privacy to the current editor. Never mutate the saved preset.
     void setPrivateInput(boolean enabled) {
         if (!keyboard || privateInput == enabled) return;
@@ -146,7 +234,7 @@ final class Session {
     }
 
     Target target() {
-        if (privateInput) return null;
+        if (privateInput || voiceEnabled()) return null;
         return keyboard && prefs.getBoolean("localKeys", false) ? null : selected;
     }
 
@@ -205,7 +293,7 @@ final class Session {
 
     String processing() {
         if (privateInput) return recognition().label + " · 私人输入 · 仅本机原文";
-        String prefix = recognition().label + " · 本机识别 · ";
+        String prefix = recognition().label + (voiceEnabled() ? " · 只听我 · " : " · 本机识别 · ");
         int selectedEngine = engine();
         if (selectedEngine == 0) return prefix + "仅转录";
         return prefix + (selectedEngine == 2 ? "自托管改写（发送文字）· " : "本机改写 · ")
@@ -218,15 +306,19 @@ final class Session {
     void cancel() {
         synchronized (this) { generation++; }
         stoppedAt = -1;
+        VoiceEnrollment setup = enrollment;
+        enrollment = null;
+        if (setup != null) setup.cancel();
         AudioStream current = currentStream;
         if (current != null) current.abort();
         transport.cancel();
         busy = recording = false;
         ui.partial("");
-        ui.state("已取消", 0);
+        ui.state(setup == null ? "已取消" : "声纹录入已取消，本次进度已清空", 0);
     }
 
     void toggle() {
+        if (enrolling()) return;
         if (recording) {
             stoppedAt = SystemClock.elapsedRealtime();
             recording = false;
@@ -241,6 +333,8 @@ final class Session {
         Recognition profile = recognition();
         String input = LANG[prefs.getInt("language", 0)];
         final boolean localOnly = privateInput;
+        final boolean filterVoice = voiceEnabled();
+        final boolean separate = filterVoice && prefs.getBoolean(VoiceEngine.SEPARATION, true);
         int mode = localOnly ? 0 : prefs.getInt("mode", 1);
         String problem = profile.unsupported(input, mode);
         if (problem == null) problem = profile.missing(this);
@@ -250,12 +344,12 @@ final class Session {
         }
         long task = ++generation;
         long version = settingsVersion;
-        Target target = target();
+        Target target = filterVoice ? null : target();
         int engine = engine();
         int preset = localOnly ? 0 : activePreset();
         String custom = preset == 7 ? prefs.getString("custom", "") : "";
         byte[] language = input.getBytes(UTF_8);
-        ending = profile.verifier == null ? "正在完成本机转录…" :
+        ending = filterVoice ? "已停止录音，正在本机筛选你的声音…" : profile.verifier == null ? "正在完成本机转录…" :
                 "已停止录音，正在用 " + profile.verifier.label + " 本机校对…";
         byte[] dictionary = localOnly ? new byte[0] : prefs.getString("terms", "").getBytes(UTF_8);
         String preference = localOnly ? "" : prefs.getString("style", "");
@@ -268,6 +362,10 @@ final class Session {
             try {
                 updateCachePolicy();
                 if (task != generation) return;
+                if (filterVoice != voiceEnabled()) {
+                    finish(task, "声纹设置已改变，请重新听写", null);
+                    return;
+                }
                 String issue = profile.resourceError(app);
                 if (issue != null) {
                     finish(task, issue, null);
@@ -281,8 +379,21 @@ final class Session {
                 }
                 int seconds = keyboard ? 120 : 1800;
                 boolean showPreview = prefs.getBoolean("preview", true);
+                Runnable separating = () -> MAIN.post(() -> {
+                    if (generation != task || !busy) return;
+                    ending = "检测到多人，正在本机分离声音。可取消";
+                    if (!recording) ui.state(ending, 0);
+                });
+                VoiceSession filter = filterVoice ? new VoiceSession(app, this.profile, separate, separating) : null;
+                if (filter != null) {
+                    String unavailable = filter.unavailable(profile);
+                    if (unavailable != null) {
+                        finish(task, unavailable, null);
+                        return;
+                    }
+                }
                 AudioStream stream = new AudioStream(() -> generation == task, () -> recording,
-                        seconds, verifier, new AudioStream.Events() {
+                        seconds, verifier, filter, new AudioStream.Events() {
                     public void meter(int peak, int elapsed, boolean loading) {
                         MAIN.post(() -> {
                             if (generation == task && recording) {
@@ -326,6 +437,11 @@ final class Session {
                 }
                 String text = decode(raw);
                 if (task != generation) return;
+                if (stream.voiceReview()) {
+                    String first = stream.original().trim().isEmpty() ? text : stream.original();
+                    hold(task, first, "", "已筛除其他或不确定的声音，请核对原文");
+                    return;
+                }
                 if (TranscriptGuard.repeated(text)) {
                     String first = stream.original().trim().isEmpty() ? text : stream.original();
                     hold(task, first, "", "检测到连续重复，请核对原文或重录");

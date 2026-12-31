@@ -2,6 +2,8 @@
 
 先看[最低配置和四端选型](../docs/hardware.md)。四个平台共用 [Whisper 和文字权重](catalog.json)、[经典 ONNX 包](onnx.json) 和[流式与校对模型](dual.json)。点击表内名称可从固定版本的 Hugging Face 仓库下载模型。大小按十进制 MB 估算，运行时需要额外内存。量化主要减小权重体积，实际推理速度还受处理器、语言和录音长度影响。
 
+Android 0.6 预览 APK 另含[三款声纹相关权重](voice.json)。见[本机录入与启用要求](../docs/voice.md)，仅构建该功能时需执行 `python3 models/voice.py`。
+
 ## 第一次选哪个
 
 | 场景 | 建议起点 |

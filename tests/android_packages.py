@@ -1,11 +1,13 @@
 from pathlib import Path
 import hashlib
 import json
+import sys
 import zipfile
 
 root = Path(__file__).resolve().parents[1]
 folder = root / 'android/build/outputs/apk'
 catalog = json.loads((root / 'models/catalog.json').read_text(encoding="utf-8"))
+voice = json.loads((root / 'models/voice.json').read_text(encoding='utf-8'))
 base = next(item for item in catalog if item["id"] == "base-q5_1")
 streaming = json.loads((root / 'models/dual.json').read_text(encoding="utf-8"))
 fast = next(item for item in streaming if item["id"] == "x-asr-160")
@@ -21,11 +23,27 @@ for flavor in ("offline", "connected", "trial"):
     with zipfile.ZipFile(apk) as pkg:
         files = set(pkg.namelist())
         require(len(files) == len(pkg.namelist()), "Duplicate package member")
-        for model in ("catalog.json", "onnx.json", "dual.json", "professional.txt"):
+        for model in ("catalog.json", "onnx.json", "dual.json", "voice.json", "professional.txt"):
             require(pkg.read("assets/" + model) == (root / "models" / model).read_bytes(),
                     "Unexpected model manifest " + model)
         for lib in ("localscribe", "sherpa-onnx-c-api", "onnxruntime"):
             require("lib/arm64-v8a/lib" + lib + ".so" in files, "Missing " + lib)
+        model_files = {f for f in files if f.endswith(".onnx")}
+        if "--voice" in sys.argv:
+            require(model_files == {"assets/" + m["file"] for m in voice}, "Missing voice weights")
+            for m in voice:
+                digest = hashlib.sha256()
+                with pkg.open("assets/" + m["file"]) as data:
+                    for part in iter(lambda: data.read(1 << 20), b""):
+                        digest.update(part)
+                require(digest.hexdigest() == m["sha256"], "Unexpected voice model digest")
+            require("assets/licenses/Voice-models.txt" in files, "Missing attribution")
+            lib = pkg.read("lib/arm64-v8a/liblocalscribe.so")
+            for method in ["open", "embed", "segments", "split", "close"]:
+                require(("Java_org_localscribe_VoiceEngine_" + method).encode() in lib,
+                        "Missing voice engine binding")
+        else:
+            require(not model_files, "Unexpected voice models in lightweight build")
         assets = [s for s in files if s.startswith("assets/") and
                   s.lower().endswith((".bin",".lsasr",".gguf",".pcm",".wav",".p12",".jks",".key",".token"))]
         if flavor == "trial":
