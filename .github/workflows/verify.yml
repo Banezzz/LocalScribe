@@ -22,9 +22,10 @@ jobs:
           cmake -S . -B build -DLS_TESTS=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target contract -j 3
           ctest --test-dir build --output-on-failure
-          python3 models/download.py tiny-q5_1 --dest build/models
+          python3 models/download.py tiny-q5_1 x-asr-160 --dest build/models
           python3 tests/speech.py build/liblocalscribe.so build/models/ggml-tiny-q5_1.bin build/_deps/whisper_source-src/samples/jfk.wav
           python3 tests/stream.py build/liblocalscribe.so build/models/ggml-tiny-q5_1.bin build/_deps/whisper_source-src/samples/jfk.wav
+          python3 tests/dual.py build/liblocalscribe.so build/models/x-asr-160.lsasr build/_deps/whisper_source-src/samples/jfk.wav
   server:
     name: Self-hosted service
     if: github.event.pull_request.draft != true
