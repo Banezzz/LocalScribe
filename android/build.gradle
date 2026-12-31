@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+}
+
+android {
+    namespace 'org.localscribe'
+    compileSdk 35
+    ndkVersion '27.2.12479018'
+
+    flavorDimensions += 'privacy'
+    productFlavors {
+        offline { dimension 'privacy' }
+        connected {
+            dimension 'privacy'
+            applicationIdSuffix '.connected'
+        }
+    }
+
+    defaultConfig {
+        applicationId 'org.localscribe'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild {
+            cmake {
+                targets 'localscribe'
+                arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
+                          '-DGGML_NATIVE=OFF', '-DGGML_OPENMP=OFF',
+                          '-DGGML_CPU_ARM_ARCH=armv8-a'
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file('../CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
