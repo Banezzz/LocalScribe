@@ -8,11 +8,13 @@ import android.graphics.drawable.RippleDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.*;
@@ -236,6 +238,15 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     private void action(LinearLayout row, float weight) {
         String name = typing.enterLabel();
         enter = key(row, name, name, weight, JADE, typing::enter);
+        enter.setOnTouchListener((v, event) -> {
+            // Do not turn a finger already on "original" into a send action.
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) v.setTag(typing.enterLabel());
+            if (event.getActionMasked() == MotionEvent.ACTION_UP && !typing.enterLabel().equals(v.getTag())) {
+                v.setPressed(false);
+                return true;
+            }
+            return false;
+        });
     }
 
     private void bottom(boolean symbols) {
@@ -297,18 +308,20 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     }
 
     private void numberPad() {
-        String[] extra = typing.phone ? new String[]{"+", "*", "#"} :
-                (editor.inputType & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_DATETIME
-                        ? new String[]{":", "-", "/"} : new String[]{"-", ".", ","};
+        boolean date = (editor.inputType & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_DATETIME;
+        String[] extra = typing.phone ? new String[]{"+", "*", "#"} : new String[]{":", "-", "/"};
         for (int r = 0; r < 3; ++r) {
             LinearLayout row = row();
             literals(row, "123456789".substring(3 * r, 3 * r + 3));
-            literal(row, extra[r]);
+            if (date || typing.phone) literal(row, extra[r]);
         }
         LinearLayout row = row();
         erase(row, 1);
+        boolean number = !date && !typing.phone && !typing.password;
+        if (number && (editor.inputType & InputType.TYPE_NUMBER_FLAG_SIGNED) != 0) literal(row, "-");
         literal(row, "0");
-        action(row, 2);
+        if (number && (editor.inputType & InputType.TYPE_NUMBER_FLAG_DECIMAL) != 0) literal(row, ".");
+        action(row, date || typing.phone ? 2 : 1);
     }
 
     private void symbols() {
@@ -366,34 +379,59 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         else symbols();
     }
 
-    private Button suggestion(LinearLayout row, Candidate candidate, float weight) {
-        String word = typing.display(candidate);
-        int request = typing.revision();
-        Button chip = key(row, word, "候选 " + word, weight, -1, () -> typing.choose(request, candidate));
+    private TextView suggestion(Candidate word, int request, TextView recycled) {
+        TextView chip = recycled == null ? new TextView(ime) : recycled;
+        String text = typing.display(word);
+        chip.setSingleLine(true);
+        chip.setEllipsize(TextUtils.TruncateAt.END);
+        chip.setMaxWidth(dp(260));
+        chip.setTextSize(compact ? 16 : 18);
+        chip.setGravity(Gravity.CENTER);
+        chip.setMinWidth(dp(42));
         chip.setPadding(dp(9), 0, dp(9), 0);
+        chip.setText(text);
+        chip.setTextColor(tone(ime, INK));
+        chip.setContentDescription("候选 " + text);
+        chip.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
+        chip.setSaveEnabled(false);
+        chip.setBackground(new RippleDrawable(ColorStateList.valueOf(0x4470dbc8), null, null));
+        chip.setOnClickListener(v -> typing.choose(request, word));
         return chip;
     }
 
     private void expandedChoices() {
-        ScrollView scroll = new ScrollView(ime);
-        LinearLayout content = new LinearLayout(ime);
-        content.setOrientation(VERTICAL);
-        scroll.addView(content);
-        keys.addView(scroll, new LayoutParams(-1, -1));
+        GridView grid = new GridView(ime);
+        grid.setNumColumns(3);
+        grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         List<Candidate> words = typing.choices();
-        LinearLayout row = null;
-        for (int i = 0; i < words.size(); i++) {
-            if (i % 3 == 0) {
-                row = new LinearLayout(ime);
-                content.addView(row, new LayoutParams(-1, dp(compact ? 36 : 50)));
+        int request = typing.revision();
+        grid.setAdapter(new BaseAdapter() {
+            @Override public int getCount() { return words.size(); }
+            @Override public Object getItem(int i) { return words.get(i); }
+            @Override public long getItemId(int i) { return i; }
+            @Override public View getView(int i, View convert, ViewGroup parent) {
+                TextView chip = suggestion(words.get(i), request, (TextView) convert);
+                chip.setLayoutParams(new AbsListView.LayoutParams(-1, dp(compact ? 36 : 50)));
+                return chip;
             }
-            Button chip = suggestion(row, words.get(i), 1);
-            if (i % 3 == 0) {
-                for (int count = words.size() - i; count < 3; ++count) {
-                    row.addView(new Space(ime), new LayoutParams(0, -1, 1));
-                }
+        });
+        keys.addView(grid, new LayoutParams(-1, -1));
+    }
+
+    private void fillStrip(HorizontalScrollView bar, LinearLayout list, List<Candidate> words) {
+        int request = typing.revision();
+        Runnable extend = () -> {
+            if (request != typing.revision()) return;
+            int end = Math.min(words.size(), list.getChildCount() + 16);
+            while (list.getChildCount() < end) {
+                TextView chip = suggestion(words.get(list.getChildCount()), request, null);
+                list.addView(chip, new LayoutParams(-2, -1));
             }
-        }
+        };
+        extend.run();
+        bar.setOnScrollChangeListener((v, x, y, previousX, previousY) -> {
+            if (x + v.getWidth() + dp(150) >= list.getWidth()) extend.run();
+        });
     }
 
     @Override public void drawChoices() {
@@ -428,14 +466,27 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
                 if (typing.revision() == request) typing.keepRaw();
             });
             source.setLayoutParams(new LayoutParams(dp(compact ? 114 : 78), -1));
+            if (typing.nine && !typing.english && !words.isEmpty()) {
+                String reading = words.get(0).reading;
+                if (reading != null && !reading.isEmpty()) {
+                    source.setSingleLine(false);
+                    source.setMaxLines(2);
+                    source.setText(raw + "\n" + reading);
+                }
+            }
         }
         HorizontalScrollView bar = new HorizontalScrollView(ime);
         strip.addView(bar, new LayoutParams(0, -1, 1));
         LinearLayout list = new LinearLayout(ime);
         bar.addView(list, new FrameLayout.LayoutParams(-2, -1));
-        for (Candidate word : words) {
-            Button chip = suggestion(list, word, 0);
-            chip.setLayoutParams(new LayoutParams(-2, -1));
+        fillStrip(bar, list, words);
+        if (!raw.isEmpty() && words.isEmpty()) {
+            TextView note = new TextView(ime);
+            note.setText(typing.waiting() ? "查询中…" : "点原文保留输入");
+            note.setTextColor(tone(ime, MUTE));
+            note.setGravity(Gravity.CENTER);
+            note.setPadding(dp(8), 0, 0, 0);
+            list.addView(note, new LayoutParams(-2, -1));
         }
         if (!words.isEmpty()) {
             Button expand = utility(strip, "⌄", "展开候选", 0, () -> {
