@@ -35,6 +35,7 @@ jobs:
         with:
           persist-credentials: false
       - run: |
+          python3 -B tests/update_policy.py
           python3 -B -m unittest discover -s server -p 'test_*.py'
           docker compose -f server/compose.yaml config --quiet
           docker compose -f server/sync.yaml config --quiet
