@@ -5,8 +5,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.3.0"
-    CURRENT_PROJECT_VERSION: 3
+    MARKETING_VERSION: "0.4.0"
+    CURRENT_PROJECT_VERSION: 4
     LS_BUNDLE: org.localscribe.mobile
     LS_GROUP: group.$(LS_BUNDLE)
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -44,7 +44,7 @@ targets:
       path: build/Info.plist
       properties:
         CFBundleDisplayName: LocalScribe
-        LSReleaseVersion: "0.3.0-preview.1"
+        LSReleaseVersion: "0.4.0-preview.1"
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LocalScribeGroup: $(LS_GROUP)
@@ -70,7 +70,7 @@ targets:
       path: build/Keyboard.plist
       properties:
         CFBundleDisplayName: LocalScribe
-        LSReleaseVersion: "0.3.0-preview.1"
+        LSReleaseVersion: "0.4.0-preview.1"
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LocalScribeGroup: $(LS_GROUP)
