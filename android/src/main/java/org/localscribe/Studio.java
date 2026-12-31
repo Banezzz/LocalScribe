@@ -29,6 +29,7 @@ public final class Studio extends Activity implements Session.Display {
     private TextView active;
     private TextView status, models;
     private ProgressBar meter;
+    private TextView preview;
     private String previous;
     private Comparison comparison;
 
@@ -36,9 +37,9 @@ public final class Studio extends Activity implements Session.Display {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         session = new Session(this, this, false);
+        Design window = new Design(this, 0, PAPER);
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(PAPER);
-        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+        window.setOnApplyWindowInsetsListener((view, insets) -> {
             view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets;
@@ -49,12 +50,16 @@ public final class Studio extends Activity implements Session.Display {
         page.title("本机转录   /   不保存音频或文字历史", 14);
         active = page.title("", 14);
 
+        Design dock = window.add(new Design(this, 12, -1), 0);
+        dock.setElevation(dock.px(3));
+        window.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         Design mic = page.add(new Design(this, 16, -1), 18);
-        status = mic.title("", 16);
-        meter = mic.level();
-        LinearLayout row = mic.row();
-        record = mic.button(row, "开始听写", true, this::listen);
-        mic.button(row, "取消", false, () -> {
+        status = dock.title("", 16);
+        meter = dock.level();
+        preview = dock.preview();
+        LinearLayout row = dock.row();
+        record = dock.button(row, "开始听写", true, this::listen);
+        dock.button(row, "取消", false, () -> {
             session.cancel();
             comparison.clear();
         });
@@ -63,6 +68,7 @@ public final class Studio extends Activity implements Session.Display {
             state("已应用选择", 0);
         });
         output = mic.field("转录结果可编辑", 4);
+        output.setFilters(new android.text.InputFilter[0]);
         row = mic.row();
         mic.button(row, "撤销替换", false, () -> {
             if (session.busy()) return;
@@ -86,9 +92,15 @@ public final class Studio extends Activity implements Session.Display {
         config.title("自选模型与听写设置", 19);
         models = config.title("", 14);
         row = config.row();
-        voice = config.button(row, "导入 .bin", false, () -> choose(1));
+        voice = config.button(row, "导入语音模型", false, () -> choose(1));
         editor = config.button(row, "导入 .gguf", false, () -> choose(2));
-        config.title("手动导入其他可信的 Whisper GGML 或 GGUF 文件，不做清单校验。再次导入会替换同类模型。", 13);
+        config.title("语音支持 Whisper .bin 和 .lsasr，改写支持 .gguf。自选文件不做清单校验，会替换同类模型。", 13);
+        config.title("在电脑的项目根目录运行 python3 models/download.py sensevoice-int8 或 python3 models/download.py paraformer-int8，再导入生成的 .lsasr。", 13);
+        CheckBox previewSetting = config.add(new CheckBox(this), 10);
+        previewSetting.setText("主应用和键盘中显示本机实时预览");
+        previewSetting.setChecked(session.prefs.getBoolean("preview", true));
+        previewSetting.setOnCheckedChangeListener((control, checked) ->
+                session.prefs.edit().putBoolean("preview", checked).apply());
         CheckBox warm = config.add(new CheckBox(this), 10);
         warm.setText("内存充足时在本机保留模型权重");
         warm.setChecked(session.prefs.getBoolean("warm", false));
@@ -180,7 +192,7 @@ public final class Studio extends Activity implements Session.Display {
                 getSystemService(InputMethodManager.class).showInputMethodPicker());
 
         state(session.has(ASR) ? "准备就绪" : "先导入语音模型", 0);
-        setContentView(scroll);
+        setContentView(window);
     }
 
     private void buildCatalog(Design panel) {
@@ -304,12 +316,22 @@ public final class Studio extends Activity implements Session.Display {
         else session.toggle();
     }
 
+    @Override public void partial(String text) {
+        Design.updatePreview(preview, text);
+    }
+
+    @Override public void meter(String time, int level) {
+        status.setText(time);
+        meter.setProgress(level);
+    }
+
     @Override public void state(String label, int level) {
         if (session.busy()) comparison.clear();
         status.setText(label);
         active.setText("生效中   /   " + session.processing());
 
         meter.setProgress(level);
+        record.setKeepScreenOn(session.recording());
         record.setEnabled(!session.busy() || session.recording());
         record.setText(session.recording() ? "停止并转录" : "开始听写");
         voice.setEnabled(!session.busy());

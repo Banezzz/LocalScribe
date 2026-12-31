@@ -72,6 +72,23 @@ final class Design extends LinearLayout {
         row.addView(b, params);
         return b;
     }
+    TextView preview() {
+        TextView view = title("", 15);
+        view.setSaveEnabled(false);
+        view.setSingleLine(true);
+        view.setEllipsize(android.text.TextUtils.TruncateAt.START);
+        view.setVisibility(GONE);
+        view.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
+        return view;
+    }
+
+    static void updatePreview(TextView view, String text) {
+        view.setVisibility(text.isEmpty() ? GONE : VISIBLE);
+        int start = Math.max(0, text.length() - 150);
+        if (start > 0 && Character.isLowSurrogate(text.charAt(start))) start++;
+        view.setText(text.substring(start));
+    }
+
     ProgressBar level() {
         ProgressBar bar = add(new ProgressBar(getContext(), null,
                 android.R.attr.progressBarStyleHorizontal), 4);

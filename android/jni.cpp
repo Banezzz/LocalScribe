@@ -26,19 +26,32 @@ jbyteArray response(JNIEnv* env, int code, char* result) {
 }
 }
 
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_localscribe_AudioStream_open(JNIEnv* env, jclass, jbyteArray cache, jbyteArray model,
+        jbyteArray language, jint mode, jbyteArray dictionary) {
+    if (ls_cache_directory(bytes(env, cache).c_str()) != LS_OK) return 0;
+    void* state = nullptr;
+    int status = ls_stream_open(bytes(env, model).c_str(), bytes(env, language).c_str(),
+                                mode, bytes(env, dictionary).c_str(), &state);
+    return status == LS_OK ? reinterpret_cast<jlong>(state) : 0;
+}
+
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_org_localscribe_Session_transcribe(JNIEnv* env, jclass, jbyteArray model,
-        jfloatArray pcm, jint count, jbyteArray language, jint mode, jbyteArray dictionary) {
-    if (count < 1 || count > env->GetArrayLength(pcm)) return response(env, 1, nullptr);
-    auto path = bytes(env, model);
-    auto lang = bytes(env, language);
-    auto terms = bytes(env, dictionary);
-    auto* samples = env->GetFloatArrayElements(pcm, nullptr);
-    if (!samples) return nullptr;
+Java_org_localscribe_AudioStream_feed(JNIEnv* env, jclass, jlong state, jfloatArray pcm,
+                                     jint count, jboolean finalFrame) {
+    if (!state || count < 0 || count > 480000 || count > env->GetArrayLength(pcm))
+        return response(env, LS_INVALID, nullptr);
+    auto* samples = count ? env->GetFloatArrayElements(pcm, nullptr) : nullptr;
+    if (count && !samples) return nullptr;
     char* result = nullptr;
-    int status = ls_transcribe(path.c_str(), samples, count, lang.c_str(), mode, terms.c_str(), &result);
-    env->ReleaseFloatArrayElements(pcm, samples, JNI_ABORT);
+    int status = ls_stream_feed(reinterpret_cast<void*>(state), samples, count, finalFrame, &result);
+    if (samples) env->ReleaseFloatArrayElements(pcm, samples, JNI_ABORT);
     return response(env, status, result);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_localscribe_AudioStream_close(JNIEnv*, jclass, jlong state) {
+    ls_stream_close(reinterpret_cast<void*>(state));
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
