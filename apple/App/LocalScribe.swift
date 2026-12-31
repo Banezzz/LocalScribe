@@ -192,27 +192,29 @@ struct Workspace: View {
                         .frame(maxWidth: .infinity).frame(height: 3 + 50 * ui.samples[i])
                 }
             }.frame(height: 55).accessibilityHidden(true)
-            if recording || studio.phase == .recognizing {
+            if recording || studio.phase == .recognizing || studio.phase == .verifying {
                 Text(studio.preview.isEmpty ? "正在聆听，文字仅在本机预览…" : String(studio.preview.suffix(300)))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .lineLimit(4).truncationMode(.head).font(.body)
                     .accessibilityLabel("实时转录预览")
             }
-            if studio.speechName.isEmpty {
+            speechControls
+            if let slot = studio.missingSpeech {
                 Button { ui.page = 1 } label: {
-                    Label("选择语音模型", systemImage: "arrow.down.circle.fill")
+                    Label("选择" + slot.label, systemImage: "arrow.down.circle.fill")
                         .font(.headline).foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 46)
                         .background(teal, in: RoundedRectangle(cornerRadius: 13))
                 }.buttonStyle(.plain)
-                Text("可下载轻量模型，或从本机导入 .bin 和 .lsasr 文件。")
+                Text(slot == .speech ? "可下载轻量模型，或从本机导入 .bin 和 .lsasr 文件。" : "请在模型页导入对应的 .lsasr 单文件。")
                     .font(.callout).foregroundStyle(.secondary)
             } else {
-                Text(studio.speechName + (studio.recipe.engine == .plain ? "" : "  →  " + studio.activeModel))
+                Text(studio.activeSpeech + (studio.recipe.engine == .plain ? "" : "  →  " + studio.activeModel))
                     .font(.caption).lineLimit(1).foregroundStyle(.secondary)
                 HStack {
                     Button { studio.toggle() } label: {
-                        Label(recording ? "停止并转录" : (studio.busy ? studio.phase.rawValue : "开始听写"),
+                        Label(recording ? (studio.recipe.speech.verifier == nil ? "停止并转录" : "停止并校对") :
+                                (studio.busy ? studio.phase.rawValue : "开始听写"),
                               systemImage: recording ? "stop.fill" : "mic.fill")
                         .font(.headline).foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 46)
@@ -233,8 +235,8 @@ struct Workspace: View {
                 Label(studio.session ? "结束键盘会话 · 剩余 \(studio.remaining) 秒" : "开启 3 分钟键盘会话",
                       systemImage: "keyboard")
                     .frame(maxWidth: .infinity, minHeight: 30)
-            }.buttonStyle(.bordered).disabled(!studio.session && (studio.busy || studio.speechName.isEmpty))
-            Text("会话期间麦克风持续占用，未录音时丢弃输入。键盘可切换预设。点开始，再点停止，发现重要改动时请核对后选择。")
+            }.buttonStyle(.bordered).disabled(!studio.session && (studio.busy || !studio.canRecord))
+            Text("键盘沿用当前识别模式，可独立切换文字预设。会话期间占用麦克风，未录音时丢弃输入。发现重要改动时请核对后选择。")
                 .font(.caption).foregroundStyle(.secondary)
             #else
             Text("\(studio.chords[0].name) 切换听写    ·    \(studio.chords[1].name) 按住说话    ·    \(studio.chords[2].name) 取消")
@@ -258,6 +260,28 @@ struct Workspace: View {
         }.surface()
     }
 
+    private var speechControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("语音识别模式", selection: $studio.recipe.speech) {
+                ForEach(SpeechProfile.allCases, id: \.self) { item in Text(item.title).tag(item) }
+            }.pickerStyle(.segmented).labelsHidden()
+            Text(studio.recipe.speech.detail).font(.callout).foregroundStyle(.secondary)
+            if let issue = studio.speechIssue {
+                Text(issue).font(.caption).foregroundStyle(.orange)
+                Button("改用自动识别和轻度清理") {
+                    studio.recipe.language = "auto"
+                    studio.recipe.mode = 1
+                }
+            }
+            #if os(iOS)
+            if studio.recipe.speech.verifier != nil {
+                Text("均衡和精准模式预计分别需要 1.6 GB、3.2 GB 可用内存。内存不足时请改用极速。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            #endif
+        }.disabled(studio.busy || studio.session)
+    }
+
     private var presets: some View {
         VStack(alignment: .leading) {
             Picker("优化预设", selection: $studio.recipe.preset) {
@@ -279,7 +303,7 @@ struct Workspace: View {
                     Text(String(format: "%.2f 秒", latency)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(ui.copied ? "已复制" : (studio.reviewReason.isEmpty ? "复制" : "复制原文")) {
+                Button(ui.copied ? "已复制" : (studio.reviewReason.isEmpty ? "复制" : "复制草稿")) {
                     #if os(macOS)
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(studio.text, forType: .string)
@@ -294,6 +318,22 @@ struct Workspace: View {
             if !studio.reviewReason.isEmpty {
                 ReviewCard(studio: studio)
             } else {
+                if !studio.chosenInstruction.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("已核对的口述指令").font(.caption.bold())
+                        Text(studio.chosenInstruction).textSelection(.enabled)
+                        HStack {
+                            Button("填入自定义预设") {
+                                studio.recipe.custom = studio.chosenInstruction
+                                studio.recipe.preset = 7
+                                studio.chosenInstruction = ""
+                            }
+                            Button("丢弃") { studio.chosenInstruction = "" }
+                        }
+                        Text("不会自动执行。选用自托管后，应用预设会把指令和文字发到所选服务。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 TextEditor(text: Binding(get: { studio.text }, set: studio.edited))
                     .focused($draftFocused)
                     .onChange(of: draftFocused) { _, focused in if !focused { studio.learnEdit() } }
@@ -333,6 +373,8 @@ struct Workspace: View {
                             studio.learnEdit()
                             studio.original = ""
                             studio.reviewReason = ""
+                            studio.speechCheck = nil
+                            studio.chosenInstruction = ""
                             studio.suggestion = ""
                             studio.text = studio.history[index]
                         } label: {
@@ -345,9 +387,28 @@ struct Workspace: View {
     }
 
     @ViewBuilder private var models: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("语音识别").font(.headline)
+            speechControls
+            Text("经典模型保持独立。两种 X-ASR 共用一个位置，两个校对模型分别保存。")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach([ModelKind.preview, .small, .large]) { slot in
+                Divider()
+                modelRow(slot, slot.label, studio.name(slot))
+            }
+            DisclosureGroup("准备 X-ASR 和 Qwen3-ASR") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("在电脑上的项目目录执行，按需选择模型。每个 .lsasr 文件单独导入对应位置。")
+                    Text("python3 models/download.py x-asr-160 qwen3-asr-0.6b qwen3-asr-1.7b")
+                        .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    Text("选择 480 ms 版本时，把 x-asr-160 换成 x-asr-480。")
+                    Text("极速只需 X-ASR。均衡和精准还需要对应的校对模型，权重约 1 GB 和 2.4 GB。")
+                }.font(.caption).padding(.top, 8)
+            }
+        }.surface().disabled(studio.busy || studio.session)
         VStack(alignment: .leading, spacing: 15) {
-            Text("本机模型").font(.headline)
-            modelRow(.speech, "语音转录", studio.speechName)
+            Text("经典识别和文字优化").font(.headline)
+            modelRow(.speech, ModelKind.speech.label, studio.speechName)
             #if os(macOS)
             DisclosureGroup("配对导入 Core ML 编码器") {
                 Text("选择 Whisper 的 .bin 文件，另需同目录对应的「模型名-encoder.mlmodelc」。需构建支持 Core ML。常规导入会移除旧配对。")
@@ -568,6 +629,10 @@ struct Workspace: View {
 
 private struct ReviewCard: View {
     @ObservedObject var studio: Studio
+    private var speech: Bool { studio.speechCheck != nil }
+    private var command: Bool { studio.speechCheck?.command == true }
+    private var first: String { studio.speechCheck?.initial ?? studio.original }
+    private var second: String { studio.speechCheck?.verified ?? studio.suggestion }
 
     // Cap the diff on long passages. The full source and suggestion remain visible.
     private func highlight(_ value: String, from other: String, color: Color) -> AttributedString {
@@ -596,24 +661,36 @@ private struct ReviewCard: View {
                 .font(.subheadline.bold()).symbolRenderingMode(.multicolor)
             Divider()
             VStack(alignment: .leading, spacing: 5) {
-                Text("原文").font(.caption.bold()).foregroundStyle(.secondary)
-                Text(highlight(studio.original, from: studio.suggestion, color: .orange))
+                Text(speech ? "X-ASR 初稿" : "原文").font(.caption.bold()).foregroundStyle(.secondary)
+                Text(highlight(first.isEmpty ? "未识别" : first, from: second, color: .orange))
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
-            if !studio.suggestion.isEmpty {
+            if !second.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("建议").font(.caption.bold()).foregroundStyle(.secondary)
-                    Text(highlight(studio.suggestion, from: studio.original, color: .mint))
+                    Text(speech ? "Qwen3-ASR 校对稿" : "建议").font(.caption.bold()).foregroundStyle(.secondary)
+                    Text(highlight(second, from: first, color: .mint))
                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
             }
             HStack {
-                Button("保留原文") { studio.resolve(useSuggestion: false) }.buttonStyle(.borderedProminent)
-                if !studio.suggestion.isEmpty {
-                    Button("采用建议") { studio.resolve(useSuggestion: true) }.buttonStyle(.bordered)
+                if !first.isEmpty {
+                    Button(speech ? "保留初稿" : "保留原文") { studio.resolve(useSuggestion: false) }
+                        .buttonStyle(.borderedProminent)
+                }
+                if !second.isEmpty {
+                    Button(speech ? "采用校对稿" : "采用建议") { studio.resolve(useSuggestion: true) }
+                        .buttonStyle(.bordered)
+                }
+                if command {
+                    Button("放弃指令") {
+                        studio.speechCheck = nil
+                        studio.reviewReason = ""
+                        studio.message = ""
+                    }
                 }
             }
-            Text("仅更新本机草稿，不会自动写入其他应用。").font(.caption).foregroundStyle(.secondary)
+            Text(command ? "只选择口述指令，不会执行或改变原文。" : "仅更新本机草稿，不会自动写入其他应用。")
+                .font(.caption).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading)
             .padding(15)
             .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 13))

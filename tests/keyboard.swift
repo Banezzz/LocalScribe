@@ -60,6 +60,22 @@ struct KeyboardCheck {
             try send(.cancel, ticket: fresh)
             precondition(bridge.readStatus()?.response == nil)
         }
+        host.open(bridge, menu: .init(profile: "精准", verifies: true))
+        for pair in [(sentence,"Meeting at 4 PM"), (sentence,""), ("","Meeting at 5 PM")] {
+            let fresh = bridge.readStatus()!
+            precondition(fresh.menu.verifies && fresh.menu.profile == "精准")
+            try send(.start, ticket: fresh.ticket)
+            try send(.stop, ticket: fresh.ticket)
+            host.finish(.verification(initial: pair.0, verified: pair.1, reason: "核对"))
+            let status = bridge.readStatus()!
+            let wire = try JSONEncoder().encode(status)
+            precondition(wire.range(of: Data("Meeting".utf8)) == nil)
+            let delivery = try KeyboardBridge.decrypt(status.response!, key: key, request: id, ticket: fresh.ticket)
+            precondition(delivery.choices?.speech == true && delivery.choices?.first == pair.0
+                         && delivery.choices?.second == pair.1)
+            try send(.cancel, ticket: fresh.ticket)
+            precondition(bridge.readStatus()?.response == nil)
+        }
         host.open(bridge, menu: .init(labels: ["仅转录", "本机 · 自然整理"], initial: 1))
         let enabled = bridge.readStatus()!
         precondition(enabled.menu.initial == 1)

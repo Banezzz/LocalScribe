@@ -1,5 +1,14 @@
 import Foundation
 
+struct SpeechResult {
+    let text: String
+    let initial: String
+    let flags: Int32
+
+    var reason: String? { Recipe.review(flags: flags, speech: true) }
+    var alternative: String { flags & 16 == 0 ? text : "" }
+}
+
 // State and native handles are accessed exclusively on the speech queue.
 // The owner submits at most one preview and one terminal chunk at a time.
 final class DictationStream: @unchecked Sendable {
@@ -9,9 +18,20 @@ final class DictationStream: @unchecked Sendable {
 
     init(_ recipe: Recipe, accelerated: Bool) {
         let language = recipe.language, mode = Int32(recipe.mode), dictionary = recipe.dictionary
+        let profile = recipe.speech
         ModelCache.queue.async {
+            if let issue = profile.memoryIssue {
+                self.error = Failure(issue)
+                return
+            }
             ls_set_acceleration(accelerated ? 1 : 0)
-            let status = ls_stream_open(ModelKind.speech.file.path, language, mode, dictionary, &self.state)
+            let status: Int32
+            if profile == .classic {
+                status = ls_stream_open(ModelKind.speech.file.path, language, mode, dictionary, &self.state)
+            } else {
+                status = ls_stream_open_dual(ModelKind.preview.file.path, profile.verifier?.file.path ?? "",
+                                             language, mode, dictionary, &self.state)
+            }
             if status != 0 || self.state == nil { self.error = Self.failure(status) }
         }
     }
@@ -29,7 +49,7 @@ final class DictationStream: @unchecked Sendable {
 
     func cancel() { ModelCache.queue.async { self.release() } }
 
-    func feed(_ chunk: [Float], final: Bool) async throws -> String? {
+    func feed(_ chunk: [Float], final: Bool) async throws -> SpeechResult? {
         try await withCheckedThrowingContinuation { continuation in
             ModelCache.queue.async {
                 defer { if final || self.error != nil { self.release() } }
@@ -48,7 +68,18 @@ final class DictationStream: @unchecked Sendable {
                     continuation.resume(throwing: error)
                     return
                 }
-                continuation.resume(returning: result.flatMap { String(validatingUTF8: $0) })
+                // Copy both owned strings and inspect the stream before the
+                // terminal close. An empty X transcript can still have a Q draft.
+                var original: UnsafeMutablePointer<CChar>?
+                defer { ls_free(original) }
+                let flags = final ? ls_stream_review(state, &original) : 0
+                let text = result.flatMap { String(validatingUTF8: $0) } ?? ""
+                let initial = flags & 16 != 0 ? text : (original.flatMap { String(validatingUTF8: $0) } ?? "")
+                guard !text.isEmpty || !initial.isEmpty else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                continuation.resume(returning: SpeechResult(text: text, initial: initial, flags: flags))
             }
         }
     }
