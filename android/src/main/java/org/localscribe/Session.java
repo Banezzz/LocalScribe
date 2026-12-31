@@ -1,6 +1,8 @@
 package org.localscribe;
 
 import android.Manifest;
+import android.app.ActivityManager;
+import java.util.concurrent.atomic.AtomicBoolean;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -19,10 +21,40 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 final class Session {
     static { System.loadLibrary("localscribe"); }
+    private static native void warm(boolean enabled);
+    private static native void unload();
+    private static final AtomicBoolean releasing = new AtomicBoolean();
+
+    static void releaseWeights() {
+        if (!releasing.compareAndSet(false, true)) return;
+        new Thread(() -> {
+            try {
+                warm(false);
+                unload();
+            } finally { releasing.set(false); }
+        }, "model-release").start();
+    }
+
+    private void updateCachePolicy() {
+        ActivityManager manager = app.getSystemService(ActivityManager.class);
+        boolean keep = prefs.getBoolean("warm", false) && !manager.isLowRamDevice();
+        if (keep) {
+            ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+            manager.getMemoryInfo(info);
+            long model = new File(app.getNoBackupFilesDir(), ASR).length();
+            long editor = new File(app.getNoBackupFilesDir(), LLM).length();
+            long reserve = info.threshold + (768L << 20) + 2 * (model + editor);
+            keep = !info.lowMemory && info.availMem > reserve;
+        }
+        warm(keep && !releasing.get());
+    }
+
     private static native byte[] transcribe(byte[] model, float[] pcm, int count,
                                              byte[] language, int mode, byte[] dictionary);
     private static native byte[] rewrite(byte[] model, byte[] text, byte[] instruction);
 
+    private static native byte[] snippet(byte[] dictionary, byte[] text);
+    private static native int review(byte[] source, byte[] candidate);
     private static native byte[] simplify(byte[] text);
     private static native byte[] instruction(int preset, byte[] custom);
 
@@ -61,6 +93,7 @@ final class Session {
     interface Display {
         void state(String label, int level);
         void result(String text);
+        void compare(String source, String candidate, String reason);
         default boolean acceptsResult() { return true; }
         default void draft(String text) {}
         default void editorInstalled() {}
@@ -68,12 +101,14 @@ final class Session {
 
     private final Context app;
     private final Display ui;
+    private final boolean keyboard;
     final SharedPreferences prefs;
     private volatile long generation;
     private volatile boolean recording;
     private boolean busy;
 
-    Session(Context context, Display display) {
+    Session(Context context, Display display, boolean keyboard) {
+        this.keyboard = keyboard;
         app = context.getApplicationContext();
         prefs = app.getSharedPreferences("preferences", Context.MODE_PRIVATE);
         ui = display;
@@ -87,19 +122,52 @@ final class Session {
         return new File(app.getNoBackupFilesDir(), name).getAbsolutePath().getBytes(UTF_8);
     }
 
-    Target target() { return selected; }
-    int engine() { return selected == null ? prefs.getInt("engine", 0) : 2; }
+    Target target() {
+        return keyboard && prefs.getBoolean("localKeys", false) ? null : selected;
+    }
+
+    private int shortcut() { return keyboard ? prefs.getInt("shortcut", -1) : -1; }
+
+    int engine() {
+        if (shortcut() == 0) return 0;
+        if (target() != null) return 2;
+        if (shortcut() > 0) return has(LLM) ? 1 : 0;
+        return prefs.getInt("engine", 0);
+    }
+
+    private int activePreset() {
+        return shortcut() > 0 ? shortcut() : prefs.getInt("preset", 1);
+    }
+
+    void choosePreset(int number) {
+        if (busy || !keyboard) return;
+        if (number > 0 && target() == null && !has(LLM)) {
+            ui.state("请先在主应用导入 GGUF 模型", 0);
+            return;
+        }
+        if (number == 7 && prefs.getString("custom", "").trim().isEmpty()) {
+            ui.state("请先在主应用保存自定义指令", 0);
+            return;
+        }
+        SharedPreferences.Editor change = prefs.edit().putInt("shortcut", number);
+        // Only Studio can explicitly restore remote access after a local-only choice.
+        if (number == 0) change.putBoolean("localKeys", true);
+        change.apply();
+        ui.state("已切换", 0);
+    }
 
     void configure(Target remote, int engine, int preset, String custom) {
         settingsVersion++;
         selected = remote;
-        prefs.edit().putInt("engine", engine == 1 ? 1 : 0)
+        prefs.edit().remove("localKeys").remove("shortcut").putInt("engine", engine == 1 ? 1 : 0)
                 .putInt("preset", preset).putString("custom", custom).apply();
     }
 
     String processing() {
-        return engine() == 2 ? "自托管 • 将发送转写和指令"
-                : engine() == 1 ? "本机 GGUF" : "仅转录";
+        int selectedEngine = engine();
+        if (selectedEngine == 0) return "仅转录";
+        return (selectedEngine == 2 ? "自托管 • 将发送转写和指令 • " : "本机 GGUF • ")
+                + PRESETS[activePreset() - 1];
     }
 
     boolean recording() { return recording; }
@@ -126,9 +194,9 @@ final class Session {
         }
         long task = ++generation;
         long version = settingsVersion;
-        Target target = selected;
+        Target target = target();
         int engine = engine();
-        int preset = prefs.getInt("preset", 1);
+        int preset = activePreset();
         String custom = preset == 7 ? prefs.getString("custom", "") : "";
         byte[] language = LANG[prefs.getInt("language", 0)].getBytes(UTF_8);
         int mode = prefs.getInt("mode", 1);
@@ -146,10 +214,12 @@ final class Session {
                     recording = false;
                     ui.state("正在转录…", 0);
                 });
+                updateCachePolicy();
+                if (task != generation) return;
                 byte[] raw = count < RATE / 4 ? new byte[]{3} :
                         transcribe(path(ASR), samples, count, language, mode, dictionary);
                 Arrays.fill(samples, 0f);
-                if (engine == 0 || raw[0] != 0) {
+                if (raw[0] != 0) {
                     complete(task, raw);
                     return;
                 }
@@ -158,10 +228,22 @@ final class Session {
                     finish(task, "未检测到有效语音", null);
                     return;
                 }
-                optimize(task, version, text, target, preset, custom);
+                byte[] expansion = snippet(dictionary, text.getBytes(UTF_8));
+                if (expansion[0] != 0) {
+                    hold(task, text, "", "短语匹配失败，未发送文字");
+                } else if (expansion.length > 1) {
+                    finish(task, "已展开本机短语", decode(expansion));
+                } else if (engine == 0) {
+                    finish(task, "转录完成", text);
+                } else {
+                    optimize(task, version, text, target, preset, custom);
+                }
             } catch (RuntimeException e) {
                 finish(task, "无法录音，请检查麦克风和权限", null);
-            } finally { Arrays.fill(samples, 0f); }
+            } finally {
+                Arrays.fill(samples, 0f);
+                Arrays.fill(dictionary, (byte) 0);
+            }
         });
     }
 
@@ -197,18 +279,46 @@ final class Session {
                 if (result[0] != 0) throw new IOException();
                 edited = decode(result).trim();
             }
-            if (edited.isEmpty() || edited.length() > 32768 || version != settingsVersion)
+            if (edited.length() > 32768 || version != settingsVersion)
                 throw new IOException();
-            if (preset == 6) {
+            if (preset == 6 && !edited.isEmpty()) {
                 byte[] simplified = simplify(edited.getBytes(UTF_8));
                 if (simplified[0] != 0) throw new IOException();
                 edited = decode(simplified);
             }
-            finish(task, "优化完成", edited);
+            deliverEdit(task, text, edited);
         } catch (Exception ex) {
             ready.cancel(false);
-            finish(task, "优化未完成，未自动写入", null);
+            hold(task, text, "", "优化失败，未自动写入");
         }
+    }
+
+    private void deliverEdit(long task, String source, String candidate) {
+        if (task != generation) return;
+        if (candidate.length() > 32768 || source.indexOf(0) >= 0 || candidate.indexOf(0) >= 0) {
+            hold(task, source, "", "结果格式异常，未自动写入");
+            return;
+        }
+        int flags = review(source.getBytes(UTF_8), candidate.getBytes(UTF_8));
+        if (flags == 0 && !candidate.trim().isEmpty()) {
+            finish(task, "优化完成", candidate);
+            return;
+        }
+        java.util.List<String> reasons = new java.util.ArrayList<>();
+        if ((flags & 1) != 0) reasons.add("数字、时间或金额");
+        if ((flags & 2) != 0) reasons.add("否定语义");
+        if ((flags & 4) != 0) reasons.add("链接或邮箱");
+        boolean empty = (flags & 8) != 0 || candidate.trim().isEmpty();
+        hold(task, source, empty ? "" : candidate, empty ? "优化结果为空" :
+                "请核对变化  ·  " + String.join("、", reasons));
+    }
+
+    private void hold(long task, String source, String candidate, String reason) {
+        MAIN.post(() -> {
+            if (task != generation) return;
+            busy = recording = false;
+            ui.compare(source, candidate, reason);
+        });
     }
 
     private int capture(long task, float[] samples) {
@@ -237,7 +347,7 @@ final class Session {
                 int elapsed = count / RATE;
                 MAIN.post(() -> {
                     if (task == generation && recording)
-                        ui.state(processing() + "   " + elapsed + " / 120 秒", level);
+                        ui.state("录音中   " + elapsed + " / 120 秒", level);
                 });
             }
         } finally {
@@ -257,8 +367,11 @@ final class Session {
         busy = true;
         ui.state("正在本机生成…", 0);
         run(() -> {
-            if (task == generation)
-                complete(task, rewrite(path(LLM), text.getBytes(UTF_8), prompt.getBytes(UTF_8)));
+            if (task != generation) return;
+            updateCachePolicy();
+            byte[] generated = rewrite(path(LLM), text.getBytes(UTF_8), prompt.getBytes(UTF_8));
+            if (generated[0] == 0) deliverEdit(task, text, decode(generated));
+            else complete(task, generated);
         });
     }
 
@@ -276,7 +389,7 @@ final class Session {
             if (task != generation) return;
             busy = recording = false;
             ui.state(label, 0);
-            if (text != null) ui.result(text);
+            if (text != null && !text.trim().isEmpty()) ui.result(text);
         });
     }
 
@@ -325,6 +438,7 @@ final class Session {
                 if (task != generation) return;
                 if (staging.length() < 1024 || !staging.renameTo(new File(dir, name)))
                     throw new IOException();
+                unload();
                 prefs.edit().putString("model." + name, item == null ? "自选模型" : item.name).apply();
                 MAIN.post(() -> {
                     if (generation == task && LLM.equals(name) && engine() == 0) {

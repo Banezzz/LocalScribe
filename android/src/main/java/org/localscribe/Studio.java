@@ -30,11 +30,12 @@ public final class Studio extends Activity implements Session.Display {
     private TextView status, models;
     private ProgressBar meter;
     private String previous;
+    private Comparison comparison;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        session = new Session(this, this);
+        session = new Session(this, this, false);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(PAPER);
         scroll.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -53,16 +54,26 @@ public final class Studio extends Activity implements Session.Display {
         meter = mic.level();
         LinearLayout row = mic.row();
         record = mic.button(row, "开始听写", true, this::listen);
-        mic.button(row, "取消", false, session::cancel);
+        mic.button(row, "取消", false, () -> {
+            session.cancel();
+            comparison.clear();
+        });
+        comparison = new Comparison(mic, false, value -> {
+            result(value);
+            state("已应用选择", 0);
+        });
         output = mic.field("转录结果可编辑", 4);
         row = mic.row();
         mic.button(row, "撤销替换", false, () -> {
+            if (session.busy()) return;
+            comparison.clear();
             if (previous != null) output.setText(previous);
             previous = null;
         });
         mic.button(row, "清空", false, () -> {
             session.cancel();
             previous = null;
+            comparison.clear();
             output.setText("");
             prompt.setText("");
             state("已清空", 0);
@@ -78,10 +89,18 @@ public final class Studio extends Activity implements Session.Display {
         voice = config.button(row, "导入 .bin", false, () -> choose(1));
         editor = config.button(row, "导入 .gguf", false, () -> choose(2));
         config.title("手动导入其他可信的 Whisper GGML 或 GGUF 文件，不做清单校验。再次导入会替换同类模型。", 13);
+        CheckBox warm = config.add(new CheckBox(this), 10);
+        warm.setText("内存充足时在本机保留模型权重");
+        warm.setChecked(session.prefs.getBoolean("warm", false));
+        warm.setOnCheckedChangeListener((control, checked) -> {
+            session.prefs.edit().putBoolean("warm", checked).apply();
+            if (!checked) Session.releaseWeights();
+        });
         language = picker(config, new String[]{"自动检测", "中文", "英语", "日语", "韩语", "法语", "德语", "西班牙语"},
                 session.prefs.getInt("language", 0));
         mode = picker(config, MODES, session.prefs.getInt("mode", 1));
-        terms = config.field("词典每行一词，支持 错写=>正确", 2);
+        config.title("词典和短语仅保存在本机。整句匹配的短语直接展开，不交给改写模型。", 14);
+        terms = config.field("每行一词，或 错写=>正确\n::问候=>您好！\\n很高兴见到您。", 3);
         terms.setText(session.prefs.getString("terms", ""));
         config.button(config.row(), "保存语言、模式和词典到本机", true, () -> {
             session.prefs.edit().putInt("language", language.getSelectedItemPosition())
@@ -90,9 +109,17 @@ public final class Studio extends Activity implements Session.Display {
             Toast.makeText(this, "已应用到听写和键盘", Toast.LENGTH_SHORT).show();
         });
 
+        config.button(config.row(), "清除本机词典和短语", false, () ->
+                new android.app.AlertDialog.Builder(this).setTitle("清除所有已保存的词典和短语？")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("清除", (dialog, button) -> {
+                            session.prefs.edit().remove("terms").apply();
+                            terms.setText("");
+                        }).show());
+
         Design auto = page.add(new Design(this, 16, -1), 14);
         auto.title("录音后自动优化", 19);
-        auto.title("应用于主应用和语音键盘。键盘会直接输入优化结果。", 14);
+        auto.title("应用于主应用和语音键盘。数字、否定或链接变化时会先提示核对。", 14);
         engine = picker(auto, Transport.AVAILABLE
                 ? new String[]{"仅转录", "本机 GGUF", "自托管"}
                 : new String[]{"仅转录", "本机 GGUF"}, session.engine());
@@ -143,7 +170,8 @@ public final class Studio extends Activity implements Session.Display {
 
         Design keys = page.add(new Design(this, 16, -1), 14);
         keys.title("语音键盘", 19);
-        keys.title("授权麦克风并启用 LocalScribe。每次停止后会直接写入原输入框。", 14);
+        keys.title("滑动键盘上方的预设栏即可切换。选择仅转录会停用键盘自托管，需在此重新应用自动优化设置才能恢复。", 14);
+        keys.title("授权麦克风并启用 LocalScribe。停止后自动输入，需核对的结果请在 30 秒内选择。", 14);
         row = keys.row();
         keys.button(row, "麦克风", false, this::authorize);
         keys.button(row, "启用键盘", false,
@@ -254,7 +282,20 @@ public final class Studio extends Activity implements Session.Display {
     }
 
     private void authorize() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(this, "麦克风已授权", Toast.LENGTH_SHORT).show();
+            return;
+        }
         requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 3);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(code, permissions, grants);
+        if (code != 3) return;
+        boolean allowed = grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED;
+        String note = allowed ? "麦克风已授权，请点击开始听写" : "请在系统设置的应用权限中允许麦克风";
+        state(note, 0);
+        Toast.makeText(this, note, Toast.LENGTH_LONG).show();
     }
 
     private void listen() {
@@ -264,6 +305,7 @@ public final class Studio extends Activity implements Session.Display {
     }
 
     @Override public void state(String label, int level) {
+        if (session.busy()) comparison.clear();
         status.setText(label);
         active.setText("生效中   /   " + session.processing());
 
@@ -288,7 +330,14 @@ public final class Studio extends Activity implements Session.Display {
         output.setText(text);
     }
 
+    @Override public void compare(String source, String candidate, String reason) {
+        draft(source);
+        comparison.show(source, candidate);
+        state(reason, 0);
+    }
+
     @Override public void result(String text) {
+        comparison.clear();
         previous = output.getText().toString();
         output.setText(text);
     }
@@ -296,5 +345,15 @@ public final class Studio extends Activity implements Session.Display {
     @Override protected void onPause() {
         if (session.busy()) session.cancel();
         super.onPause();
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (session != null) Session.releaseWeights();
+    }
+
+    @Override public void onLowMemory() {
+        super.onLowMemory();
+        if (session != null) Session.releaseWeights();
     }
 }
