@@ -44,3 +44,14 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+// Stage only the catalog, never weights or the desktop download helper.
+def catalogDir = layout.buildDirectory.dir('generated/modelCatalog')
+def stageCatalog = tasks.register('stageModelCatalog', Sync) {
+    from file('../models/catalog.json')
+    into catalogDir
+}
+android.sourceSets.main.assets.srcDir(catalogDir)
+tasks.configureEach {
+    if (name == 'preBuild') dependsOn stageCatalog
+}

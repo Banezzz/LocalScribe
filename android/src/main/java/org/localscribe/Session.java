@@ -12,6 +12,8 @@ import android.os.Handler;
 import android.os.Looper;
 import java.io.*;
 import java.util.Arrays;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.concurrent.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -77,6 +79,9 @@ final class Session {
     }
 
     boolean has(String name) { return new File(app.getNoBackupFilesDir(), name).isFile(); }
+    String modelName(String name) {
+        return has(name) ? prefs.getString("model." + name, "已导入") : "未导入";
+    }
     private byte[] path(String name) {
         return new File(app.getNoBackupFilesDir(), name).getAbsolutePath().getBytes(UTF_8);
     }
@@ -270,7 +275,7 @@ final class Session {
     }
 
     // Only replace the previous model after a successful copy to private storage.
-    void install(Uri uri, String name) {
+    void install(Uri uri, String name, CatalogItem item) {
         if (busy || !"content".equals(uri.getScheme())) return;
         long task = ++generation;
         busy = true;
@@ -286,17 +291,35 @@ final class Session {
                     new DataInputStream(src).readFully(header);
                     String magic = ASR.equals(name) ? "lmgg" : "GGUF";
                     if (!magic.equals(new String(header, UTF_8))) throw new IOException();
+                    MessageDigest hash = item == null ? null : MessageDigest.getInstance("SHA-256");
+                    if (hash != null) hash.update(header);
+                    long bytes = header.length;
                     dst.write(header);
                     byte[] buf = new byte[262144];
-                    int n;
+                    int n, lastPercent = 0;
                     while ((n = src.read(buf)) >= 0) {
                         if (task != generation) return;
+                        if (item != null) {
+                            bytes += n;
+                            if (bytes > item.bytes) throw new IOException();
+                            hash.update(buf, 0, n);
+                            int percent = (int) (bytes * 100 / item.bytes);
+                            if (percent > lastPercent) {
+                                lastPercent = percent;
+                                MAIN.post(() -> {
+                                    if (task == generation && busy)
+                                        ui.state("正在校验模型   " + percent + "%", percent);
+                                });
+                            }
+                        }
                         dst.write(buf, 0, n);
                     }
+                    if (item != null && !item.matches(bytes, hash.digest())) throw new IOException();
                 }
                 if (task != generation) return;
                 if (staging.length() < 1024 || !staging.renameTo(new File(dir, name)))
                     throw new IOException();
+                prefs.edit().putString("model." + name, item == null ? "自选模型" : item.name).apply();
                 MAIN.post(() -> {
                     if (generation == task && LLM.equals(name) && engine() == 0) {
                         settingsVersion++;
@@ -304,9 +327,10 @@ final class Session {
                         ui.editorInstalled();
                     }
                 });
-                finish(task, "模型已导入", null);
-            } catch (IOException | RuntimeException e) {
-                finish(task, "导入失败，请检查模型格式和空间", null);
+                finish(task, item == null ? "模型已导入" : "校验通过，已导入 " + item.name, null);
+            } catch (IOException | NoSuchAlgorithmException | RuntimeException e) {
+                finish(task, item == null ? "导入失败，请检查模型格式和空间"
+                        : "导入失败，请核对清单、下载完整性与可用空间", null);
             } finally { staging.delete(); }
         });
     }
