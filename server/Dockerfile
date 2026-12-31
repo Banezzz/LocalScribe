@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 COPY --from=build /src/build/liblocalscribe.so .
 COPY server/localscribe.py LICENSE ./
+COPY licenses/ licenses/
 USER 10001:10001
 ENTRYPOINT ["python", "-I", "-B", "/app/localscribe.py"]
 CMD ["serve"]

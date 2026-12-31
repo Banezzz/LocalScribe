@@ -14,7 +14,7 @@ export LS_GID=$(id -g)
 docker compose -f server/compose.yaml up --build -d
 ```
 
-客户端 Base URL 为 `http://127.0.0.1:8787/v1`，模型 ID 默认 `localscribe`。所有端点使用 Bearer 认证，密钥取自本地 api.token。跨设备使用时在宿主机前置 HTTPS 反代，限制访问来源，禁用请求正文缓存和敏感日志。手机上的回环地址指向手机自身。
+桌面客户端填写完整地址 `http://127.0.0.1:8787/v1/chat/completions`，模型 ID 默认 `localscribe`。所有端点使用 Bearer 认证，密钥取自本地 api.token。跨设备使用时在宿主机前置 HTTPS 反代，限制访问来源，禁用请求正文缓存和敏感日志。手机上的回环地址指向手机自身。
 
 - `GET /health` 检查进程可用性，模型实际可用性需发送一次请求验证。
 - `GET /v1/models` 返回唯一模型。通过 `LS_GGUF` 设置文件名，`LS_MODEL_ID` 设置客户端显示名。
