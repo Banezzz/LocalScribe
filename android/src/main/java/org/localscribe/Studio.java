@@ -32,6 +32,8 @@ public final class Studio extends Activity implements Session.Display {
     private boolean triedVoice;
     private static final int CATALOG_REQUEST = 100;
     private CatalogItem[] catalog;
+    private AdvancedModels advanced;
+    private Design packs;
     private Spinner pickModel;
     private Button browser, verify;
     private EditText output, terms, prompt;
@@ -171,13 +173,14 @@ public final class Studio extends Activity implements Session.Display {
         retry = installed.button(installed.row(), "安装内置 Base Q5", true, this::installStarter);
         center = page.add(new Design(this, 14, -1), 12);
         center.title("下载与导入", 19);
-        welcome = center.title("轻量推荐 Whisper Base Q5，约 60 MB。请下载后返回此处校验导入。", 14);
+        welcome = center.title("轻量推荐 Whisper Base Q5，约 60 MB。", 14);
         buildCatalog(center);
         LinearLayout row = center.row();
         voice = center.button(row, "导入语音", false, () -> choose(1));
         editor = center.button(row, "导入改写", false, () -> choose(2));
         center.title("语音支持 .bin 和 .lsasr，文字改写支持 .gguf。导入后会替换同一栏的旧模型。", 13);
-        AdvancedModels.attach(this, center, session);
+        packs = page.add(new Design(this, 14, -1), 12);
+        advanced = new AdvancedModels(this, packs, session);
         center.button(center.row(), "在浏览器查看选型指南", false, () -> {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(
@@ -416,8 +419,12 @@ public final class Studio extends Activity implements Session.Display {
             }
         });
         LinearLayout row = panel.row();
-        browser = panel.button(row, "1  下载", false, () -> {
+        browser = panel.button(row, ModelFetch.available() ? "下载并安装" : "1  下载", false, () -> {
             CatalogItem item = catalog[pickModel.getSelectedItemPosition()];
+            if (ModelFetch.available()) {
+                AdvancedModels.confirm(this, item.name, "Hugging Face", () -> session.download(item));
+                return;
+            }
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, item.uri)
                         .addCategory(Intent.CATEGORY_BROWSABLE));
@@ -425,9 +432,10 @@ public final class Studio extends Activity implements Session.Display {
                 Toast.makeText(this, "未找到支持下载的浏览器", Toast.LENGTH_LONG).show();
             }
         });
-        verify = panel.button(row, "2  校验导入", false,
+        verify = panel.button(row, ModelFetch.available() ? "校验导入" : "2  校验导入", false,
                 () -> choose(CATALOG_REQUEST + pickModel.getSelectedItemPosition()));
-        panel.title("浏览器将访问 Hugging Face。下载后返回，选择对应文件导入。大小和 SHA-256 匹配后才会替换同类模型。", 13);
+        panel.title(ModelFetch.available() ? "从 Hugging Face 下载并校验，或选择已下载的文件。"
+                : "浏览器将访问 Hugging Face。下载后返回校验导入。", 13);
     }
 
     private void revokeRemote() {
@@ -445,7 +453,10 @@ public final class Studio extends Activity implements Session.Display {
             boolean missing = next.missing(session) != null;
             navigate(missing ? MODELS : SETTINGS);
             state(issue, 0);
-            if (missing && !canUseStarter()) shell.reveal(center);
+            if (missing && next != Recognition.CLASSIC) {
+                advanced.select(next);
+                shell.reveal(packs);
+            } else if (missing && !canUseStarter()) shell.reveal(center);
             return;
         }
         recognition.setSelection(next.ordinal());
@@ -513,7 +524,7 @@ public final class Studio extends Activity implements Session.Display {
     @Override protected void onActivityResult(int request, int code, Intent intent) {
         super.onActivityResult(request, code, intent);
         if (locked()) return;
-        if (AdvancedModels.onResult(this, session, request, code, intent)) return;
+        if (advanced.onResult(request, code, intent)) return;
         if (code != RESULT_OK || intent == null || intent.getData() == null) return;
         int index = request - CATALOG_REQUEST;
         if (request == 1 || request == 2) {
@@ -712,6 +723,7 @@ public final class Studio extends Activity implements Session.Display {
         boolean home = shell.index == HOME;
         boolean mic = micReady();
         shell.lock(locked());
+        advanced.setEnabled(!locked());
         shell.dock.setVisibility(home || session.busy() || !label.equals(initialStatus())
                 ? View.VISIBLE : View.GONE);
         active.setText(session.processing());
