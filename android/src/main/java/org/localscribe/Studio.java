@@ -72,6 +72,8 @@ public final class Studio extends Activity implements Session.Display {
 
     private void buildHome(Design page, Design dock) {
         active = dock.title("", 14);
+        active.setSingleLine(true);
+        active.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         modes = new SpeechSwitch(page, session, this::quickMode);
         setup = page.add(new Design(this, 14, -1), 12);
         setup.title("第一次听写", 19);
@@ -85,7 +87,7 @@ public final class Studio extends Activity implements Session.Display {
             if (i > 0) slot.leftMargin = setup.px(5);
             progress.addView(step, slot);
         }
-        setup.title("试说「明天下午三点开会」，再点停止。无需先启用键盘。", 14);
+        setup.title("试说「明天下午三点开会」，再点停止。键盘可以稍后设置。", 14);
         authorizeStep = setup.button(setup.row(), "允许麦克风", false, this::authorize);
         Design mic = page.add(new Design(this, 16, -1), 12);
         LinearLayout row = dock.row();
@@ -93,9 +95,15 @@ public final class Studio extends Activity implements Session.Display {
         record.setTextSize(18);
         record.setMinimumHeight(dock.px(56));
         row.setGravity(Gravity.CENTER_VERTICAL);
-        cancel = dock.button(row, "取消", false, this::cancelTask);
-        // Changing feedback below the main action never moves the stop target.
-        status = dock.title("", 16);
+        // Keep the entire button as the stop target, including the right edge.
+        LinearLayout feedback = dock.add(new LinearLayout(this), 6);
+        feedback.setGravity(Gravity.CENTER_VERTICAL);
+        status = new TextView(this);
+        status.setTextSize(15);
+        status.setMaxLines(3);
+        feedback.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
+        cancel = dock.button(feedback, "取消", false, this::cancelTask);
+        cancel.setLayoutParams(new LinearLayout.LayoutParams(dock.px(78), -2));
         meter = dock.level();
         preview = dock.preview();
         comparison = new Comparison(mic, false, value -> {
@@ -170,7 +178,7 @@ public final class Studio extends Activity implements Session.Display {
         Design installed = page.add(new Design(this, 14, -1), 0);
         installed.title("已安装", 19);
         models = installed.title("", 15);
-        retry = installed.button(installed.row(), "安装内置 Base Q5", true, this::installStarter);
+        retry = installed.button(installed.row(), "安装内置听写模型", true, this::installStarter);
         center = page.add(new Design(this, 14, -1), 12);
         center.title("下载与导入", 19);
         welcome = center.title("轻量推荐 Whisper Base Q5，约 60 MB。", 14);
@@ -194,7 +202,7 @@ public final class Studio extends Activity implements Session.Display {
 
     private void buildSettings(Design page) {
         config = page.add(new Design(this, 14, -1), 0);
-        config.title("听写", 19);
+        config.title("听写设置", 19);
         CheckBox previewSetting = config.add(new CheckBox(this), 10);
         previewSetting.setText("主应用和键盘中显示本机实时预览");
         previewSetting.setChecked(session.prefs.getBoolean("preview", true));
@@ -209,7 +217,7 @@ public final class Studio extends Activity implements Session.Display {
         });
         config.title("语音识别方案", 17);
         config.title("主应用和键盘共用此选择，独立于文字改写。极速、均衡和精准支持中英和自动检测，不支持语音直接译英。", 13);
-        recognition = picker(config, Recognition.labels(), session.recognition().ordinal());
+        recognition = picker(config, new String[]{"经典 · 多语言", "极速 · X-ASR", "均衡 · Qwen 0.6B", "精准 · Qwen 1.7B"}, session.recognition().ordinal());
         config.title("可用内存建议 · 极速 0.8 GB，均衡 3 GB，精准 4.5 GB，另需系统保留空间。低内存设备建议经典方案的 Base Q5 或 Paraformer。", 13);
         language = picker(config, new String[]{"自动检测", "中文", "英语", "日语", "韩语", "法语", "德语", "西班牙语"},
                 session.prefs.getInt("language", 0));
@@ -714,7 +722,7 @@ public final class Studio extends Activity implements Session.Display {
     }
 
     @Override public void timing(long millis) {
-        latency.setText(millis < 0 ? "听写结果" : "听写结果   ·   用时 " + millis + " ms");
+        latency.setText(millis < 0 ? "听写结果" : "听写结果   ·   停止后 " + millis + " ms");
     }
 
     @Override public void state(String label, int level) {
@@ -727,6 +735,11 @@ public final class Studio extends Activity implements Session.Display {
         shell.dock.setVisibility(home || session.busy() || !label.equals(initialStatus())
                 ? View.VISIBLE : View.GONE);
         active.setText(session.processing());
+        if (session.hasStarter() && !need && session.engine() == 0) {
+            active.setText(session.modelName(session.recognition().preview) + "  ·  " + session.recognition().label
+                    + (session.recognition().verifier != null ? "校对" : "") + "  ·  本机");
+        }
+        if (!locked()) recognition.setSelection(session.recognition().ordinal());
         active.setVisibility(home ? View.VISIBLE : View.GONE);
         status.setText(label);
         meter.setProgress(level);
@@ -737,7 +750,7 @@ public final class Studio extends Activity implements Session.Display {
                 session.recognition().verifier == null ? "停止并转录" : "停止并校对");
         record.setVisibility(home ? View.VISIBLE : View.GONE);
         cancel.setVisibility(locked() ? View.VISIBLE : View.GONE);
-        ((View) record.getParent()).setVisibility(home || locked() ? View.VISIBLE : View.GONE);
+        ((View) record.getParent()).setVisibility(home && !review ? View.VISIBLE : View.GONE);
         modes.update(review);
         setup.setVisibility((!triedVoice || need || !mic) && !locked() ? View.VISIBLE : View.GONE);
         step(0, "模型", !need, need);

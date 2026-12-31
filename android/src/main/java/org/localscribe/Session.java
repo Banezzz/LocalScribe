@@ -111,6 +111,7 @@ final class Session {
     private long stoppedAt = -1;
     private boolean privateInput;
     private static final String STARTER = "ggml-base-q5_1.bin";
+    private static final String FAST_STARTER = "x-asr-160.lsasr";
     private final boolean starterPresent;
 
     Session(Context context, Display display, boolean keyboard) {
@@ -122,7 +123,7 @@ final class Session {
         if (!keyboard) {
             try {
                 String[] assets = app.getAssets().list("");
-                present = assets != null && Arrays.asList(assets).contains(STARTER);
+                present = assets != null && Arrays.asList(assets).containsAll(Arrays.asList(STARTER, FAST_STARTER));
             } catch (IOException ignored) { /* Model import remains available. */ }
         }
         starterPresent = present;
@@ -324,6 +325,11 @@ final class Session {
                 }
                 String text = decode(raw);
                 if (task != generation) return;
+                if (TranscriptGuard.repeated(text)) {
+                    String first = stream.original().trim().isEmpty() ? text : stream.original();
+                    hold(task, first, "", "检测到连续重复，请核对原文或重录");
+                    return;
+                }
                 if (stream.reviewFlags() != 0) {
                     holdSpeech(task, stream.original(), text, stream.reviewFlags());
                     return;
@@ -414,6 +420,10 @@ final class Session {
         if (task != generation) return;
         if (candidate.length() > 32768 || source.indexOf(0) >= 0 || candidate.indexOf(0) >= 0) {
             hold(task, source, "", "结果格式异常，未自动写入");
+            return;
+        }
+        if (TranscriptGuard.repeated(candidate)) {
+            hold(task, source, "", "改写中出现连续重复，请核对原文");
             return;
         }
         int flags = review(source.getBytes(UTF_8), candidate.getBytes(UTF_8));
@@ -570,6 +580,7 @@ final class Session {
         run(() -> {
             File dir = app.getNoBackupFilesDir();
             File staging = new File(dir, "model.partial");
+            File bundled = new File(dir, "streaming.partial");
             try {
                 if (task != generation) return;
                 if (staging.exists() && !staging.delete()) throw new IOException();
@@ -608,13 +619,38 @@ final class Session {
                     if (label == null) label = "自选模型";
                 }
                 boolean firstPreview = slot.equals(SpeechModel.X160.slot) && !has(ASR) && !has(slot);
+                if (starter) {
+                    MAIN.post(() -> {
+                        if (task == generation && busy) ui.state("准备离线听写 · 校验 X-ASR", 0);
+                    });
+                    try (InputStream src = app.getAssets().open(FAST_STARTER)) {
+                        ModelCopy.stage(src, bundled, null, value -> {
+                            if (generation != task) throw new InterruptedIOException();
+                        });
+                    }
+                    // Native validation checks the full package against the pinned digest.
+                    if (packageKind(bundled.getAbsolutePath().getBytes(UTF_8)) != 3)
+                        throw new IOException();
+                }
+                boolean trialFast = false;
                 synchronized (this) {
                     if (task != generation) return;
                     if (starter && (has(ASR) || has(SpeechModel.X160.slot))) throw new IOException();
                     if (staging.length() < 1024 || !staging.renameTo(new File(dir, slot)))
                         throw new IOException();
                     SharedPreferences.Editor change = prefs.edit().putString("model." + slot, label);
-                    if (firstPreview && recognition() == Recognition.CLASSIC)
+                    if (starter) {
+                        File fast = new File(dir, SpeechModel.X160.slot);
+                        if (!bundled.renameTo(fast)) {
+                            // This is a new installation. Leave the first model usable.
+                            change.apply();
+                            finish(task, "Base Q5 已就绪，极速模型未能安装", null);
+                            return;
+                        }
+                        change.putString("model." + fast.getName(), SpeechModel.X160.label);
+                        trialFast = Recognition.FAST.resourceError(app) == null;
+                        change.putString("recognition", (trialFast ? Recognition.FAST : Recognition.CLASSIC).name());
+                    } else if (firstPreview && recognition() == Recognition.CLASSIC)
                         change.putString("recognition", Recognition.FAST.name());
                     change.apply();
                 }
@@ -626,12 +662,13 @@ final class Session {
                         ui.editorInstalled();
                     }
                 });
-                finish(task, starter ? "Base Q5 已就绪，允许麦克风后即可听写" : "已导入 " + label, null);
+                String ready = trialFast ? "极速已就绪 · 中英实时听写" : "经典已就绪 · 可用内存充足时可切换极速";
+                finish(task, starter ? ready : "已导入 " + label, null);
             } catch (IOException | RuntimeException e) {
                 finish(task, e instanceof ModelCopy.Problem ? e.getMessage()
                         : starter ? "内置模型准备失败，请检查可用空间后重试"
                         : "安装失败，请检查文件是否完整、来源是否可用以及剩余空间", null);
-            } finally { staging.delete(); }
+            } finally { staging.delete(); bundled.delete(); }
         });
     }
 }
