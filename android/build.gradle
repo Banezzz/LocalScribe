@@ -49,6 +49,8 @@ android {
 def catalogDir = layout.buildDirectory.dir('generated/modelCatalog')
 def stageCatalog = tasks.register('stageModelCatalog', Sync) {
     from file('../models/catalog.json')
+    from file('../LICENSE')
+    from('../licenses') { into 'licenses' }
     into catalogDir
 }
 android.sourceSets.main.assets.srcDir(catalogDir)
