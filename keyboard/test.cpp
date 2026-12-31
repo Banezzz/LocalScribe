@@ -87,8 +87,12 @@ void test(void* db) {
     for (const char* q : {"zhongguo", "zhongg", "zguo", "zg"}) first(db, q, 0, "中国");
     first(db, "jintian", 0, "今天");
     first(db, "niha", 0, "你好");
+    for (const auto& c : query(db, "niha", 0))
+        require(c.word != "你好爱", "partial syllables should favor real completions");
     first(db, "woaini", 0, "我爱你");
     first(db, "mingtianxiawusandian", 0, "明天下午三点");
+    first(db, "mtxwsd", 0, "明天下午三点");
+    first(db, "mingtianxwsd", 0, "明天下午三点");
     first(db, "64426", 1, "你好");
     first(db, "962464", 1, "我爱你");
     first(db, "xian", 0, "先");
