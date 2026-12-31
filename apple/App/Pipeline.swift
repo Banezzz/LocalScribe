@@ -163,7 +163,7 @@ struct Recipe {
     }
 }
 
-private final class Remote: NSObject, URLSessionTaskDelegate {
+final class Remote: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
@@ -186,22 +186,9 @@ private final class Remote: NSObject, URLSessionTaskDelegate {
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "model": config.model, "messages": messages, "stream": false, "temperature": 0
         ])
-        let options = URLSessionConfiguration.ephemeral
-        options.urlCache = nil
-        options.httpCookieStorage = nil
-        options.urlCredentialStorage = nil
-        options.timeoutIntervalForResource = 35
-        let session = URLSession(configuration: options, delegate: Remote(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-        try Task.checkCancellation()
-        let (bytes, response) = try await session.bytes(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+        let (data, http) = try await requestData(request)
+        guard http.statusCode == 200 else {
             throw Failure("自托管服务拒绝请求，请检查地址、凭据和模型")
-        }
-        var data = Data()
-        for try await byte in bytes {
-            guard data.count < 262144 else { throw Failure("服务返回内容过大") }
-            data.append(byte)
         }
         struct Response: Decodable {
             struct Choice: Decodable {
@@ -217,5 +204,26 @@ private final class Remote: NSObject, URLSessionTaskDelegate {
         guard case let value = output.trimmingCharacters(in: .whitespacesAndNewlines),
               !value.contains("\0"), value.utf8.count <= 65536 else { throw Failure("未获得有效的改写结果") }
         return value
+    }
+
+    static func requestData(_ request: URLRequest, limit: Int = 262144) async throws -> (Data, HTTPURLResponse) {
+        let options = URLSessionConfiguration.ephemeral
+        options.requestCachePolicy = .reloadIgnoringLocalCacheData
+        options.httpShouldSetCookies = false
+        options.urlCache = nil
+        options.httpCookieStorage = nil
+        options.urlCredentialStorage = nil
+        options.timeoutIntervalForResource = 35
+        let session = URLSession(configuration: options, delegate: Remote(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        try Task.checkCancellation()
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else { throw Failure("服务响应格式无效") }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw Failure("服务返回内容过大") }
+            data.append(byte)
+        }
+        return (data, http)
     }
 }

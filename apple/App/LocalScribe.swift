@@ -76,6 +76,8 @@ struct Workspace: View {
     @Environment(\.scenePhase) private var scene
     @FocusState private var draftFocused: Bool
     @StateObject private var ui: Presentation
+    @StateObject private var releases = ReleaseMonitor()
+    @AppStorage("updates.automatic") private var automatic = false
     init(studio: Studio, page: Int = 0) {
         self.studio = studio
         _ui = StateObject(wrappedValue: Presentation(page: page))
@@ -127,6 +129,9 @@ struct Workspace: View {
         }
         .background(colorScheme == .dark ? Color(red: 0.07, green: 0.10, blue: 0.11) : Color(red: 0.945, green: 0.967, blue: 0.962))
         .tint(teal)
+        #if !LS_RENDER
+        .task { if automatic { releases.check() } }
+        #endif
         .fileImporter(isPresented: $ui.importing, allowedContentTypes: [.data]) { result in
             defer { ui.picker = nil; ui.paired = false }
             if let kind = ui.picker, case .success(let url) = result { studio.install(kind, url, paired: ui.paired) }
@@ -419,6 +424,7 @@ struct Workspace: View {
             #endif
         }.toggleStyle(.switch).surface().disabled(studio.busy || studio.session)
         rules
+        SyncCard(studio: studio).surface().disabled(studio.busy || studio.session)
         VStack(alignment: .leading, spacing: 12) {
             Text("自托管文字优化").font(.headline)
             Text("只在听写页选中自托管时发送本次文字、指令和风格偏好。服务设置仅在当前进程有效。")
@@ -433,6 +439,19 @@ struct Workspace: View {
                 if remote { studio.recipe.engine = .plain }
             }
         }.surface().disabled(studio.busy || studio.session)
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle("打开窗口时向 GitHub 检查更新", isOn: $automatic)
+                .toggleStyle(.switch).onChange(of: automatic) { _, value in
+                    if value { releases.check() } else { releases.cancel() }
+                }
+            Text("包含预览版。仅检查公开发布信息，不自动下载或安装。")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button("立即检查") { releases.check() }
+                Link("打开发行页面", destination: URL(string: "https://github.com/Banezzz/LocalScribe/releases")!)
+            }
+            if !releases.note.isEmpty { Text(releases.note).font(.caption) }
+        }.surface()
     }
 
     private var rules: some View {
