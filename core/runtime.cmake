@@ -38,13 +38,16 @@ FetchContent_MakeAvailable(sherpa_runtime)
 set(pkg "${sherpa_runtime_SOURCE_DIR}")
 set(lib "${pkg}/lib")
 set(headers "${pkg}/include")
-if(ANDROID)
+# Android and Linux arm64 binary distributions omit the public C header.
+if(ANDROID OR bundle STREQUAL "linux-aarch64-shared-cpu")
     FetchContent_Declare(sherpa_headers
         URL https://codeload.github.com/k2-fsa/sherpa-onnx/tar.gz/refs/tags/v1.12.20
         URL_HASH SHA256=1fdd05cd2552875a2d9dae13e415447ef422d939778b89be0bc4ed83ea2b9aef
         SOURCE_SUBDIR headers-only)
     FetchContent_MakeAvailable(sherpa_headers)
     set(headers "${sherpa_headers_SOURCE_DIR}")
+endif()
+if(ANDROID)
     set(lib "${pkg}/jniLibs/${ANDROID_ABI}")
     if(NOT EXISTS "${lib}/libsherpa-onnx-c-api.so")
         set(lib "${pkg}/${ANDROID_ABI}")
