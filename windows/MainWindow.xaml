@@ -35,7 +35,7 @@
     <StackPanel DockPanel.Dock="Top" x:Name="Setup" Margin="0,14,0,14">
       <DockPanel>
         <Button Content="选择 Whisper 模型" DockPanel.Dock="Right" Click="ChooseWhisper" />
-        <TextBlock x:Name="ModelLabel" Text="未选择语音模型   ·   GGML .bin" TextTrimming="CharacterEllipsis"
+        <TextBlock x:Name="ModelLabel" Text="请到「模型中心」下载，或打开本地 GGML .bin" TextTrimming="CharacterEllipsis"
             VerticalAlignment="Center" Margin="0,0,12,0" />
       </DockPanel>
       <WrapPanel Margin="0,10,0,12">
@@ -79,7 +79,7 @@
         <Button Content="选择 GGUF" Click="ChooseWriter" Padding="10,5" Margin="0,0,8,0" />
         <Button Content="配置自托管" Click="ConfigureHosted" Padding="10,5" />
       </WrapPanel>
-      <TextBlock x:Name="EngineHint" TextWrapping="Wrap" Foreground="{StaticResource Teal}" Margin="0,0,0,6" />
+      <TextBlock x:Name="EngineHint" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Teal}" Margin="0,0,0,6" />
       <TextBlock x:Name="KeysLabel" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
     </StackPanel>
     <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
@@ -102,6 +102,22 @@
           </DockPanel>
           <TextBox x:Name="Editor" AcceptsReturn="True" FontSize="18" AutomationProperties.Name="听写结果" />
         </DockPanel>
+      </TabItem>
+      <TabItem Header="模型中心">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="0,0,8,0">
+            <TextBlock Text="Whisper 负责听写，Qwen 负责本机编辑。可分别选择一个。"
+                TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,8" />
+            <ComboBox x:Name="CatalogPicker" DisplayMemberPath="Label" MaxDropDownHeight="320"
+                AutomationProperties.Name="可用模型" Margin="0,0,0,10" />
+            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,10"
+                Text="点击后先核对本机文件。缺少文件时才访问 Hugging Face 及其 CDN 下载模型，只发送下载请求。通过大小和 SHA-256 校验后启用。录音和转写文字不会随下载发送。" />
+            <Button x:Name="InstallButton" Content="下载或启用所选模型" HorizontalAlignment="Left"
+                Click="InstallModel" Background="{StaticResource Teal}" Foreground="White" />
+            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,10,0,0"
+                Text="保存到 %LOCALAPPDATA%&#92;LocalScribe&#92;Models。重启后可在此离线重新启用，也可以直接从磁盘选择模型。" />
+          </StackPanel>
+        </ScrollViewer>
       </TabItem>
       <TabItem Header="个人词典">
         <DockPanel>

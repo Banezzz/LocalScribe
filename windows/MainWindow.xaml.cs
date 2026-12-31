@@ -11,7 +11,7 @@ namespace LocalScribe;
 
 public partial class MainWindow : Window
 {
-    private enum Stage { Ready, Listening, Stopping, Thinking }
+    private enum Stage { Ready, Listening, Stopping, Thinking, Installing }
     private enum Editing { None, Gguf, Hosted }
     private Editing EngineChoice => (Editing)Engine.SelectedIndex;
     private Stage stage;
@@ -32,6 +32,17 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        try
+        {
+            var entries = ModelCatalog.Read();
+            CatalogPicker.ItemsSource = entries;
+            CatalogPicker.SelectedItem = entries.FirstOrDefault(x => x.Id == "small-q5_1") ?? entries.First();
+        }
+        catch
+        {
+            InstallButton.IsEnabled = false;
+            Message.Text = "模型清单无法读取，请直接选择本地模型。";
+        }
         timer.Tick += Tick;
         Engine.SelectionChanged += (_, _) => UpdateEngine();
         Preset.SelectionChanged += (_, _) =>
@@ -119,6 +130,52 @@ public partial class MainWindow : Window
         writer = path;
         Engine.SelectedIndex = (int)Editing.Gguf;
         UpdateEngine();
+    }
+
+    private async void InstallModel(object sender, RoutedEventArgs e)
+    {
+        if (stage != Stage.Ready || CatalogPicker.SelectedItem is not ModelEntry entry) return;
+        using var request = new CancellationTokenSource(TimeSpan.FromMinutes(45));
+        activeRequest = request;
+        SetStage(Stage.Installing, "检查模型文件", entry.Label);
+        Badge.Text = "●  模型校验与下载";
+        var progress = new Progress<int>(percent =>
+        {
+            if (request != activeRequest || cancelled) return;
+            StateLabel.Text = $"正在下载   {percent}%";
+            Meter.Value = percent / 100.0;
+        });
+        try
+        {
+            string path = await Task.Run(() => ModelCatalog.Install(entry, progress, request.Token));
+            request.Token.ThrowIfCancellationRequested();
+            if (entry.Kind == "speech")
+            {
+                model = path;
+                ModelLabel.Text = entry.Name;
+            }
+            else
+            {
+                writer = path;
+                WriterLabel.Text = entry.Name;
+                Engine.SelectedIndex = (int)Editing.Gguf;
+            }
+            SetStage(Stage.Ready, "已校验并启用", entry.Label);
+        }
+        catch (OperationCanceledException)
+        {
+            SetStage(Stage.Ready, cancelled ? "已取消" : "下载超时", "未切换模型。");
+        }
+        catch (Exception ex)
+        {
+            SetStage(Stage.Ready, "未启用新模型", ex is InvalidDataException ? ex.Message
+                : "请检查网络连接、磁盘空间与本机模型目录，或直接选择本地文件。");
+        }
+        finally
+        {
+            activeRequest = null;
+            UpdateEngine();
+        }
     }
 
     private void ConfigureHosted(object sender, RoutedEventArgs e) => HostedTab.IsSelected = true;
@@ -242,7 +299,7 @@ public partial class MainWindow : Window
         target = null;
         Stop();
         CancelButton.IsEnabled = false;
-        Message.Text = "本次结果将丢弃。正在等待本机任务完成。";
+        Message.Text = stage == Stage.Installing ? "正在取消下载或校验…" : "本次结果将丢弃。正在等待本机任务完成。";
     }
 
     private async void Finished(Exception? error)
