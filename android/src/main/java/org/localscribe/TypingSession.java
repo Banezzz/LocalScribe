@@ -19,6 +19,7 @@ final class TypingSession {
         boolean accepts(EditorInfo editor, InputConnection connection);
         void drawChoices();
         void drawKeys();
+        void explainPreedit();
     }
 
     private final Host host;
@@ -26,11 +27,11 @@ final class TypingSession {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayDeque<Integer> pendingSelections = new ArrayDeque<>();
     private final ArrayDeque<Runnable> afterLookup = new ArrayDeque<>();
-    private final Runnable expire = () -> reset(true);
+    private final Runnable expire = this::abort;
     private EditorInfo editor;
     private InputConnection field;
     private String raw = "";
-    private int caret, revision;
+    private int caret, revision, boundInputType;
     private boolean selected, awaiting, composing;
     private List<Candidate> choices = Collections.emptyList();
     boolean english, nine, direct, numeric, phone, address, email, password;
@@ -45,6 +46,7 @@ final class TypingSession {
         detach();
         if (e == null) return;
         editor = e;
+        boundInputType = e.inputType;
         field = connection;
         caret = Math.min(e.initialSelStart, e.initialSelEnd);
         selected = e.initialSelStart != e.initialSelEnd;
@@ -65,7 +67,8 @@ final class TypingSession {
     }
 
     boolean active() {
-        return editor != null && field != null && host.accepts(editor, field);
+        return editor != null && editor.inputType == boundInputType
+                && field != null && host.accepts(editor, field);
     }
 
     String buffer() { return raw; }
@@ -73,24 +76,29 @@ final class TypingSession {
     int revision() { return revision; }
     boolean multiline() { return DictationKeyboard.multiline(editor); }
     boolean waiting() { return awaiting; }
+    boolean hasPinyin() { return !english && !raw.isEmpty(); }
 
     void detach() {
         reset(false);
+        pendingSelections.clear();
         field = null;
         editor = null;
         shift = 0;
     }
 
-    void abort() { reset(true); }
+    void abort() {
+        pendingSelections.clear();
+        reset(true);
+    }
 
     private void reset(boolean repaint) {
         // Finish only our own composing span and only on the original connection.
-        if (composing && active()) field.finishComposingText();
+        boolean finish = composing && active();
         composing = false;
         raw = "";
-        pendingSelections.clear();
         afterLookup.clear();
         invalidate();
+        if (finish) field.finishComposingText();
         if (repaint) host.drawChoices();
     }
 
@@ -125,16 +133,26 @@ final class TypingSession {
         });
     }
 
-    void selection(int start, int end) {
+    void selection(int start, int end, int composingStart, int composingEnd) {
+        boolean wasSelected = selected;
         selected = start != end;
         // Hosts can coalesce several IME-originated cursor changes.
-        if (!selected && pendingSelections.contains(end)) {
-            while (pendingSelections.removeFirst() != end) { /* consume acknowledgments */ }
+        if (!selected && caret < 0 && composing && composingStart >= 0
+                && composingEnd == end && raw.length() == composingEnd - composingStart) {
+            caret = end;
             return;
         }
-        if (!selected && end == caret) return;
+        if (!selected && pendingSelections.contains(end)) {
+            while (pendingSelections.removeFirst() != end) { /* consume acknowledgments */ }
+            if (!pendingSelections.isEmpty()) return;
+            if (!composing || (composingStart >= 0 && composingEnd == end)) return;
+        } else if (!selected && !wasSelected && end == caret
+                && (!composing || (composingStart >= 0 && composingEnd == end))) {
+            return;
+        }
+        // A user move or an editor that ended composing invalidates every pending choice.
         caret = Math.min(start, end);
-        reset(true);
+        abort();
     }
 
     private void expect(int next) {
@@ -165,7 +183,10 @@ final class TypingSession {
         if (direct) {
             write(key, false);
         } else {
-            if (raw.length() == 64 && !keepRaw()) return;
+            if (raw.length() == 64) {
+                if (hasPinyin()) { host.explainPreedit(); return; }
+                if (!keepRaw()) return;
+            }
             String word = raw + key;
             if (english && !write(word, true)) {
                 reset(true);
@@ -181,7 +202,7 @@ final class TypingSession {
         }
     }
 
-    // Explicit raw choice, or a switch to another typing layout.
+    // Chinese preedit may be inserted literally only by an explicit raw-text choice.
     boolean keepRaw() {
         if (!active()) return false;
         if (!english && !raw.isEmpty() && !write(raw, false)) return false;
@@ -229,7 +250,10 @@ final class TypingSession {
         }
         reset(true);
         if (selected) write("", false);
-        else if (field.deleteSurroundingTextInCodePoints(1, 0)) caret = -1;
+        else if (field.deleteSurroundingTextInCodePoints(1, 0)) {
+            pendingSelections.clear();
+            caret = -1;
+        }
     }
 
     void literal(String value) {
@@ -242,12 +266,19 @@ final class TypingSession {
             if (afterLookup.size() < 64) afterLookup.addLast(() -> literal(value));
             return;
         }
-        if (!english && !raw.isEmpty() && !choices.isEmpty()) {
-            Candidate candidate = choices.get(0);
-            if (" ".equals(value) || candidate.consumed == raw.length()) {
-                choose(revision, candidate);
-                if (" ".equals(value) || !raw.isEmpty()) return;
+        if (hasPinyin()) {
+            if (choices.isEmpty()) {
+                host.explainPreedit();
+                return;
             }
+            Candidate candidate = choices.get(0);
+            boolean space = " ".equals(value);
+            if (!space && candidate.consumed != raw.length()) {
+                host.explainPreedit();
+                return;
+            }
+            choose(revision, candidate);
+            if (space || !raw.isEmpty()) return;
         }
         if (keepRaw()) write(value, false);
     }
@@ -258,6 +289,7 @@ final class TypingSession {
     }
 
     void move(boolean right) {
+        if (hasPinyin()) { host.explainPreedit(); return; }
         if (keepRaw()) keyEvent(right ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT);
     }
 
@@ -268,7 +300,7 @@ final class TypingSession {
     }
 
     String enterLabel() {
-        if (!raw.isEmpty()) return "原文";
+        if (!english && !raw.isEmpty()) return "原文";
         switch (action()) {
             case EditorInfo.IME_ACTION_GO: return "前往";
             case EditorInfo.IME_ACTION_SEARCH: return "搜索";
@@ -280,11 +312,11 @@ final class TypingSession {
         }
     }
 
-    // This is the only editor action path. A tap during preedit only accepts the raw input.
+    // This is the only editor action path. A Pinyin preedit tap only accepts raw input.
     void enter() {
         if (!active()) return;
-        boolean hadText = !raw.isEmpty();
-        if (!keepRaw() || hadText) return;
+        boolean pinyin = !english && !raw.isEmpty();
+        if (!keepRaw() || pinyin) return;
         int action = action();
         if (action > EditorInfo.IME_ACTION_NONE) field.performEditorAction(action);
         else if (multiline()) write("\n", false);

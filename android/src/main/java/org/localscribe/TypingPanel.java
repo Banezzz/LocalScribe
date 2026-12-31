@@ -40,7 +40,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     private Button enter, repeat;
     private Page page = Page.LETTERS;
     private int group, keyGeneration;
-    private long lastShift;
+    private long lastShift, lastTip;
     private boolean expanded;
     private String hint = "";
     private EditorInfo editor;
@@ -91,10 +91,30 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         typing.abort();
     }
 
-    void selection(int start, int end) { typing.selection(start, end); }
+    void selection(int start, int end, int composingStart, int composingEnd) {
+        typing.selection(start, end, composingStart, composingEnd);
+    }
 
     @Override public boolean accepts(EditorInfo e, InputConnection field) {
         return editor == e && ime.acceptsTyping(e, field);
+    }
+
+    @Override public void explainPreedit() {
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastTip < 1600) return;
+        lastTip = now;
+        String note = "请先选词、点「原文」确认拼音，或退格清除";
+        Toast.makeText(ime, note, Toast.LENGTH_SHORT).show();
+        strip.announceForAccessibility(note);
+    }
+
+    boolean prepareSwitch() {
+        if (typing.hasPinyin()) {
+            explainPreedit();
+            return false;
+        }
+        abort();
+        return true;
     }
 
     boolean canSwitch() { return !typing.direct; }
@@ -102,7 +122,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     boolean canEmoji() { return !typing.numeric && !typing.password; }
 
     void switchLayout() {
-        if (!canSwitch() || !typing.keepRaw()) return;
+        if (!canSwitch() || !prepareSwitch()) return;
         typing.english = false;
         typing.nine = !typing.nine;
         typing.shift = 0;
@@ -122,7 +142,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     }
 
     private void open(Page next) {
-        if (!typing.keepRaw()) return;
+        if (!prepareSwitch()) return;
         page = next;
         expanded = false;
         drawKeys();
@@ -130,7 +150,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     }
 
     private void language() {
-        if (!canSwitch() || !typing.keepRaw()) return;
+        if (!canSwitch() || !prepareSwitch()) return;
         typing.english = !typing.english;
         typing.shift = 0;
         open(Page.LETTERS);
@@ -249,14 +269,59 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         });
     }
 
+    private void space(LinearLayout row, String label, float weight) {
+        Button bar = key(row, label, "空格", weight, -1, () -> typing.literal(" "));
+        bar.setTooltipText("左右滑动移动光标");
+        bar.setOnTouchListener(new OnTouchListener() {
+            final int step = dp(18);
+            float x;
+            boolean sliding, dropped;
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        x = event.getX();
+                        dropped = sliding = false;
+                        view.setPressed(true);
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        if (dropped || !typing.active()) return true;
+                        if (Math.abs(event.getX() - x) < step) break;
+                        sliding = true;
+                        if (typing.hasPinyin()) {
+                            explainPreedit();
+                            dropped = true;
+                            break;
+                        }
+                        while (Math.abs(event.getX() - x) >= step) {
+                            boolean right = event.getX() > x;
+                            typing.move(right);
+                            x += right ? step : -step;
+                        }
+                        break;
+                    case MotionEvent.ACTION_UP:
+                        view.setPressed(false);
+                        if (!sliding && !dropped && view.isAttachedToWindow()
+                                && event.getY() >= 0 && event.getY() < view.getHeight())
+                            view.performClick();
+                        break;
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                    case MotionEvent.ACTION_CANCEL:
+                        dropped = true;
+                        view.setPressed(false);
+                        break;
+                }
+                return true;
+            }
+        });
+    }
+
     private void bottom(boolean symbols) {
         LinearLayout row = row();
         if (symbols) utility(row, "ABC", "返回字母键盘", 1.25f, () -> open(Page.LETTERS));
         else utility(row, "123", "数字与符号", 1.25f, () -> open(Page.NUMBERS));
         if (canSwitch()) utility(row, typing.english ? "中" : "英", typing.english ? "切换中文" : "切换英文", 1, this::language);
         literal(row, typing.address ? (typing.email ? "@" : "/") : typing.english ? "," : "，");
-        key(row, typing.english ? "space" : typing.nine ? "九键 · 空格" : "拼音 · 空格",
-                "空格", 3.2f, -1, () -> typing.literal(" "));
+        space(row, typing.english ? "space" : typing.nine ? "九键 · 空格" : "拼音 · 空格", 3.2f);
         literal(row, typing.english ? "." : "。");
         action(row, 1.65f);
     }
@@ -360,7 +425,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         }
         LinearLayout row = row();
         utility(row, "ABC", "返回字母键盘", 1, () -> open(Page.LETTERS));
-        utility(row, "空格", "空格", 1, () -> typing.literal(" "));
+        space(row, "空格", 1);
         erase(row, 1);
         action(row, 1);
     }
