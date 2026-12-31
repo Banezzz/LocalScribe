@@ -9,10 +9,82 @@ internal static class Native
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
-    private static extern int ls_transcribe(
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string path, [In] float[] pcm, int count,
+    private static extern int ls_seal([MarshalAs(UnmanagedType.LPUTF8Str)] string password,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string terms, [MarshalAs(UnmanagedType.LPUTF8Str)] string style, out nint cipher);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern int ls_unseal([MarshalAs(UnmanagedType.LPUTF8Str)] string password,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string cipher, out nint terms, out nint style);
+
+    public static string Seal(string password, string terms, string style)
+    {
+        int status = ls_seal(password, terms, style, out var output);
+        return Check(status, output);
+    }
+
+    public static (string Terms, string Style) Unseal(string password, string cipher)
+    {
+        int status = ls_unseal(password, cipher, out var terms, out var style);
+        try
+        {
+            if (status != 0 || terms == 0 || style == 0)
+                throw new InvalidDataException("解密失败，请检查同步口令及服务内容。");
+            return (Marshal.PtrToStringUTF8(terms)!, Marshal.PtrToStringUTF8(style)!);
+        }
+        finally
+        {
+            if (terms != 0) ls_free(terms);
+            if (style != 0) ls_free(style);
+        }
+    }
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern int ls_style([MarshalAs(UnmanagedType.LPUTF8Str)] string instruction,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string style, out nint result);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern int ls_correction([MarshalAs(UnmanagedType.LPUTF8Str)] string before,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string after, out nint result);
+
+    public static string Styled(string instruction, string style)
+    {
+        if (style.Length == 0) return instruction;
+        if (style.Contains('\0') || System.Text.Encoding.UTF8.GetByteCount(style) > 512)
+            throw new InvalidDataException("风格指令最多 512 个 UTF-8 字节。");
+        int status = ls_style(instruction, style, out var output);
+        return Check(status, output);
+    }
+
+    public static string? Correction(string before, string after)
+    {
+        int status = ls_correction(before, after, out var output);
+        return status == 0 && output == 0 ? null : Check(status, output);
+    }
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern int ls_stream_open([MarshalAs(UnmanagedType.LPUTF8Str)] string model,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string language, int mode,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string dictionary, out nint result);
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string dictionary, out nint state);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern int ls_stream_feed(nint state, [In] float[]? data, int count, int final, out nint result);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern void ls_stream_close(nint state);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern int ls_cache_directory([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern void ls_set_acceleration(int enabled);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
@@ -90,12 +162,35 @@ internal static class Native
         finally { if (result != 0) ls_free(result); }
     }
 
-    public static string Dictate(string model, float[] data, int length, string language, int mode, string terms)
+    public static bool IsSpeech(string path) => IsLocal(path, ".bin") || IsLocal(path, ".lsasr");
+
+    public static nint Open(string model, string language, int mode, string terms, bool gpu)
     {
-        if (!IsLocal(model, ".bin")) throw new InvalidDataException("请选择本机的 .bin 模型文件。");
-        var code = ls_transcribe(model, data, length, language, mode, terms, out var output);
-        return Check(code, output);
+        if (!IsSpeech(model)) throw new InvalidDataException("请选择本机的 .bin 或 .lsasr 模型文件。");
+        if (ls_cache_directory(LocalSettings.ModelCache()) != 0)
+            throw new InvalidDataException("无法打开本机模型缓存目录。");
+        ls_set_acceleration(gpu ? 1 : 0);
+        int status = ls_stream_open(model, language, mode, terms, out var state);
+        if (status != 0 || state == 0)
+        {
+            if (state != 0) ls_stream_close(state);
+            throw new InvalidDataException(status switch
+            {
+                4 => "当前语言与模型不匹配。",
+                6 => "当前版本未包含此语音引擎。",
+                _ => "无法打开语音模型，请检查文件、内存或加速选项。"
+            });
+        }
+        return state;
     }
+
+    public static string? Feed(nint stream, float[] samples, int length, bool final)
+    {
+        int status = ls_stream_feed(stream, length == 0 ? null : samples, length, final ? 1 : 0, out var output);
+        return status == 0 && !final && output == 0 ? null : Check(status, output);
+    }
+
+    public static void Close(nint stream) => ls_stream_close(stream);
 
     public static string? Snippet(string dictionary, string transcript)
     {
