@@ -25,7 +25,9 @@ public final class Studio extends Activity implements Session.Display {
     private Spinner pickModel;
     private Button browser, verify;
     private EditText output, terms, prompt;
-    private Spinner language, mode, engine, preset;
+    private Spinner recognition, language, mode, engine, preset;
+    private ScrollView scroll;
+    private Button applyRecognition;
     private EditText custom, endpoint, remoteModel, token;
     private TextView active;
     private TextView status, models;
@@ -44,7 +46,7 @@ public final class Studio extends Activity implements Session.Display {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         session = new Session(this, this, false);
         Design window = new Design(this, 0, PAPER);
-        ScrollView scroll = new ScrollView(this);
+        scroll = new ScrollView(this);
         window.setOnApplyWindowInsetsListener((view, insets) -> {
             view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
@@ -125,9 +127,14 @@ public final class Studio extends Activity implements Session.Display {
             session.prefs.edit().putBoolean("warm", checked).apply();
             if (!checked) Session.releaseWeights();
         });
+        config.title("语音识别方案", 17);
+        config.title("主应用和键盘共用此选择，独立于文字改写。极速、均衡和精准支持中英和自动检测，不支持语音直接译英。", 13);
+        recognition = picker(config, Recognition.labels(), session.recognition().ordinal());
+        config.title("均衡与精准在停止后使用本机语音模型校对。额外权重约 1 GB 和 2.4 GB，首次运行还需存储空间展开模型。资源不足时请改用极速。", 13);
         language = picker(config, new String[]{"自动检测", "中文", "英语", "日语", "韩语", "法语", "德语", "西班牙语"},
                 session.prefs.getInt("language", 0));
         mode = picker(config, MODES, session.prefs.getInt("mode", 1));
+        applyRecognition = config.button(config.row(), "应用识别方案、语言和格式", true, this::saveRecognition);
         config.title("词典和短语默认保存在本机。整句匹配的短语直接展开，不交给改写模型。", 14);
         terms = config.field("每行一词，或 错写=>正确\n::问候=>您好！\\n很高兴见到您。", 3);
         config.button(config.row(), "添加开发与金融术语", false, () -> {
@@ -164,16 +171,14 @@ public final class Studio extends Activity implements Session.Display {
             session.prefs.edit().putBoolean("learning", checked).apply();
         });
         config.title("离开编辑框或下次听写时，仅将匹配的纠错规则加入本机词典，可在结果下方撤销。关闭后停止学习。", 13);
-        config.button(config.row(), "保存听写、词典和风格", true, () -> {
+        config.button(config.row(), "保存词典和风格", true, () -> {
             String dictionary = terms.getText().toString();
             String style = preference.getText().toString().trim();
             if (!validPersonal(dictionary, style)) {
                 Toast.makeText(this, "词典或风格超长，或含无效字符", Toast.LENGTH_LONG).show();
                 return;
             }
-            session.prefs.edit().putInt("language", language.getSelectedItemPosition())
-                    .putInt("mode", mode.getSelectedItemPosition())
-                    .putString("style", style).putString("terms", dictionary).apply();
+            session.prefs.edit().putString("style", style).putString("terms", dictionary).apply();
             preference.setText(style);
             Toast.makeText(this, "已应用到听写和键盘", Toast.LENGTH_SHORT).show();
         });
@@ -252,7 +257,8 @@ public final class Studio extends Activity implements Session.Display {
                 getSystemService(InputMethodManager.class).showInputMethodPicker());
 
         connections = new Connections(this, page, session);
-        state(session.has(ASR) ? "准备就绪" : "先导入语音模型", 0);
+        String issue = session.recognition().missing(session);
+        state(issue == null ? "准备就绪" : issue, 0);
         setContentView(window);
     }
 
@@ -370,6 +376,25 @@ public final class Studio extends Activity implements Session.Display {
         state("自托管已停用，应用设置后重新启用", 0);
     }
 
+    private void saveRecognition() {
+        if (session.busy()) return;
+        Recognition next = Recognition.values()[recognition.getSelectedItemPosition()];
+        int lang = language.getSelectedItemPosition();
+        int format = mode.getSelectedItemPosition();
+        String issue = next.unsupported(LANG[lang], format);
+        if (issue == null) issue = next.missing(session);
+        if (issue != null) {
+            Toast.makeText(this, issue, Toast.LENGTH_LONG).show();
+            state("未更换识别方案  ·  " + issue, 0);
+            return;
+        }
+        Recognition old = session.recognition();
+        session.prefs.edit().putString("recognition", next.name()).putInt("language", lang)
+                .putInt("mode", format).apply();
+        if (old != next) Session.releaseWeights();
+        state("主应用和键盘已切换至" + next.label, 0);
+    }
+
     private void saveEngine() {
         int selected = engine.getSelectedItemPosition();
         int number = preset.getSelectedItemPosition() + 1;
@@ -467,6 +492,10 @@ public final class Studio extends Activity implements Session.Display {
         record.setText(session.recording() ? "停止并转录" : "开始听写");
         voice.setEnabled(!session.busy());
         editor.setEnabled(!session.busy());
+        applyRecognition.setEnabled(!session.busy());
+        recognition.setEnabled(!session.busy());
+        language.setEnabled(!session.busy());
+        mode.setEnabled(!session.busy());
         output.setEnabled(!session.busy());
         if (pickModel != null) {
             pickModel.setEnabled(!session.busy());
@@ -488,10 +517,11 @@ public final class Studio extends Activity implements Session.Display {
         correctionSource = learning.isChecked() ? text : null;
     }
 
-    @Override public void compare(String source, String candidate, String reason) {
+    @Override public void compare(String source, String candidate, String reason, boolean speech) {
         draft(source);
-        comparison.show(source, candidate);
+        comparison.show(source, candidate, speech);
         state(reason, 0);
+        scroll.post(() -> scroll.smoothScrollTo(0, 0));
     }
 
     @Override public void result(String text) {
