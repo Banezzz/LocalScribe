@@ -139,7 +139,11 @@ struct SyncCard: View {
                             sync.incoming = nil
                             sync.progress = "已应用到当前会话"
                         }
-                        Button("保留本机") { sync.incoming = nil; sync.progress = "" }
+                        Button("保留本机") {
+                            sync.revision = tag
+                            sync.incoming = nil
+                            sync.progress = "已保留本机设置。再次上传会替换刚核对的远端版本。"
+                        }
                     }
                 } else {
                     HStack {
