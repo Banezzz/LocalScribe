@@ -172,6 +172,13 @@ final class AudioStream {
         }
     }
 
+    void abort() {
+        // The microphone may already have stopped while native open is still running.
+        // Discard the bounded PCM queue now; only the decoder worker may close its handle.
+        closed = true;
+        clearQueue();
+    }
+
     private void clearQueue() {
         short[] frame;
         while ((frame = queue.poll()) != null) Arrays.fill(frame, (short) 0);

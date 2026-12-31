@@ -104,6 +104,7 @@ final class Session {
     private final boolean keyboard;
     final SharedPreferences prefs;
     private volatile long generation;
+    private volatile AudioStream currentStream;
     private volatile boolean recording;
     private boolean busy;
     private String ending;
@@ -193,6 +194,8 @@ final class Session {
 
     void cancel() {
         generation++;
+        AudioStream current = currentStream;
+        if (current != null) current.abort();
         transport.cancel();
         busy = recording = false;
         ui.partial("");
@@ -275,8 +278,14 @@ final class Session {
                         });
                     }
                 });
-                byte[] raw = stream.transcribe(app.getCacheDir().getAbsolutePath().getBytes(UTF_8),
-                        path(profile.preview), language, mode, dictionary);
+                byte[] raw;
+                currentStream = stream;
+                try {
+                    raw = stream.transcribe(app.getCacheDir().getAbsolutePath().getBytes(UTF_8),
+                            path(profile.preview), language, mode, dictionary);
+                } finally {
+                    currentStream = null;
+                }
                 if (task != generation) return;
                 if (stream.error() != null) {
                     finish(task, stream.error(), null);
