@@ -97,6 +97,11 @@ int main() {
     CHECK(ls_style("Edit", "简短直接", &result) == LS_OK && std::string(result).find("简短直接") != std::string::npos);
     ls_free(result);
     CHECK(ls_style("Edit", std::string(513,'a').c_str(), &result) == LS_INVALID && !result);
+    ls::Dictionary hintsForSpeech("PostgreSQL\nDocker\nGitHub\n资金费率\n::地址=>private\nBTC");
+    CHECK(hintsForSpeech.segmentHints("请用 Docker 运行 PostgreSQL") == "PostgreSQL,Docker");
+    CHECK(hintsForSpeech.segmentHints("推送到 Git Hub") == "GitHub");
+    CHECK(hintsForSpeech.segmentHints("我今天不写代码").empty());
+    CHECK(hintsForSpeech.segmentHints("地址 private").empty());
     ls_unload();
     ls_free(nullptr);
 }

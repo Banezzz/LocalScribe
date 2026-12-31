@@ -67,4 +67,5 @@ public:
 
 bool keepWarm();
 void dropWriter();
+void dropClassic();
 }

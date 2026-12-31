@@ -1,4 +1,4 @@
-#include "detail.h"
+#include "dual.h"
 #include "weights.h"
 #include "sherpa-onnx/c-api/c-api.h"
 #include "monocypher.h"
@@ -96,6 +96,7 @@ extern "C" int ls_cache_directory(const char *path) try {
 } catch (...) { return LS_INVALID; }
 
 namespace ls {
+fs::path speechCache() { return scratch.empty() ? fs::temp_directory_path() : scratch; }
 int engineKind(const char *path) {
     if (!path || !*path) return -1;
     std::ifstream input(fs::u8path(path), std::ios::binary);

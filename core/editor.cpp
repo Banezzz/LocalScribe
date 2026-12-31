@@ -33,6 +33,31 @@ Dictionary::Dictionary(const std::string &lines) {
     });
 }
 
+// Supplying the entire glossary can cause an ASR decoder to recite unrelated
+// terms. Narrow it to a few words that actually occurred in this segment.
+std::string Dictionary::segmentHints(const std::string &initial) const {
+    auto fold = [](std::string value) {
+        for (auto &c : value) if (c >= 'A' && c <= 'Z') c += 'a'-'A';
+        value.erase(std::remove(value.begin(), value.end(), ' '), value.end());
+        return value;
+    };
+    const auto spoken = fold(initial);
+    std::istringstream input(prompt);
+    std::string term, hints;
+    std::vector<std::string> seen;
+    while (seen.size() < 3 && std::getline(input,term,',')) {
+        auto word = trim(term);
+        auto key = fold(word);
+        if (key.size() < 3 || word.size() > 40 || word.find_first_of("@:/<>\t\r\n") != word.npos ||
+            std::find(seen.begin(),seen.end(),key) != seen.end()) continue;
+        if (spoken.find(key) == spoken.npos) continue;
+        if (!hints.empty()) hints += ',';
+        hints += word;
+        seen.push_back(key);
+    }
+    return hints;
+}
+
 static bool word(unsigned char c) {
     return c < 128 && (std::isalnum(c) || c == '_');
 }

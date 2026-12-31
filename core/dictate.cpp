@@ -1,4 +1,4 @@
-#include "detail.h"
+#include "dual.h"
 #include "whisper.h"
 #include <algorithm>
 #include <cmath>
@@ -28,7 +28,8 @@ static bool warm = false;
 static bool warm = true;
 #endif
 bool keepWarm() { return warm; }
-void dropSpeech() { model.clear(); dropOnnx(); }
+void dropClassic() { model.clear(); dropOnnx(); }
+void dropSpeech() { dropClassic(); dropDual(); }
 #if defined(LS_GPU) && defined(__APPLE__) && !TARGET_OS_IPHONE
 static bool gpu = true;
 #else
@@ -61,6 +62,7 @@ int output(const std::string &value, char **result) {
 
 static int load(const char *file, const char *language = "auto") {
     if (!file || !*file) return LS_INVALID;
+    dropDual();
     int kind = engineKind(file);
     if (kind < 0) { dropSpeech(); return LS_MODEL; }
     if (kind > 0) {

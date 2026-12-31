@@ -51,9 +51,9 @@ LS_API int ls_stream_open_dual(const char *preview, const char *verifier, const 
                               int mode, const char *dictionary, void **state);
 // Call after a successful final feed and before close. On risk, skip the LLM
 // and automatic insertion; let the user choose the initial or revised text.
-// Returns LSChange flags, plus 16 if the second pass failed. Free a non-null
+// Returns LSChange flags, plus 16 on verifier error or 32 for changed acronyms, 64 for unusual length changes. Free a non-null
 // original using ls_free. On failure the final feed keeps the X-ASR result.
-enum { LS_REFINEMENT_FAILED = 16 };
+enum { LS_REFINEMENT_FAILED = 16, LS_ACRONYM = 32, LS_DIVERGED = 64 };
 LS_API int ls_stream_review(void *state, char **original);
 LS_API int ls_stream_feed(void *state, const float *samples, int count, int final, char **result);
 LS_API void ls_stream_close(void *state);
