@@ -137,7 +137,7 @@ if (withStarter) {
 
 if (withVoice) {
     def voiceCatalog = file('../models/voice.json')
-    def names = ['speaker.onnx', 'separate.onnx']
+    def names = ['speaker.onnx', 'separate.onnx', 'segment.onnx']
     def files = names.collect { file('../server/models/' + it) }
     def voiceDir = layout.buildDirectory.dir('generated/voiceModels')
     def stageVoice = tasks.register('stageVoice', Sync) {

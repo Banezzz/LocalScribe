@@ -39,7 +39,7 @@ for flavor in ("offline", "connected", "trial"):
                 require(digest.hexdigest() == m["sha256"], "Unexpected voice model digest")
             require("assets/licenses/Voice-models.txt" in files, "Missing attribution")
             lib = pkg.read("lib/arm64-v8a/liblocalscribe.so")
-            for method in ["open", "embed", "split", "close"]:
+            for method in ["open", "embed", "segments", "split", "close"]:
                 require(("Java_org_localscribe_VoiceEngine_" + method).encode() in lib,
                         "Missing voice engine binding")
         else:

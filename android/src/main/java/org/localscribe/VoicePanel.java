@@ -42,7 +42,7 @@ final class VoicePanel {
         card.title("只听我", 19);
         subtitle = card.title("", 15);
         subtitle.setTextColor(tone(studio, JADE));
-        card.title("主应用和语音键盘共用本机声纹。开启后，无法确认的片段不会送去转录或改写。多人说话时会尝试分离你的声音，噪声或重叠说话仍可能导致漏听或误收。", 14);
+        card.title("主应用和键盘共用。先核对声纹，再转录，首段预览可能要等约 3 秒。请说完整短句。噪声和重叠讲话仍可能导致漏听或误收。", 14);
         card.title("声纹不参与同步，不可用于身份验证。暂停后保留模板，听写不再筛选说话人。", 13);
         separation = card.add(new CheckBox(studio), 6);
         separation.setText("双人分离 · 两人同时说话时使用");
@@ -50,7 +50,7 @@ final class VoicePanel {
         separation.setOnClickListener(v -> {
             if (available()) session.prefs.edit().putBoolean(VoiceEngine.SEPARATION, separation.isChecked()).apply();
         });
-        card.title("双人分离更耗时。关闭后按声纹分段筛选，无法拆开同时说话的人。只听我开启期间不会调用自托管改写。", 13);
+        card.title("检测到多人时才分离，可能多等十几秒，需要人工核对。关闭分离后跳过检测到的混音。开启「只听我」时暂停自托管改写。", 13);
         LinearLayout row = card.row();
         toggle = card.button(row, "", true, () -> {
             if (available() && session.voiceBound()) session.changeVoice(!session.voiceEnabled());

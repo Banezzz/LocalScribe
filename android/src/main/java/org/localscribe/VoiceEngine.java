@@ -12,7 +12,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class VoiceEngine implements VoiceGate.Backend, AutoCloseable {
     static final String VERSION = "eres2net-base-3dspeaker-16k-f1ee61be04000b50/v1";
     static final String SEPARATION = "voice.separate";
-    private static native long open(byte[] speakerPath, byte[] separatorPath);
+    private static native long open(byte[] speakerPath, byte[] separatorPath, byte[] segmentPath);
+    private static native float[] segments(long handle, float[] samples);
     private static native float[] embed(long handle, float[] samples);
     private static native float[] split(long handle, float[] samples);
     private static native void close(long handle);
@@ -22,7 +23,7 @@ final class VoiceEngine implements VoiceGate.Backend, AutoCloseable {
     static boolean available(Context context) {
         try {
             String[] files = context.getAssets().list("");
-            return files != null && Arrays.asList(files).containsAll(Arrays.asList("speaker.onnx", "separate.onnx"));
+            return files != null && Arrays.asList(files).containsAll(Arrays.asList("speaker.onnx", "separate.onnx", "segment.onnx"));
         } catch (IOException e) { return false; }
     }
 
@@ -67,15 +68,16 @@ final class VoiceEngine implements VoiceGate.Backend, AutoCloseable {
             char[] chars = new char[2048];
             for (int n; (n = reader.read(chars)) != -1;) manifest.append(chars, 0, n);
             JSONArray models = new JSONArray(manifest.toString());
-            byte[] speaker = null, separator = new byte[0];
+            byte[] speaker = null, segment = null, separator = new byte[0];
             for (int i = 0; i < models.length(); ++i) {
                 JSONObject info = models.getJSONObject(i);
                 String name = info.getString("file");
                 if ("speaker.onnx".equals(name)) speaker = stage(context, name, info);
+                if ("segment.onnx".equals(name)) segment = stage(context, name, info);
                 if (separate && "separate.onnx".equals(name)) separator = stage(context, name, info);
             }
-            if (speaker == null || separate && separator.length == 0) throw new IOException();
-            handle = open(speaker, separator);
+            if (speaker == null || segment == null || separate && separator.length == 0) throw new IOException();
+            handle = open(speaker, separator, segment);
             if (handle == 0) throw new IOException();
         } catch (VoiceGate.Problem e) {
             throw e;
@@ -89,6 +91,10 @@ final class VoiceEngine implements VoiceGate.Backend, AutoCloseable {
         float[] value = embed(handle, audio);
         if (!VoiceGate.unit(value)) throw new VoiceGate.Problem("声音特征不足，请靠近麦克风重试");
         return value;
+    }
+
+    @Override public float[] activity(float[] audio) throws IOException {
+        return segments(handle, audio);
     }
 
     @Override public float[] separate(float[] audio) throws IOException {

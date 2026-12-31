@@ -379,8 +379,14 @@ final class Session {
                 }
                 int seconds = keyboard ? 120 : 1800;
                 boolean showPreview = prefs.getBoolean("preview", true);
+                Runnable separating = () -> MAIN.post(() -> {
+                    if (generation != task || !busy) return;
+                    ending = "检测到多人，正在本机分离声音。可取消";
+                    if (!recording) ui.state(ending, 0);
+                });
+                VoiceSession filter = filterVoice ? new VoiceSession(app, this.profile, separate, separating) : null;
                 AudioStream stream = new AudioStream(() -> generation == task, () -> recording,
-                        seconds, verifier, filterVoice ? new VoiceSession(app, this.profile, separate) : null, new AudioStream.Events() {
+                        seconds, verifier, filter, new AudioStream.Events() {
                     public void meter(int peak, int elapsed, boolean loading) {
                         MAIN.post(() -> {
                             if (generation == task && recording) {

@@ -12,8 +12,10 @@ final class VoiceSession implements AutoCloseable {
     private final boolean separate;
     private VoiceEngine engine;
     private VoiceGate gate;
+    private final Runnable separating;
 
-    VoiceSession(Context context, VoiceProfile profile, boolean separate) {
+    VoiceSession(Context context, VoiceProfile profile, boolean separate, Runnable separating) {
+        this.separating = separating;
         this.app = context;
         this.profile = profile;
         this.separate = separate;
@@ -33,6 +35,7 @@ final class VoiceSession implements AutoCloseable {
         try {
             engine = new VoiceEngine(app, separate);
             gate = new VoiceGate(engine, record, separate);
+            gate.onSeparation(separating);
         } finally { Arrays.fill(record, 0f); }
     }
 

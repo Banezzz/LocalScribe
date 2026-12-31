@@ -78,6 +78,11 @@ final class VoiceEnrollment {
             speech = VoiceGate.speech(audio, true);
             if (cancelled || !active.getAsBoolean()) throw new InterruptedIOException();
             try (VoiceEngine engine = new VoiceEngine(context, false)) {
+                VoiceGate.Activity activity = VoiceGate.activity(engine.activity(speech));
+                if (activity == VoiceGate.Activity.MULTIPLE)
+                    throw new VoiceGate.Problem("检测到多人声音，请独自朗读这一段");
+                if (activity != VoiceGate.Activity.SINGLE)
+                    throw new VoiceGate.Problem("没有听清，请靠近麦克风重试");
                 vector = engine.embedding(speech);
             }
             synchronized (this) {

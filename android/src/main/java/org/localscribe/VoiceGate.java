@@ -15,6 +15,7 @@ final class VoiceGate implements AutoCloseable {
     interface Backend {
         float[] embedding(float[] pcm) throws IOException;
         float[] separate(float[] pcm) throws IOException;
+        float[] activity(float[] pcm) throws IOException;
     }
     static final class Problem extends IOException {
         Problem(String text) { super(text); }
@@ -104,9 +105,41 @@ final class VoiceGate implements AutoCloseable {
         for (int i = 0; i < pcm.length; i++) pcm[i] *= gain;
     }
 
+    enum Activity { EMPTY, SINGLE, MULTIPLE }
+
+    // pyannote powerset classes: silence, three singletons, then three pairs.
+    // The local speaker indices are permutation-invariant, not user identities.
+    static Activity activity(float[] scores) throws Problem {
+        if (scores == null || scores.length < 7 || scores.length % 7 != 0)
+            throw new Problem("无法检测说话人，请稍后重试");
+        int[] single = new int[3];
+        int pairs = 0;
+        for (int i = 0; i < scores.length; i += 7) {
+            int best = 0;
+            for (int j = 0; j < 7; ++j) {
+                if (!Float.isFinite(scores[i+j])) throw new Problem("说话人检测结果无效");
+                if (scores[i+j] > scores[i+best]) best = j;
+            }
+            double total = 0, overlap = 0;
+            for (int j = 0; j < 7; ++j) {
+                double weight = Math.exp(scores[i+j] - scores[i+best]);
+                total += weight;
+                if (j >= 4) overlap += weight;
+            }
+            if (best >= 4 || overlap > .25 * total) ++pairs;
+            else if (best > 0) ++single[best-1];
+        }
+        int people = 0;
+        for (int frames : single) if (frames >= 6) ++people;
+        if (pairs >= 5 || people > 1) return Activity.MULTIPLE;
+        return people > 0 ? Activity.SINGLE : Activity.EMPTY;
+    }
+
     private final Backend engine;
     private final boolean separate;
     private final float[] reference;
+    private Runnable onSeparation;
+    void onSeparation(Runnable callback) { this.onSeparation = callback; }
     private final float cutoff;
     private final float[] buffer = new float[MAX + RATE];
     private int used;
@@ -148,10 +181,16 @@ final class VoiceGate implements AutoCloseable {
     }
 
     private float[] choose(float[] pcm) throws IOException {
-        if (!separate) {
+        Activity activity = activity(engine.activity(pcm));
+        if (activity == Activity.EMPTY) return null;
+        if (activity == Activity.SINGLE) {
             if (compare(pcm) < cutoff || !matchesParts(pcm)) return null;
             return pcm.clone();
         }
+        // Never allow a high similarity score on a known mix to bypass separation.
+        review = true;
+        if (!separate) return null;
+        if (onSeparation != null) onSeparation.run();
         float[] both = engine.separate(pcm);
         float[] best = null;
         try {
@@ -160,7 +199,6 @@ final class VoiceGate implements AutoCloseable {
             double a = rms(both, 0, pcm.length), b = rms(both, pcm.length, pcm.length);
             double high = Math.max(a, b);
             if (!Double.isFinite(high) || high < 1e-7) return null;
-            boolean two = Math.min(a, b) > high * .08;
             float highest = -2f, runnerUp = -2f;
             for (int j = 0; j < 2; ++j) {
                 if ((j == 0 ? a : b) < high * .08) continue;
@@ -179,7 +217,6 @@ final class VoiceGate implements AutoCloseable {
             }
             if (best == null || highest < cutoff || highest-runnerUp < MIN_MARGIN || !matchesParts(best))
                 return null;
-            if (two) review = true;
             float[] selected = best;
             best = null;
             return selected;
