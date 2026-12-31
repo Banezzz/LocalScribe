@@ -44,6 +44,7 @@ public partial class MainWindow : Window
             InstallButton.IsEnabled = false;
             Message.Text = "模型清单无法读取，请直接选择本地模型。";
         }
+        LoadSettings();
         timer.Tick += Tick;
         Engine.SelectionChanged += (_, _) => UpdateEngine();
         Preset.SelectionChanged += (_, _) =>
@@ -74,7 +75,89 @@ public partial class MainWindow : Window
             if (holdKey) Target.UnregisterHotKey(handle, 2);
             if (cancelKey) Target.UnregisterHotKey(handle, 3);
             recorder?.Dispose();
+            try
+            {
+                LocalSettings.SavePreferences(new Preferences(
+                    (string)((ComboBoxItem)LanguagePicker.SelectedItem).Tag,
+                    ModePicker.SelectedIndex, Preset.SelectedIndex + 1,
+                    Native.IsLocal(model, ".bin") ? model : "",
+                    Native.IsLocal(writer, ".gguf") ? writer : "",
+                    EngineChoice == Editing.Gguf, Warm.IsChecked == true));
+            }
+            catch { MessageBox.Show("本次偏好未能保存，请检查本机应用数据目录。", "LocalScribe"); }
         };
+    }
+
+    private void LoadSettings()
+    {
+        try
+        {
+            if (LocalSettings.GetPreferences() is { } prefs)
+            {
+                foreach (ComboBoxItem item in LanguagePicker.Items)
+                    if (item.Tag as string == prefs.Language) LanguagePicker.SelectedItem = item;
+                if (prefs.Mode is >= 0 and <= 3) ModePicker.SelectedIndex = prefs.Mode;
+                if (prefs.Preset is >= 1 and <= 7) Preset.SelectedIndex = prefs.Preset - 1;
+                if (prefs.Preset == 7) Instruction.Clear();
+                if (Native.IsLocal(prefs.SpeechModel, ".bin"))
+                {
+                    model = prefs.SpeechModel;
+                    ModelLabel.Text = Path.GetFileName(model);
+                    StateLabel.Text = "准备就绪";
+                }
+                if (Native.IsLocal(prefs.EditorModel, ".gguf"))
+                {
+                    writer = prefs.EditorModel;
+                    WriterLabel.Text = Path.GetFileName(writer);
+                    if (prefs.UseLocalEditor) Engine.SelectedIndex = (int)Editing.Gguf;
+                }
+                Warm.IsChecked = prefs.KeepWarm;
+            }
+        }
+        catch { Message.Text = "无法读取偏好，已使用默认选择。"; }
+        try
+        {
+            if (LocalSettings.GetVocabulary() is { } saved)
+            {
+                Terms.Text = saved.Terms;
+                Rules.Text = saved.Rules;
+            }
+        }
+        catch { Message.Text = "无法读取已存词典和规则。"; }
+        ApplyWarm();
+    }
+
+    private void SaveVocabulary(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            LocalSettings.SaveVocabulary(new Vocabulary(Terms.Text, Rules.Text));
+            Message.Text = "已在本机保存当前词典、短语和应用规则。";
+        }
+        catch { Message.Text = "保存失败，请检查本机应用数据目录。"; }
+    }
+
+    private void DeleteVocabulary(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            LocalSettings.DeleteVocabulary();
+            Message.Text = "已删除本机副本。本次运行中的内容仍可使用，点击「清空本次内容」可清除。";
+        }
+        catch { Message.Text = "删除失败，请检查本机应用数据目录。"; }
+    }
+
+    private void ToggleWarm(object sender, RoutedEventArgs e) => ApplyWarm();
+
+    private void ApplyWarm()
+    {
+        // Only called at startup or with the preferences tab enabled (idle).
+        try { Native.SetWarm(Warm.IsChecked == true); }
+        catch
+        {
+            Warm.IsEnabled = false;
+            Message.Text = "无法设置内存偏好，请检查本地引擎版本。";
+        }
     }
 
     private nint HotKey(nint hwnd, int message, nint id, nint lparam, ref bool handled)
@@ -443,6 +526,6 @@ public partial class MainWindow : Window
         Draft.Clear();
         Instruction.Clear();
         Clock.Text = "00:00";
-        Message.Text = "本次内容和自托管配置已清空。";
+        Message.Text = "本次内容和自托管配置已清空。已另存的词典和规则可在「偏好」中删除。";
     }
 }

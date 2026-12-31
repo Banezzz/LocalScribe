@@ -28,6 +28,10 @@ internal static class Native
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern void ls_set_warm(int enabled);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     private static extern int ls_snippet([MarshalAs(UnmanagedType.LPUTF8Str)] string dictionary,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string transcript, out nint result);
 
@@ -44,11 +48,14 @@ internal static class Native
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     private static extern void ls_free(nint result);
 
+    public static void SetWarm(bool enabled) => ls_set_warm(enabled ? 1 : 0);
+
     public static bool IsLocal(string path, string extension)
     {
         try
         {
-            if (path.Length < 4 || path[1] != ':' || !Path.IsPathFullyQualified(path)
+            if (path.Length < 4 || path[1] != ':' || path[2] != '\\'
+                || path[2..].Contains(':') || path.Contains('/') || !Path.IsPathFullyQualified(path)
                 || !path.EndsWith(extension, StringComparison.OrdinalIgnoreCase)
                 || new DriveInfo(path[..1]).DriveType != DriveType.Fixed) return false;
             var current = path[..3];
