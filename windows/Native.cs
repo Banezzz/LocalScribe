@@ -9,6 +9,31 @@ internal static class Native
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern int ls_style([MarshalAs(UnmanagedType.LPUTF8Str)] string instruction,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string style, out nint result);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern int ls_correction([MarshalAs(UnmanagedType.LPUTF8Str)] string before,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string after, out nint result);
+
+    public static string Styled(string instruction, string style)
+    {
+        if (style.Length == 0) return instruction;
+        if (style.Contains('\0') || System.Text.Encoding.UTF8.GetByteCount(style) > 512)
+            throw new InvalidDataException("风格指令最多 512 个 UTF-8 字节。");
+        int status = ls_style(instruction, style, out var output);
+        return Check(status, output);
+    }
+
+    public static string? Correction(string before, string after)
+    {
+        int status = ls_correction(before, after, out var output);
+        return status == 0 && output == 0 ? null : Check(status, output);
+    }
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     private static extern int ls_stream_open([MarshalAs(UnmanagedType.LPUTF8Str)] string model,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string language, int mode,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string dictionary, out nint state);

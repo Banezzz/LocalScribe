@@ -7,7 +7,7 @@ namespace LocalScribe;
 // recording, result, external application identity or consent belongs here.
 internal sealed record Preferences(string Language, int Mode, int Preset, string SpeechModel,
     string EditorModel, bool UseLocalEditor, bool KeepWarm, bool Gpu = false, string[]? Shortcuts = null);
-internal sealed record Vocabulary(string Terms, string Rules);
+internal sealed record Vocabulary(string Terms, string Rules, string Style = "");
 
 internal static class LocalSettings
 {

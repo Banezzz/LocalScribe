@@ -105,6 +105,10 @@
             <TextBlock x:Name="EditHint" Text="结果可直接编辑，也可选中后到「本地写作」改写。" TextWrapping="Wrap"
                 Foreground="{StaticResource Muted}" VerticalAlignment="Center" />
           </DockPanel>
+          <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0" x:Name="LearnedBar" Visibility="Collapsed">
+            <Button Content="撤销" Click="UndoCorrection" DockPanel.Dock="Right" Padding="10,4" />
+            <TextBlock x:Name="LearnedRule" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+          </DockPanel>
           <Grid>
             <Grid.ColumnDefinitions>
               <ColumnDefinition x:Name="OriginalColumn" Width="0" />
@@ -145,6 +149,12 @@
       <TabItem Header="个人词典">
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" Margin="0,0,0,8" Text="可在「偏好」中另存。每行写一个词、纠错规则「听鞋=&gt;听写」或整句短语「::问候=&gt;你好，\n收到」。短语里用 \n 换行，命中时仅在本机展开。" TextWrapping="Wrap" />
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Button Content="撤销学习" x:Name="UndoLearning" Click="UndoCorrection" IsEnabled="False"
+                DockPanel.Dock="Right" Padding="10,4" />
+            <CheckBox Content="学习我对听写结果的修改（仅本次运行）" x:Name="Learn" Click="ToggleLearning"
+                VerticalAlignment="Center" />
+          </DockPanel>
           <TextBox x:Name="Terms" AcceptsReturn="True" AutomationProperties.Name="词典" />
         </DockPanel>
       </TabItem>
@@ -168,7 +178,7 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel>
             <TextBlock TextWrapping="Wrap" Margin="0,0,0,8" Foreground="#914117"
-                Text="选为「自托管」后，听写和重试会发送未命中短语的转录文字和预设指令。音频留在本机。服务端可能留存文字，取消不能撤回。" />
+                Text="选为「自托管」后，听写和重试会发送未命中短语的转录文字、预设指令和风格偏好。音频留在本机。服务端可能留存文字，取消不能撤回。" />
             <TextBlock Text="服务地址（HTTPS，或本机 HTTP）" />
             <TextBox x:Name="Endpoint" MaxLength="2048" Margin="0,4,0,8" AutomationProperties.Name="服务地址"
                 ToolTip="https://hostname/v1/chat/completions" />
@@ -209,6 +219,9 @@
             <CheckBox x:Name="Gpu" Margin="0,0,0,10" Content="尝试 GPU 加速（需支持 GPU 的构建，下一次录音生效）" />
             <CheckBox x:Name="Warm" IsChecked="True" Click="ToggleWarm" Margin="0,0,0,12"
                 Content="保留模型权重，加快下次听写（占用更多内存）" />
+            <TextBlock TextWrapping="Wrap" Text="风格偏好（最多 512 个 UTF-8 字节）· 自托管编辑时随指令一起发送" />
+            <TextBox x:Name="StyleNotes" MaxLength="512" AcceptsReturn="True" Height="65" Margin="0,5,0,12"
+                ToolTip="例如，保留专业术语，使用简短句子" AutomationProperties.Name="风格偏好" />
             <CheckBox x:Name="RulesEnabled" Content="快捷键听写时，按前台应用选择预设（仅本次运行）" />
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,6,0,6"
                 Text="每行写一个进程名（不带 .exe）和预设编号，如 OUTLOOK=&gt;3 或 Teams=&gt;2。只在本机匹配，未匹配时用当前预设，不改变编辑引擎。" />
@@ -226,9 +239,9 @@
             <TextBox x:Name="Rules" AcceptsReturn="True" Height="82" AutomationProperties.Name="按进程名选择预设"
                 ToolTip="OUTLOOK=&gt;3&#10;Teams=&gt;2" />
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,10,0,8"
-                Text="点击保存才会将词典、短语和以上规则以明文存入 %LOCALAPPDATA%&#92;LocalScribe。下次启动自动载入，按应用切换仍需手动开启。修改后请再次保存。" />
+                Text="点击保存才会将词典、短语、风格和以上规则以明文存入 %LOCALAPPDATA%&#92;LocalScribe。下次启动自动载入，按应用切换仍需手动开启。修改后请再次保存。" />
             <WrapPanel>
-              <Button Content="保存词典和规则" Click="SaveVocabulary" Margin="0,0,8,0" />
+              <Button Content="保存词典、风格和规则" Click="SaveVocabulary" Margin="0,0,8,0" />
               <Button Content="删除已存副本" Click="DeleteVocabulary" />
             </WrapPanel>
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,10,0,0"

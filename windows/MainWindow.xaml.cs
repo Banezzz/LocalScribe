@@ -44,6 +44,7 @@ public partial class MainWindow : Window
             Message.Text = "模型清单无法读取，请直接选择本地模型。";
         }
         LoadSettings();
+        Editor.LostKeyboardFocus += (_, _) => LearnCorrection();
         timer.Tick += Tick;
         Engine.SelectionChanged += (_, _) => UpdateEngine();
         Preset.SelectionChanged += (_, _) =>
@@ -118,6 +119,7 @@ public partial class MainWindow : Window
             {
                 Terms.Text = saved.Terms;
                 Rules.Text = saved.Rules;
+                StyleNotes.Text = saved.Style;
             }
         }
         catch { Message.Text = "无法读取已存词典和规则。"; }
@@ -142,8 +144,8 @@ public partial class MainWindow : Window
     {
         try
         {
-            LocalSettings.SaveVocabulary(new Vocabulary(Terms.Text, Rules.Text));
-            Message.Text = "已在本机保存当前词典、短语和应用规则。";
+            LocalSettings.SaveVocabulary(new Vocabulary(Terms.Text, Rules.Text, StyleNotes.Text));
+            Message.Text = "已在本机保存当前词典、短语、风格和应用规则。";
         }
         catch { Message.Text = "保存失败，请检查本机应用数据目录。"; }
     }
@@ -288,7 +290,7 @@ public partial class MainWindow : Window
         Badge.Text = EngineChoice == Editing.Hosted ? "●  自托管 · 文字外发" : "●  本机处理";
         EngineHint.Text = EngineChoice switch
         {
-            Editing.Hosted => "未命中短语时，自动外发转写文字和指令。音频留在本机。",
+            Editing.Hosted => "未命中短语时，自动外发转写文字、指令和风格。音频留在本机。",
             Editing.Gguf when writer.Length == 0 => "请先选择本机 GGUF 模型。",
             Editing.Gguf => $"停止后自动用 {Path.GetFileName(writer)} 整理转录。自定义指令可在「本地写作」编辑。",
             _ => "只使用上方输出模式。选择编辑模型后将先转录原文，再按预设自动编辑。"
@@ -298,6 +300,7 @@ public partial class MainWindow : Window
     private async void Retry(object sender, RoutedEventArgs e)
     {
         if (stage != Stage.Ready || original.Length == 0) return;
+        LearnCorrection();
         effectivePreset = Preset.SelectedIndex + 1;
         await ProcessTranscript(original, retry: true);
     }
@@ -305,6 +308,7 @@ public partial class MainWindow : Window
     private void Restore(object sender, RoutedEventArgs e)
     {
         Editor.Text = original;
+        ResetBaseline();
         Message.Text = "已恢复本次转录。";
     }
 
@@ -322,6 +326,7 @@ public partial class MainWindow : Window
             Message.Text = "请先选择本地 .bin 或 .lsasr 模型。";
             return;
         }
+        LearnCorrection();
         effectivePreset = Preset.SelectedIndex + 1;
         bool route = global && RulesEnabled.IsChecked == true && EngineChoice != Editing.None;
         bool deliver = global && Direct.IsChecked == true;
@@ -441,6 +446,7 @@ public partial class MainWindow : Window
             throw new InvalidDataException("请在「本地写作」填写自定义指令。");
         string command = Native.Instruction(effectivePreset,
             effectivePreset == 7 ? Instruction.Text.Trim() : transcript);
+        command = Native.Styled(command, StyleNotes.Text.Trim());
         string value;
         if (EngineChoice == Editing.Gguf)
         {
@@ -511,6 +517,7 @@ public partial class MainWindow : Window
         OriginalColumn.Width = compare ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         OriginalView.Visibility = compare ? Visibility.Visible : Visibility.Collapsed;
         Editor.Text = result;
+        ResetBaseline();
         Tabs.SelectedIndex = 0;
     }
 
@@ -526,6 +533,7 @@ public partial class MainWindow : Window
         SetStage(Stage.Thinking, "正在本机写作", "草稿仅供预览，不会自动写入。");
         try
         {
+            command = Native.Styled(command, StyleNotes.Text.Trim());
             var result = await Task.Run(() => Native.Rewrite(writer, input, command));
             if (!cancelled) Draft.Text = result;
             SetStage(Stage.Ready, cancelled ? "已取消" : "草稿已生成", "请检查后使用。");
@@ -550,6 +558,9 @@ public partial class MainWindow : Window
         Endpoint.Clear();
         HostedModel.Clear();
         Engine.SelectedIndex = (int)Editing.None;
+        Learn.IsChecked = false;
+        ForgetRule();
+        StyleNotes.Clear();
         Terms.Clear();
         RulesEnabled.IsChecked = false;
         Rules.Clear();
