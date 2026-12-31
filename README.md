@@ -2,7 +2,7 @@
 
 按一下录音，再按一下停止。LocalScribe 在设备上识别语音，按你选的预设整理文字，再写回原来的输入框。你可以只用语音模型，也可以再配一个本地或自托管的指令模型。
 
-**[Android 0.6 试用指南](docs/android.md)** · **[只听我](docs/voice.md)** · **桌面和 iOS 0.4 预览版** · [下载安装包](https://github.com/Banezzz/LocalScribe/releases) · [ASR 最低配置与内存实测](docs/hardware.md) · [模型下载](models/README.md) · [各端构建](BUILD.md) · [自部署](server/README.md) · [隐私边界](PRIVACY.md) · [MITNC-1.0](LICENSE)
+**[手机输入法 0.7](docs/typing.md)** · **[Android 安装](docs/android.md)** · **[只听我](docs/voice.md)** · **桌面 0.4 预览版** · [下载安装包](https://github.com/Banezzz/LocalScribe/releases) · [ASR 最低配置与内存实测](docs/hardware.md) · [模型下载](models/README.md) · [各端构建](BUILD.md) · [自部署](server/README.md) · [隐私边界](PRIVACY.md) · [MITNC-1.0](LICENSE)
 
 | 首次打开 | 实时转录 | 校对差异 |
 | --- | --- | --- |
@@ -10,7 +10,9 @@
 
 [操作指南与竞品对照](docs/dictation.md) · [深色模式](docs/dark.png) · [中文和中英混合实测](docs/benchmarks.md)　图为 macOS 界面和模拟内容。
 
-Android 0.6 新增可选的[本机声纹筛选](docs/voice.md)。录入三段自己的声音后，主应用和语音键盘按段核对说话人。检测到重叠时可尝试双人分离，结果需要核对。默认关闭，模板不参与同步。
+Android 与 iOS 的[日常输入法](docs/typing.md)支持全拼、简拼、九键、英文候选、数字、符号和表情。输入 `nihao` 或 `nh`，按空格选「你好」。打字无需语音模型或麦克风。想接着说话时，确认选词后点「开始听写」。iOS 仍需自行构建签名。
+
+Android 支持可选的[本机声纹筛选](docs/voice.md)。录入三段自己的声音后，主应用和语音键盘按段核对说话人。检测到重叠时可尝试双人分离，结果需要核对。默认关闭，模板不参与同步。
 
 ## 选一个听写方案
 
@@ -65,8 +67,8 @@ Git Hub=>GitHub
 | --- | --- | --- |
 | macOS 14+ | 菜单栏或 ⌃⌥Space 切换，⌃⌥D 按住说话，⌃⌥Esc 取消 | 写回默认关闭。开启后需授权辅助功能。⌃⌥E 只在本机 LLM 模式下按口述指令编辑可写选区 |
 | Windows x64 | Ctrl+Shift+F8 切换，F9 配合同样的修饰键按住说话，F7 配合同样的修饰键取消 | 显式开启后只向可确认的原编辑控件输入单行文字。多行和无法确认的目标留在窗口里 |
-| iOS 17+ | 添加 LocalScribe 键盘，在主 App 开启限时会话，回到输入框点开始、停止 | 键盘语音需要完全访问和主 App 麦克风会话。会话为 3 分钟，届时会取消在途任务。密码框和禁用第三方键盘的 App 不可用 |
-| Android 8+ arm64 | 先在主应用试录，再选择是否启用语音键盘 | [试用版](docs/android.md)内置 X-ASR 和 Base Q5。试用版、Offline 均无网络权限。Connect 可直接下载并选择自托管 |
+| iOS 17+ | 添加键盘即可打字，跨应用听写先在主 App 开启会话 | 键盘语音需要完全访问和主 App 麦克风会话。会话为 3 分钟，届时会取消在途任务。密码框和禁用第三方键盘的 App 不可用 |
+| Android 8+ arm64 | 在主应用「试用输入法」里启用并选择键盘 | [试用版](docs/android.md)内置 X-ASR 和 Base Q5。试用版、Offline 均无网络权限。Connect 可直接下载并选择自托管 |
 
 ## 表达方式
 
@@ -83,4 +85,4 @@ Git Hub=>GitHub
 
 ## 许可
 
-LocalScribe 自有代码和文档采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)，标识为 `LicenseRef-MITNC-1.0`。这是有使用限制的源码公开许可。请先阅读[冻结版本](https://github.com/the-shop/mitnc/blob/main/versions/MITNC-1.0/LICENSE)和本仓库的适用条款。sherpa-onnx、ONNX Runtime、Monocypher 等组件保留[原许可](licenses/)，简体中文预设使用 [OpenCC](https://github.com/BYVoid/OpenCC) 的 TSCharacters 和 TSPhrases 转换数据，取第一候选并按最长匹配处理，保留 [Apache-2.0 许可](licenses/OpenCC.txt)。Windows 音频库保留 [NAudio 许可](windows/NAudio.LICENSE.txt)。Android 试用 APK 中的 [X-ASR](licenses/X-ASR.txt) 和 [Whisper](licenses/Whisper-weights.txt) 保留上游许可。Android 声纹包中的[通用权重](licenses/Voice-models.txt)保留各自许可。其他模型另行下载。
+LocalScribe 自有代码和文档采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)，标识为 `LicenseRef-MITNC-1.0`。这是有使用限制的源码公开许可。请先阅读[冻结版本](https://github.com/the-shop/mitnc/blob/main/versions/MITNC-1.0/LICENSE)和本仓库的适用条款。sherpa-onnx、ONNX Runtime、Monocypher 等组件保留[原许可](licenses/)，简体中文预设使用 [OpenCC](https://github.com/BYVoid/OpenCC) 的 TSCharacters 和 TSPhrases 转换数据，取第一候选并按最长匹配处理，保留 [Apache-2.0 许可](licenses/OpenCC.txt)。Windows 音频库保留 [NAudio 许可](windows/NAudio.LICENSE.txt)。Android 试用 APK 中的 [X-ASR](licenses/X-ASR.txt) 和 [Whisper](licenses/Whisper-weights.txt) 保留上游许可。Android 声纹包中的[通用权重](licenses/Voice-models.txt)保留各自许可。手机词库保留[数据来源和各自许可](licenses/Keyboard-words.txt)。其他模型另行下载。
