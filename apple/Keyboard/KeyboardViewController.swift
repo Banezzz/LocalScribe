@@ -7,6 +7,7 @@ final class KeyboardViewController: UIInputViewController {
         let key = KeyboardBridge.PrivateKey()
         let document: UUID
         let ticket: UUID
+        let preset: Int
         let started = Date()
         var action: KeyboardBridge.Action = .start
     }
@@ -14,6 +15,13 @@ final class KeyboardViewController: UIInputViewController {
     private let titleLabel = UILabel()
     private let record = UIButton(type: .system)
     private let cancel = UIButton(type: .system)
+    private let presets = UIButton(type: .system)
+    private var menu: KeyboardBridge.Menu?
+    private var preset = 0
+    private let compare = UIStackView()
+    private let preview = UITextView()
+    private let accept = UIButton(type: .system)
+    private var letterRows: [UIStackView] = []
     private var letters: [UIButton] = []
     private var capitalized = false
     private var bridge: KeyboardBridge?
@@ -47,8 +55,12 @@ final class KeyboardViewController: UIInputViewController {
         titleLabel.adjustsFontSizeToFitWidth = true
         stack.addArrangedSubview(titleLabel)
 
-        let bar = UIStackView(arrangedSubviews: [record, cancel])
+        let bar = UIStackView(arrangedSubviews: [presets, record, cancel])
         bar.spacing = 6
+        presets.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
+        presets.titleLabel?.adjustsFontSizeToFitWidth = true
+        presets.showsMenuAsPrimaryAction = true
+        presets.widthAnchor.constraint(lessThanOrEqualTo: bar.widthAnchor, multiplier: 0.48).isActive = true
         record.layer.cornerRadius = 11
         record.setTitleColor(.white, for: .normal)
         record.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
@@ -56,9 +68,10 @@ final class KeyboardViewController: UIInputViewController {
         cancel.setTitle("取消", for: .normal)
         cancel.tintColor = .label
         cancel.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
-        cancel.widthAnchor.constraint(greaterThanOrEqualToConstant: 55).isActive = true
+        let cancelWidth = cancel.widthAnchor.constraint(greaterThanOrEqualToConstant: 55)
+        cancelWidth.priority = .defaultHigh
+        cancelWidth.isActive = true
         stack.addArrangedSubview(bar)
-        var rows: [UIStackView] = []
         for characters in ["qwertyuiop", "asdfghjkl", "zxcvbnm"] {
             let row = UIStackView()
             row.spacing = 4
@@ -68,14 +81,32 @@ final class KeyboardViewController: UIInputViewController {
                 letters.append(key)
                 row.addArrangedSubview(key)
             }
-            rows.append(row)
+            letterRows.append(row)
             stack.addArrangedSubview(row)
         }
+        compare.axis = .vertical
+        compare.spacing = 4
+        compare.isHidden = true
+        preview.isEditable = false
+        preview.isSelectable = false
+        preview.font = .systemFont(ofSize: 15)
+        preview.layer.cornerRadius = 8
+        compare.addArrangedSubview(preview)
+        let keep = UIButton(type: .system)
+        keep.setTitle("插入原文", for: .normal)
+        keep.addTarget(self, action: #selector(choose(_:)), for: .touchUpInside)
+        accept.setTitle("插入建议", for: .normal)
+        accept.addTarget(self, action: #selector(choose(_:)), for: .touchUpInside)
+        let options = UIStackView(arrangedSubviews: [keep, accept])
+        options.distribution = .fillEqually
+        compare.addArrangedSubview(options)
+        stack.addArrangedSubview(compare)
         let bottom = UIStackView()
         bottom.spacing = 4
         let globe = button("🌐")
         globe.accessibilityLabel = "切换键盘"
         globe.removeTarget(self, action: #selector(typeKey(_:)), for: .touchUpInside)
+        globe.addTarget(self, action: #selector(cancelTapped), for: .touchDown)
         globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
         for key in [globe, button("⇧"), button("，"), button("空格"), button("。"), button("⌫"), button("换行")] {
             bottom.addArrangedSubview(key)
@@ -84,9 +115,14 @@ final class KeyboardViewController: UIInputViewController {
             }
         }
         stack.addArrangedSubview(bottom)
-        for row in rows + [bottom] {
-            row.heightAnchor.constraint(equalTo: bar.heightAnchor).isActive = true
+        for row in letterRows + [bottom] {
+            let size = row.heightAnchor.constraint(equalTo: bar.heightAnchor)
+            size.priority = .defaultHigh
+            size.isActive = true
         }
+        let previewHeight = compare.heightAnchor.constraint(equalTo: bar.heightAnchor, multiplier: 3, constant: 10)
+        previewHeight.priority = .defaultHigh
+        previewHeight.isActive = true
         render(nil)
     }
 
@@ -163,8 +199,8 @@ final class KeyboardViewController: UIInputViewController {
                   status.request == active.request, status.phase == .listening else { endJob(); return }
             job?.action = .stop
         } else {
-            guard status.phase == .idle else { return }
-            job = Job(document: textDocumentProxy.documentIdentifier, ticket: status.ticket)
+            guard status.phase == .idle, menu == status.menu, status.menu.labels.indices.contains(preset) else { return }
+            job = Job(document: textDocumentProxy.documentIdentifier, ticket: status.ticket, preset: preset)
             messageUntil = .distantPast
         }
         heartbeat = .distantPast
@@ -178,12 +214,15 @@ final class KeyboardViewController: UIInputViewController {
         heartbeat = Date()
         try bridge.send(.init(ticket: active.ticket, request: active.request,
                               publicKey: active.key.publicKey.rawRepresentation,
-                              action: action, timestamp: heartbeat))
+                              action: action, timestamp: heartbeat, preset: active.preset))
     }
 
     private func endJob(_ message: String? = nil) {
         guard let active = job else { return }
         job = nil
+        preview.text = nil
+        compare.isHidden = true
+        letterRows.forEach { $0.isHidden = false }
         if let current = bridge?.readCommand(), current.request == active.request {
             try? send(active, .cancel)
         }
@@ -194,27 +233,63 @@ final class KeyboardViewController: UIInputViewController {
         render(nil)
     }
 
+    // Re-read both leases on confirmation. Never insert a string retained in
+    // a button callback or an old view after a document or session change.
+    private func delivery(_ active: Job) -> KeyboardBridge.Delivery? {
+        guard eligible, active.document == textDocumentProxy.documentIdentifier,
+              (0..<180).contains(Date().timeIntervalSince(active.started)),
+              let command = bridge?.readCommand(), command.ticket == active.ticket,
+              command.request == active.request, command.preset == active.preset, command.action != .cancel,
+              command.publicKey == active.key.publicKey.rawRepresentation,
+              let status = bridge?.readStatus(), status.ticket == active.ticket,
+              status.request == active.request, status.phase == .finished,
+              let response = status.response else { return nil }
+        return try? KeyboardBridge.decrypt(response, key: active.key, request: active.request, ticket: active.ticket)
+    }
+
+    @objc private func choose(_ button: UIButton) {
+        guard !compare.isHidden, let active = job,
+              case let .review(source, candidate, _)? = delivery(active) else {
+            endJob("结果已失效，请重新听写")
+            return
+        }
+        insert(button === accept ? candidate : source, into: active)
+    }
+
+    private func insert(_ text: String?, into active: Job) {
+        guard let text, !text.isEmpty, job?.request == active.request else { endJob(); return }
+        // Clear the job before insertText can synchronously re-enter the delegate.
+        endJob("已插入")
+        guard eligible, textDocumentProxy.documentIdentifier == active.document else { return }
+        textDocumentProxy.insertText(text)
+    }
+
     private func poll() {
         guard timer != nil else { return }
         let status = eligible ? bridge?.readStatus() : nil
         guard let active = job else { render(status); return }
-        guard let status, status.ticket == active.ticket,
+        guard let status, status.ticket == active.ticket, status.menu == menu,
+              status.menu.labels.indices.contains(active.preset),
               textDocumentProxy.documentIdentifier == active.document,
               status.request == active.request || (status.phase == .idle && active.action == .start),
-              Date().timeIntervalSince(active.started) < 180 else {
+              (0..<180).contains(Date().timeIntervalSince(active.started)) else {
             endJob("会话已切换或超时，已取消听写")
             return
         }
-        if status.phase == .finished {
-            guard status.request == active.request, let response = status.response,
-                  let text = try? KeyboardBridge.decrypt(response, key: active.key,
-                                                          request: active.request, ticket: active.ticket),
-                  !text.isEmpty else { endJob("结果已失效，请重新听写"); return }
-            // Clear the job before insertText can synchronously re-enter the delegate.
-            endJob("已插入")
-            guard eligible, textDocumentProxy.documentIdentifier == active.document else { return }
-            textDocumentProxy.insertText(text)
-            return
+        if status.phase == .finished && compare.isHidden {
+            guard let reply = delivery(active) else { endJob("结果已失效，请重新听写"); return }
+            switch reply {
+            case .insert(let text):
+                insert(text, into: active)
+                return
+            case let .review(source, candidate, reason):
+                titleLabel.text = reason + " · 未自动写入"
+                preview.text = "原文\n" + source + (candidate.map { "\n\n建议\n" + $0 } ?? "")
+                preview.setContentOffset(.zero, animated: false)
+                accept.isHidden = candidate == nil
+                letterRows.forEach { $0.isHidden = true }
+                compare.isHidden = false
+            }
         }
         if status.phase == .failed { endJob("未得到结果，请重试"); return }
         if Date().timeIntervalSince(heartbeat) > 0.45 {
@@ -224,7 +299,32 @@ final class KeyboardViewController: UIInputViewController {
         render(status)
     }
 
+    private func configure(_ menu: KeyboardBridge.Menu) {
+        guard menu.labels.indices.contains(preset) else { return }
+        presets.setTitle(menu.labels[preset] + (menu.labels.count > 1 ? " ▾" : ""), for: .normal)
+        presets.menu = UIMenu(children: menu.labels.enumerated().map { index, label in
+            UIAction(title: label, state: preset == index ? .on : .off) { [weak self] _ in
+                guard let self, self.job == nil, self.menu == menu else { return }
+                self.preset = index
+                self.configure(menu)
+            }
+        })
+    }
+
     private func render(_ status: KeyboardBridge.Status?) {
+        if let options = status?.menu, options != menu {
+            menu = options
+            preset = options.initial
+            configure(options)
+        }
+        presets.isHidden = status?.phase != .idle || job != nil
+        presets.isEnabled = (menu?.labels.count ?? 0) > 1
+        if !compare.isHidden {
+            record.isEnabled = false
+            record.backgroundColor = .systemGray
+            record.setTitle("请核对后选择", for: .normal)
+            return
+        }
         let listening = job?.action == .start && status?.phase == .listening
         let ready = status?.phase == .idle && job == nil
         let waiting = job != nil && !listening
@@ -238,7 +338,8 @@ final class KeyboardViewController: UIInputViewController {
             titleLabel.text = "键入可用 · 跨应用听写需要允许完全访问"
         } else if let active = job, listening {
             let seconds = Int(Date().timeIntervalSince(active.started))
-            titleLabel.text = "正在本机录音  ·  \(seconds) 秒"
+            let label = status?.menu.labels[active.preset] ?? "本机录音"
+            titleLabel.text = label + "  ·  正在录音  ·  \(seconds) 秒"
         } else if waiting {
             titleLabel.text = job?.action == .stop ? "正在本机转录" : "正在连接主 App"
         } else {

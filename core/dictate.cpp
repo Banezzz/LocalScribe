@@ -5,7 +5,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <filesystem>
+#include "weights.h"
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #include <stdexcept>
 #include <thread>
 
@@ -14,13 +17,14 @@ std::mutex &engineLock() {
     static std::mutex guard;
     return guard;
 }
-static std::unique_ptr<whisper_context, decltype(&whisper_free)> model(nullptr, whisper_free);
-static std::string current;
-static std::filesystem::file_time_type modified;
-void dropSpeech() {
-    model.reset();
-    current.clear();
-}
+static Weights<whisper_context, whisper_free> model;
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+static bool warm = false;
+#else
+static bool warm = true;
+#endif
+bool keepWarm() { return warm; }
+void dropSpeech() { model.clear(); }
 
 int output(const std::string &value, char **result) {
     if (value.empty()) return LS_SILENT;
@@ -32,18 +36,13 @@ int output(const std::string &value, char **result) {
 
 static int load(const char *file) {
     if (!file || !*file) return LS_INVALID;
-    std::error_code error;
-    auto stamp = std::filesystem::last_write_time(std::filesystem::u8path(file), error);
-    if (error) return LS_MODEL;
-    if (model && current == file && stamp == modified) return LS_OK;
-    dropSpeech();
-    whisper_log_set([](ggml_log_level, const char *, void *) {}, nullptr);
-    auto options = whisper_context_default_params();
-    options.use_gpu = false;
-    model.reset(whisper_init_from_file_with_params_no_state(file, options));
-    if (!model) return LS_MODEL;
-    current = file;
-    modified = stamp;
+    auto *weights = model.acquire(file, [](const char *name) {
+        whisper_log_set([](ggml_log_level, const char *, void *) {}, nullptr);
+        auto options = whisper_context_default_params();
+        options.use_gpu = false;
+        return whisper_init_from_file_with_params_no_state(name, options);
+    });
+    if (!weights) return LS_MODEL;
     return LS_OK;
 }
 }
@@ -58,6 +57,16 @@ extern "C" void ls_free(char *result) { std::free(result); }
 extern "C" void ls_unload() {
     std::lock_guard<std::mutex> guard(ls::engineLock());
     ls::dropSpeech();
+    ls::dropWriter();
+}
+
+extern "C" void ls_set_warm(int enabled) {
+    std::lock_guard<std::mutex> guard(ls::engineLock());
+    ls::warm = enabled != 0;
+    if (!ls::warm) {
+        ls::dropSpeech();
+        ls::dropWriter();
+    }
 }
 
 extern "C" int ls_transcribe(const char *file, const float *audio, int n,

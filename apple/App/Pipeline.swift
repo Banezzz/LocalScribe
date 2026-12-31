@@ -12,7 +12,7 @@ enum ModelKind: String, Identifiable {
     var signature: Data { Data((self == .speech ? "lmgg" : "GGUF").utf8) }
     var key: String { "model." + rawValue }
 
-    // Only the two chosen weights and their display names persist.
+    // Keep imported weights outside the group shared with the keyboard.
     var file: URL {
         let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return root.appendingPathComponent("LocalScribe/active." + rawValue)
@@ -81,7 +81,7 @@ struct Recipe {
         let status = Int(perform(&address))
         defer { ls_free(address) }
         guard status == 0, let address, let value = String(validatingUTF8: address), !value.isEmpty else {
-            throw Failure(errors.indices.contains(status) ? errors[status] : "未获得有效结果")
+            throw Failure(status > 0 && errors.indices.contains(status) ? errors[status] : "未获得有效结果")
         }
         return value
     }
@@ -91,6 +91,29 @@ struct Recipe {
             try Self.native { ls_transcribe(ModelKind.speech.file.path, audio.baseAddress, Int32(audio.count),
                                            language, Int32(mode), dictionary, $0) }
         }
+    }
+
+    func expansion(_ text: String) throws -> String? {
+        var address: UnsafeMutablePointer<CChar>?
+        let status = ls_snippet(dictionary, text, &address)
+        defer { ls_free(address) }
+        guard status == 0 else { throw Failure("短语匹配失败，未发送文字") }
+        guard let address else { return nil }
+        guard let value = String(validatingUTF8: address), !value.isEmpty else {
+            throw Failure("短语内容无效，未发送文字")
+        }
+        return value
+    }
+
+    static func review(_ source: String, _ candidate: String) -> String? {
+        let flags = ls_review(source, candidate)
+        guard flags != 0 else { return nil }
+        var changes: [String] = []
+        if flags & 1 != 0 { changes.append("数字、时间或金额") }
+        if flags & 2 != 0 { changes.append("否定或方向词") }
+        if flags & 4 != 0 { changes.append("链接或邮箱") }
+        if flags & 8 != 0 { return "改写结果为空" }
+        return changes.isEmpty ? "请核对改写结果" : changes.joined(separator: " / ") + "有变化"
     }
 
     func edit(_ text: String) async throws -> String {
@@ -160,7 +183,7 @@ private final class Remote: NSObject, URLSessionTaskDelegate {
               choice.finish_reason == nil || choice.finish_reason == "stop" else { throw Failure("服务未返回完整结果") }
         let output = choice.message.content
         guard case let value = output.trimmingCharacters(in: .whitespacesAndNewlines),
-              !value.isEmpty, value.utf8.count <= 65536 else { throw Failure("未获得有效的改写结果") }
+              !value.contains("\0"), value.utf8.count <= 65536 else { throw Failure("未获得有效的改写结果") }
         return value
     }
 }

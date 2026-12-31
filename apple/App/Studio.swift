@@ -1,5 +1,8 @@
 import SwiftUI
 import AVFoundation
+#if os(macOS)
+import AppKit
+#endif
 
 @MainActor
 final class Studio: ObservableObject {
@@ -17,10 +20,29 @@ final class Studio: ObservableObject {
         #endif
     }
 
-    @Published var recipe = Recipe()
+    @Published var recipe = Recipe() {
+        didSet {
+            #if !LS_RENDER
+            recipe.remember(changesFrom: oldValue, defaults: .standard)
+            #endif
+        }
+    }
+    @Published var warm = ModelCache.initial {
+        didSet {
+            #if !LS_RENDER
+            UserDefaults.standard.set(warm, forKey: "cache.enabled")
+            ModelCache.configure(warm)
+            #endif
+        }
+    }
+    @Published var rulesMessage = ""
+    @Published var mappings: [String: Int] = [:]
+    @Published var perApp = false
     @Published var phase = Phase.idle
     @Published var text = ""
     @Published var original = ""
+    @Published var suggestion = ""
+    @Published var reviewReason = ""
     @Published var history: [String] = []
     @Published var remember = false { didSet { if !remember { history.removeAll() } } }
     @Published var message = ""
@@ -34,6 +56,7 @@ final class Studio: ObservableObject {
     private let mic = Microphone()
     private var current = UUID()
     private var target = Destination.draft
+    private var requestPreset: Int?
     private var pending: Task<Void, Never>?
     private var timer: Timer?
     private var sessionEnd: TimeInterval = 0
@@ -46,10 +69,10 @@ final class Studio: ObservableObject {
 
     #if os(iOS)
     private lazy var channel = KeyboardChannel(
-        onStart: { [weak self] in
+        onStart: { [weak self] preset in
             guard let self, self.session, !self.busy, self.mic.isRunning else { return false }
             self.current = UUID()
-            self.begin(.keyboard)
+            self.begin(.keyboard, preset: preset)
             return true
         },
         onStop: { [weak self] in self?.stop() },
@@ -57,22 +80,53 @@ final class Studio: ObservableObject {
     #else
     private var shortcuts: HotKeys?
     private let indicator = Indicator()
+    #if !LS_RENDER
+    private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical])
+    #endif
     #endif
 
     init(installHotKeys: Bool = true) {
+        #if !LS_RENDER
         let defaults = UserDefaults.standard
         if ModelKind.speech.installed {
             speechName = defaults.string(forKey: ModelKind.speech.key) ?? "Whisper"
         }
         if ModelKind.editor.installed {
             editorName = defaults.string(forKey: ModelKind.editor.key) ?? "GGUF"
-            recipe.engine = .device
         }
+        recipe.restore(defaults, installed: !editorName.isEmpty)
+        warm = defaults.object(forKey: "cache.enabled") as? Bool ?? ModelCache.initial
+        ModelCache.configure(warm)
+        do {
+            if let rules = try PersonalRules.read() {
+                recipe.dictionary = rules.dictionary
+                mappings = rules.apps.filter { (1...6).contains($0.value) }
+            }
+        } catch { rulesMessage = "无法读取已保存的规则" }
         #if os(macOS)
+        pressure.setEventHandler { ModelCache.release() }
+        pressure.activate()
         guard installHotKeys else { return }
         shortcuts = HotKeys { [weak self] action in self?.handle(action) }
         if shortcuts?.ready == false { message = "部分快捷键已被占用，请使用窗口按钮" }
         #endif
+        #endif
+    }
+
+    func storeRules(clear: Bool = false) {
+        guard !busy && !session else { return }
+        do {
+            if clear {
+                try PersonalRules.remove()
+                recipe.dictionary = ""
+                mappings.removeAll()
+                perApp = false
+                rulesMessage = "已清空"
+            } else {
+                try PersonalRules(dictionary: recipe.dictionary, apps: mappings).save()
+                rulesMessage = "已保存到本机"
+            }
+        } catch { rulesMessage = "无法更新本机规则，请检查存储权限" }
     }
 
     @Published var downloading = false
@@ -114,8 +168,16 @@ final class Studio: ObservableObject {
         }
     }
 
+    func resolve(useSuggestion: Bool) {
+        text = useSuggestion ? suggestion : original
+        reviewReason = ""
+        suggestion = ""
+        message = useSuggestion ? "已采用建议" : "已保留原文"
+    }
+
     func clear() {
-        text = ""; original = ""; history.removeAll(); latency = nil; message = ""
+        text = ""; original = ""; suggestion = ""; reviewReason = ""
+        history.removeAll(); latency = nil; message = ""
     }
 
     private func validate(_ settings: Recipe) throws {
@@ -166,7 +228,14 @@ final class Studio: ObservableObject {
 
     private func prepare(_ destination: Destination?) {
         guard !speechName.isEmpty else { message = "请先导入 Whisper 语音模型"; return }
-        do { try validate(recipe) } catch { message = error.localizedDescription; return }
+        // Resolve once, before permission UI can change the frontmost app.
+        var preset: Int?
+        #if os(macOS)
+        if case .external? = destination, perApp, recipe.engine != .plain,
+           let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier {
+            preset = mappings[id.lowercased()]
+        }
+        #endif
         current = UUID()
         let id = current
         phase = .permission
@@ -176,19 +245,25 @@ final class Studio: ObservableObject {
             guard current == id else { return }
             guard allowed else { phase = .idle; message = "请在系统设置中允许麦克风访问"; return }
             do {
-                if destination == nil {
+                if destination == nil && warm {
                     let status = await Task.detached { ls_prepare(ModelKind.speech.file.path) }.value
                     guard current == id else { return }
                     guard status == 0 else { throw Failure("语音模型无法预热") }
                 }
                 try mic.open()
-                if let destination { begin(destination); return }
+                if let destination { begin(destination, preset: preset); return }
                 #if os(iOS)
                 do {
                     sessionEnd = now + 180
                     remaining = 180
                     phase = .idle
-                    channel.open()
+                    var labels = ["仅转录"]
+                    if recipe.engine != .plain {
+                        let count = recipe.custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 6 : 7
+                        let via = recipe.engine == .server ? "自托管" : "本机"
+                        labels += Recipe.presets.prefix(count).map { via + " · " + $0 }
+                    }
+                    channel.open(menu: .init(labels: labels, initial: recipe.preset))
                     scheduleTimer()
                 }
                 #endif
@@ -200,7 +275,8 @@ final class Studio: ObservableObject {
         }
     }
 
-    private func begin(_ destination: Destination) {
+    private func begin(_ destination: Destination, preset: Int? = nil) {
+        requestPreset = preset
         target = destination
         phase = .recording
         start = now
@@ -272,7 +348,12 @@ final class Studio: ObservableObject {
         let audio = mic.end()
         releaseAudio()
         let id = current
-        let config = recipe
+        var snapshot = recipe
+        if let requestPreset {
+            if requestPreset == 0 { snapshot.engine = .plain }
+            else { snapshot.preset = requestPreset }
+        }
+        let config = snapshot
         let stopped = now
         phase = .recognizing
         #if os(macOS)
@@ -285,6 +366,7 @@ final class Studio: ObservableObject {
                 guard id == current else { return }
                 var instructions = config
                 var source = raw
+                var expand = false
                 switch target {
                 case .command:
                     source = text
@@ -293,12 +375,15 @@ final class Studio: ObservableObject {
                 #if os(macOS)
                 case .selection(_, let selected):
                     source = selected
+                    // This is the only path with an external selection. Never
+                    // route it to a server, even if the UI state later changes.
+                    instructions.engine = .device
                     instructions.custom = raw
                     instructions.preset = 7
                 #endif
-                default: break
+                default: expand = true
                 }
-                try await process(source, instructions, id, stopped)
+                try await process(source, instructions, id, stopped, expand: expand)
             } catch { fail(error, id) }
         }
     }
@@ -310,23 +395,65 @@ final class Studio: ObservableObject {
         target = .draft
         phase = .writing
         pending = Task {
-            do { try validate(recipe); try await process(text, recipe, id, now) }
+            do { try await process(text, recipe, id, now) }
             catch { fail(error, id) }
         }
     }
 
-    private func process(_ source: String, _ settings: Recipe, _ id: UUID, _ stopped: TimeInterval) async throws {
+    private func process(_ source: String, _ settings: Recipe, _ id: UUID, _ stopped: TimeInterval,
+                         expand: Bool = false) async throws {
         try Task.checkCancellation()
-        if !session { original = source; text = source }
-        if settings.engine != .plain {
-            phase = .writing
-            #if os(macOS)
-            indicator.update(phase.rawValue)
-            #endif
+        if !session {
+            original = source
+            text = source
+            suggestion = ""
+            reviewReason = ""
         }
-        let output = try await settings.edit(source)
+        let output: String
+        var warning: String?
+        do {
+            // Match before validating any editor settings. Snippets never enter an editor.
+            if expand, let expansion = try settings.expansion(source) {
+                output = expansion
+            } else if settings.engine == .plain {
+                output = source
+            } else {
+                try validate(settings)
+                phase = .writing
+                #if os(macOS)
+                indicator.update(phase.rawValue)
+                #endif
+                output = try await settings.edit(source)
+                warning = Recipe.review(source, output)
+            }
+        } catch {
+            guard current == id && !Task.isCancelled else { return }
+            #if os(iOS)
+            if case .keyboard = target {
+                let reason = (error as? Failure)?.message ?? "改写失败"
+                channel.finish(.review(source: source, candidate: nil, reason: reason))
+                finish()
+                return
+            }
+            #endif
+            throw error
+        }
         guard current == id && !Task.isCancelled else { return }
         latency = now - stopped
+        if let warning {
+            message = warning + "，未自动写入"
+            if !session {
+                suggestion = output
+                reviewReason = warning
+            }
+            #if os(iOS)
+            if case .keyboard = target {
+                channel.finish(.review(source: source, candidate: output.isEmpty ? nil : output, reason: warning))
+            }
+            #endif
+            finish()
+            return
+        }
         if !session {
             text = output
             if remember { history = Array(([output] + history).prefix(10)) }
@@ -334,7 +461,7 @@ final class Studio: ObservableObject {
         message = "完成"
         switch target {
         #if os(iOS)
-        case .keyboard: channel.finish(text: output)
+        case .keyboard: channel.finish(.insert(output))
         #else
         case .external(let field):
             guard let field, autoInsert, field.insert(output) else {
@@ -355,7 +482,7 @@ final class Studio: ObservableObject {
         guard id == current else { return }
         message = (error as? Failure)?.message ?? "处理失败，未自动写入"
         #if os(iOS)
-        if case .keyboard = target { channel.finish(text: nil) }
+        if case .keyboard = target { channel.finish(nil) }
         #endif
         finish()
     }

@@ -28,17 +28,34 @@ internal static class Native
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern void ls_set_warm(int enabled);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern int ls_snippet([MarshalAs(UnmanagedType.LPUTF8Str)] string dictionary,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string transcript, out nint result);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    private static extern int ls_review([MarshalAs(UnmanagedType.LPUTF8Str)] string source,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string candidate);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     private static extern int ls_simplify([MarshalAs(UnmanagedType.LPUTF8Str)] string text, out nint result);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     private static extern void ls_free(nint result);
 
+    public static void SetWarm(bool enabled) => ls_set_warm(enabled ? 1 : 0);
+
     public static bool IsLocal(string path, string extension)
     {
         try
         {
-            if (path.Length < 4 || path[1] != ':' || !Path.IsPathFullyQualified(path)
+            if (path.Length < 4 || path[1] != ':' || path[2] != '\\'
+                || path[2..].Contains(':') || path.Contains('/') || !Path.IsPathFullyQualified(path)
                 || !path.EndsWith(extension, StringComparison.OrdinalIgnoreCase)
                 || new DriveInfo(path[..1]).DriveType != DriveType.Fixed) return false;
             var current = path[..3];
@@ -78,6 +95,28 @@ internal static class Native
         if (!IsLocal(model, ".bin")) throw new InvalidDataException("请选择本机的 .bin 模型文件。");
         var code = ls_transcribe(model, data, length, language, mode, terms, out var output);
         return Check(code, output);
+    }
+
+    public static string? Snippet(string dictionary, string transcript)
+    {
+        if (dictionary.Contains('\0') || transcript.Contains('\0'))
+            throw new InvalidDataException("词典或原文中有无效字符，未继续处理。");
+        int status = ls_snippet(dictionary, transcript, out var output);
+        return status == 0 && output == 0 ? null : Check(status, output);
+    }
+
+    public static string? Review(string source, string candidate)
+    {
+        if (candidate.Contains('\0')) return "无效字符";
+        int flags = ls_review(source, candidate);
+        if (flags == 0) return null;
+        List<string> reasons = [];
+        if ((flags & 1) != 0) reasons.Add("数字、时间或金额");
+        if ((flags & 2) != 0) reasons.Add("否定或方向词");
+        if ((flags & 4) != 0) reasons.Add("链接或邮箱");
+        if ((flags & 8) != 0) reasons.Add("空内容");
+        if ((flags & ~15) != 0) reasons.Add("其他变化");
+        return string.Join(" / ", reasons);
     }
 
     public static string Simplify(string text)

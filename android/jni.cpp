@@ -63,3 +63,27 @@ Java_org_localscribe_Session_simplify(JNIEnv* env, jclass, jbyteArray text) {
     int status = ls_simplify(bytes(env, text).c_str(), &result);
     return response(env, status, result);
 }
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_org_localscribe_Session_snippet(JNIEnv* env, jclass, jbyteArray dictionary, jbyteArray text) {
+    char* result = nullptr;
+    int status = ls_snippet(bytes(env, dictionary).c_str(), bytes(env, text).c_str(), &result);
+    // Only the explicit no-match sentinel may continue to a network editor.
+    if (status == LS_OK && result && !*result) status = LS_INVALID;
+    return response(env, status, result);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_localscribe_Session_review(JNIEnv* env, jclass, jbyteArray source, jbyteArray candidate) {
+    return ls_review(bytes(env, source).c_str(), bytes(env, candidate).c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_localscribe_Session_warm(JNIEnv*, jclass, jboolean enabled) {
+    ls_set_warm(enabled ? 1 : 0);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_localscribe_Session_unload(JNIEnv*, jclass) {
+    ls_unload();
+}

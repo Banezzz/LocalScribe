@@ -4,7 +4,8 @@ import Foundation
 /// starting its user-authorized session and closes it on expiry or interruption.
 @MainActor
 final class KeyboardChannel {
-    private let onStart: () -> Bool
+    private let onStart: (Int) -> Bool
+    private var menu = KeyboardBridge.Menu()
     private let onStop: () -> Void
     private let onCancel: () -> Void
     private var bridge: KeyboardBridge?
@@ -15,9 +16,10 @@ final class KeyboardChannel {
     private var phase: KeyboardBridge.Phase = .idle
     private var response: KeyboardBridge.Envelope?
     private var completed: Date?
+    private var responseLifetime: TimeInterval = 2
     private var lastHeartbeat = Date.distantPast
 
-    init(onStart: @escaping () -> Bool, onStop: @escaping () -> Void, onCancel: @escaping () -> Void) {
+    init(onStart: @escaping (Int) -> Bool, onStop: @escaping () -> Void, onCancel: @escaping () -> Void) {
         self.onStart = onStart
         self.onStop = onStop
         self.onCancel = onCancel
@@ -25,10 +27,11 @@ final class KeyboardChannel {
 
     deinit { timer?.invalidate() }
 
-    func open(_ transport: KeyboardBridge? = KeyboardBridge()) {
+    func open(_ transport: KeyboardBridge? = KeyboardBridge(), menu: KeyboardBridge.Menu = .init()) {
         close()
         guard let bridge = transport else { return }
         self.bridge = bridge
+        self.menu = menu
         bridge.clear()
         pulse = BridgePulse(.command) { [weak self] in self?.poll() }
         timer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
@@ -47,10 +50,14 @@ final class KeyboardChannel {
     }
 
     // The owner discards results from any job that received onCancel.
-    func finish(text: String?) {
+    func finish(_ delivery: KeyboardBridge.Delivery?) {
         guard phase == .listening || phase == .processing, let current else { return }
         guard liveCommand() != nil else { reset(); return }
-        if let text, !text.isEmpty { response = try? KeyboardBridge.seal(text, for: current) }
+        responseLifetime = 2
+        if let delivery {
+            if case .review = delivery { responseLifetime = 30 }
+            response = try? KeyboardBridge.seal(delivery, for: current)
+        }
         phase = response == nil ? .failed : .finished
         completed = Date()
         publish()
@@ -70,7 +77,7 @@ final class KeyboardChannel {
     private func liveCommand() -> KeyboardBridge.Command? {
         guard let current, let command = bridge?.readCommand(), command.ticket == ticket,
               command.request == current.request, command.publicKey == current.publicKey,
-              command.action != .cancel else { return nil }
+              command.preset == current.preset, command.action != .cancel else { return nil }
         return command
     }
 
@@ -78,10 +85,11 @@ final class KeyboardChannel {
         guard let bridge else { return }
         if phase == .idle {
             if let command = bridge.readCommand(), command.ticket == ticket,
-               command.action == .start, command.publicKey.count == 32 {
+               command.action == .start, command.publicKey.count == 32,
+               menu.labels.indices.contains(command.preset) {
                 current = command
                 phase = .listening
-                if !onStart(), current != nil {
+                if !onStart(command.preset), current != nil {
                     phase = .failed
                     completed = Date()
                 }
@@ -96,7 +104,10 @@ final class KeyboardChannel {
                 publish()
                 if phase == .processing { onStop() }
             }
-            if let completed, Date().timeIntervalSince(completed) >= 2 { reset(); return }
+            if let completed, !(0..<responseLifetime).contains(Date().timeIntervalSince(completed)) {
+                reset()
+                return
+            }
         }
         if Date().timeIntervalSince(lastHeartbeat) >= 0.5 { publish() }
     }
@@ -106,7 +117,7 @@ final class KeyboardChannel {
         lastHeartbeat = Date()
         do {
             try bridge.publish(.init(ticket: ticket, request: current?.request, phase: phase,
-                                     response: response, timestamp: lastHeartbeat))
+                                     response: response, timestamp: lastHeartbeat, menu: menu))
         } catch {
             // Fail closed on a locked or inaccessible group container.
             close()

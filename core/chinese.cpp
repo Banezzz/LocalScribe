@@ -40,10 +40,14 @@ struct Conversion {
 };
 }
 
+std::string ls::simplified(const std::string &text) {
+    static const Conversion mapping;
+    return mapping.apply(text);
+}
+
 extern "C" int ls_simplify(const char *text, char **result) try {
     if (!result) return LS_INVALID;
     *result = nullptr;
     if (!text || !*text) return LS_INVALID;
-    static const Conversion mapping;
-    return ls::output(mapping.apply(text), result);
+    return ls::output(ls::simplified(text), result);
 } catch (...) { return LS_INFERENCE; }

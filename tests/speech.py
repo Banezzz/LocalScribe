@@ -1,6 +1,8 @@
 """Exercise the shipped ABI on a public speech sample. No microphone or networking."""
 import ctypes as c
 import pathlib
+import shutil
+import tempfile
 import sys
 import time
 import wave
@@ -40,3 +42,22 @@ if len(sys.argv) > 4:
                b"Translate to French.")
     assert text and text != "This is a local test."
     print("Editor sample:", text[:120])
+
+# A change at the same path must invalidate the cached weights. Removing the
+# selected model must also prevent the next call from silently using the old one.
+lib.ls_set_warm.argtypes, lib.ls_set_warm.restype = [i], None
+lib.ls_unload.argtypes, lib.ls_unload.restype = [], None
+lib.ls_set_warm(1)
+with tempfile.TemporaryDirectory() as sample_dir:
+    active = pathlib.Path(sample_dir) / "active.bin"
+    shutil.copyfile(sys.argv[2], active)
+    assert lib.ls_prepare(bytes(active)) == 0
+    replacement = active.with_suffix(".partial")
+    replacement.write_bytes(b"invalid model")
+    replacement.replace(active)
+    assert lib.ls_prepare(bytes(active)) == 2, "stale weights after replacement"
+    active.unlink()
+    assert lib.ls_prepare(bytes(active)) == 2
+lib.ls_set_warm(0)
+assert lib.ls_prepare(model) == 0
+lib.ls_unload()

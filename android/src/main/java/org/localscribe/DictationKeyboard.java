@@ -3,6 +3,10 @@ package org.localscribe;
 import android.content.Context;
 import android.inputmethodservice.InputMethodService;
 import android.text.InputType;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.WindowManager;
 import android.view.View;
 import android.view.inputmethod.*;
 import android.widget.*;
@@ -10,18 +14,58 @@ import android.widget.*;
 public final class DictationKeyboard extends InputMethodService implements Session.Display {
     private Session session;
     private Button record;
-    private TextView status;
+    private TextView status, route;
+    private HorizontalScrollView shortcuts;
     private ProgressBar meter;
     private EditorInfo target;
     private InputConnection connection;
+    private Comparison comparison;
+    private final Handler timer = new Handler(Looper.getMainLooper());
+    private long deadline;
+    private final Runnable expire = () -> {
+        discard();
+        state("等待超时，已丢弃", 0);
+    };
+
+    private void arm(int seconds) {
+        timer.removeCallbacks(expire);
+        deadline = SystemClock.elapsedRealtime() + seconds * 1000L;
+        timer.postDelayed(expire, seconds * 1000L);
+    }
+
+    private void clearTarget() {
+        timer.removeCallbacks(expire);
+        deadline = 0;
+        target = null;
+        connection = null;
+        if (comparison != null) comparison.clear();
+        if (shortcuts != null) shortcuts.setVisibility(View.VISIBLE);
+    }
 
     @Override public View onCreateInputView() {
         discard();
-        session = new Session(this, this);
-        Design root = new Design(this, 16, Design.PAPER);
-        root.title(Transport.AVAILABLE ? "LocalScribe Connect" : "LocalScribe   /   本机听写", 17);
+        getWindow().getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        session = new Session(this, this, true);
+        Design root = new Design(this, 10, Design.PAPER);
+        route = root.title("", 15);
+        shortcuts = root.add(new HorizontalScrollView(this), 4);
+        LinearLayout items = new LinearLayout(this);
+        shortcuts.addView(items);
+        for (int i = 0; i <= Session.PRESETS.length; i++) {
+            int number = i;
+            Button chip = root.button(items, i == 0 ? "仅转录" : Session.PRESETS[i - 1], false, () -> {
+                if (session.busy()) return;
+                discard();
+                session.choosePreset(number);
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, root.px(42));
+            params.rightMargin = root.px(6);
+            chip.setLayoutParams(params);
+            chip.setPadding(root.px(12), 0, root.px(12), 0);
+        }
         status = root.title("轻点录音，再点停止并输入", 14);
         meter = root.level();
+        comparison = new Comparison(root, true, this::result);
         LinearLayout row = root.row();
         record = root.button(row, "开始听写", true, this::toggle);
         root.button(row, "取消", false, this::discard);
@@ -44,41 +88,59 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     }
 
     private boolean unchanged() {
-        return isInputViewShown() && allowed(target) && getCurrentInputEditorInfo() == target
+        return SystemClock.elapsedRealtime() < deadline && isInputViewShown()
+                && allowed(target) && getCurrentInputEditorInfo() == target
                 && connection != null && getCurrentInputConnection() == connection;
     }
 
     private void toggle() {
         if (!session.busy()) {
+            clearTarget();
+            arm(180);
             target = getCurrentInputEditorInfo();
             connection = getCurrentInputConnection();
         }
-        if (unchanged()) session.toggle();
-        else {
+        if (unchanged()) {
+            if (session.recording()) arm(60);
+            session.toggle();
+            if (!session.busy()) clearTarget();
+        } else {
             discard();
             state("当前输入框无法使用语音", 0);
         }
     }
 
     @Override public void state(String label, int level) {
-        status.setText(!session.busy() && session.target() != null ? "自托管 • " + label : label);
+        route.setText("LocalScribe   /   " + session.processing());
+        status.setText(label);
         meter.setProgress(level);
-        record.setEnabled(!session.busy() || session.recording());
+        record.setEnabled(allowed(getCurrentInputEditorInfo()) &&
+                (!session.busy() || session.recording()));
         record.setText(session.recording() ? "停止并输入" : "开始听写");
     }
 
     @Override public boolean acceptsResult() { return unchanged(); }
 
+    @Override public void compare(String source, String candidate, String reason) {
+        if (!unchanged()) {
+            discard();
+            return;
+        }
+        arm(30);
+        shortcuts.setVisibility(View.GONE);
+        comparison.show(source, candidate);
+        state(reason + " · 30 秒内选择", 0);
+    }
+
     @Override public void result(String text) {
-        boolean ok = unchanged() && !text.isEmpty() && connection.commitText(text, 1);
-        target = null;
-        connection = null;
+        InputConnection original = unchanged() ? connection : null;
+        clearTarget();
+        boolean ok = original != null && !text.isEmpty() && original.commitText(text, 1);
         state(ok ? "已输入" : "目标已改变或无法输入，已丢弃", 0);
     }
 
     private void discard() {
-        target = null;
-        connection = null;
+        clearTarget();
         if (session != null) session.cancel();
     }
 
@@ -91,7 +153,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         super.onStartInputView(e, restarting);
         discard();
         if (record != null) {
-            state(allowed(e) ? (session.target() == null ? session.processing() : "将发送转写和指令") : "此输入框已禁用听写", 0);
+            state(allowed(e) ? "轻点录音，再点停止并输入" : "此输入框已禁用听写", 0);
             record.setEnabled(allowed(e));
         }
     }
@@ -104,6 +166,17 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         super.onFinishInputView(finishing);
     }
     @Override public void onFinishInput() { discard(); super.onFinishInput(); }
+    @Override public void onUnbindInput() { discard(); super.onUnbindInput(); }
     @Override public void onWindowHidden() { discard(); super.onWindowHidden(); }
     @Override public void onDestroy() { discard(); super.onDestroy(); }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (session != null) Session.releaseWeights();
+    }
+
+    @Override public void onLowMemory() {
+        super.onLowMemory();
+        if (session != null) Session.releaseWeights();
+    }
 }
