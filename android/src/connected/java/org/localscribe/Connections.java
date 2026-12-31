@@ -9,6 +9,8 @@ import android.widget.*;
 import java.io.*;
 import java.net.*;
 import java.util.Arrays;
+import java.util.regex.*;
+import org.json.*;
 import java.util.concurrent.*;
 import javax.net.ssl.HttpsURLConnection;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -223,9 +225,62 @@ final class Connections {
         if (http != null) new Thread(http::disconnect).start();
     }
 
+    private static final String VERSION = "v0.3.0-preview.1";
+    private static final Pattern TAG = Pattern.compile(
+            "v([0-9]{1,6})[.]([0-9]{1,6})[.]([0-9]{1,6})(?:-preview[.]([0-9]{1,6}))?");
+
+    private static boolean newer(String candidate, String baseline) {
+        Matcher left = TAG.matcher(candidate), right = TAG.matcher(baseline);
+        if (!left.matches() || !right.matches()) return false;
+        for (int i = 1; i <= 4; i++) {
+            int a = left.group(i) == null ? Integer.MAX_VALUE : Integer.parseInt(left.group(i));
+            int b = right.group(i) == null ? Integer.MAX_VALUE : Integer.parseInt(right.group(i));
+            if (a != b) return a > b;
+        }
+        return false;
+    }
+
+    private void check(TextView label) {
+        label.setText("正在查询 GitHub…");
+        worker.execute(() -> {
+            String result;
+            try {
+                if (!session.prefs.getBoolean("updates", false)) return;
+                URI api = URI.create("https://api.github.com/repos/Banezzz/LocalScribe/releases?per_page=30");
+                HttpsURLConnection http = connect(api);
+                http.setRequestProperty("User-Agent", "LocalScribe-Android");
+                if (http.getResponseCode() != 200) throw new IOException();
+                JSONArray releases = new JSONArray(new String(read(http, 1048576), UTF_8));
+                String best = VERSION;
+                for (int i = 0; i < releases.length(); i++) {
+                    JSONObject release = releases.getJSONObject(i);
+                    String tag = release.optString("tag_name");
+                    if (!release.optBoolean("draft") && newer(tag, best)) best = tag;
+                }
+                result = best.equals(VERSION) ? "暂无更新" : "可下载新版本  " + best;
+            } catch (IOException | RuntimeException | JSONException ex) {
+                result = "检查更新失败，请手动查看发布页";
+            } finally { disconnect(); }
+            String status = result;
+            studio.runOnUiThread(() -> {
+                if (!closed && session.prefs.getBoolean("updates", false)) label.setText(status);
+            });
+        });
+    }
+
     private void updates(Design page) {
         Design panel = page.add(new Design(studio, 16, -1), 14);
-        panel.title("版本更新", 19);
+        panel.title("版本更新  ·  " + VERSION, 19);
+        CheckBox automatic = panel.add(new CheckBox(studio), 8);
+        automatic.setText("主应用启动时查询 GitHub 更新，包含预览版");
+        automatic.setChecked(session.prefs.getBoolean("updates", false));
+        TextView label = panel.title("自动检查已关闭", 14);
+        automatic.setOnCheckedChangeListener((control, enabled) -> {
+            session.prefs.edit().putBoolean("updates", enabled).apply();
+            if (enabled) check(label);
+            else label.setText("自动检查已关闭");
+        });
+        if (automatic.isChecked()) check(label);
         panel.button(panel.row(), "打开 GitHub 发布页", false, () -> {
             try {
                 studio.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES))
