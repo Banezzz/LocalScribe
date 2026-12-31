@@ -5,8 +5,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.4.0"
-    CURRENT_PROJECT_VERSION: 4
+    MARKETING_VERSION: "0.7.0"
+    CURRENT_PROJECT_VERSION: 7
     LS_BUNDLE: org.localscribe.mobile
     LS_GROUP: group.$(LS_BUNDLE)
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -44,7 +44,7 @@ targets:
       path: build/Info.plist
       properties:
         CFBundleDisplayName: LocalScribe
-        LSReleaseVersion: "0.4.0-preview.1"
+        LSReleaseVersion: "0.7.0-preview.1"
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LocalScribeGroup: $(LS_GROUP)
@@ -59,18 +59,28 @@ targets:
   ScribeKeyboard:
     type: app-extension
     platform: iOS
-    sources: [Keyboard, Shared]
+    sources:
+      - Keyboard
+      - Shared
+      - path: ../keyboard/engine.cpp
+      - path: ../keyboard/mobile.lex
+        buildPhase: resources
+      - path: ../licenses
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(LS_BUNDLE).keyboard
         APPLICATION_EXTENSION_API_ONLY: YES
+        CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+        OTHER_LDFLAGS: "$(inherited) -lc++"
         SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/KeyboardBridge.h
         SKIP_INSTALL: YES
     info:
       path: build/Keyboard.plist
       properties:
         CFBundleDisplayName: LocalScribe
-        LSReleaseVersion: "0.4.0-preview.1"
+        LSReleaseVersion: "0.7.0-preview.1"
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LocalScribeGroup: $(LS_GROUP)

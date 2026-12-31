@@ -393,8 +393,8 @@ struct Workspace: View {
                 DisclosureGroup("首次添加跨应用键盘") {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("1. 打开设置 → 通用 → 键盘 → 键盘 → 添加新键盘，选择 LocalScribe。")
-                        Text("2. 打开 LocalScribe 键盘，允许完全访问，以便和主 App 通信。")
-                        Text("3. 回到这里开启会话，切回输入框，按住地球键选择 LocalScribe。")
+                        Text("2. 在输入框长按地球键，选择 LocalScribe。拼音、九键和英文打字无需完全访问。")
+                        Text("3. 如果还要跨应用听写，请给键盘允许完全访问，再回到这里开启会话。")
                         permissionLink
                     }.font(.callout).padding(.top, 6)
                 }
