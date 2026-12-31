@@ -9,6 +9,7 @@
     <AssemblyName>LocalScribe.Windows</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../models/catalog.json" LogicalName="LocalScribe.Catalog" />
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
   </ItemGroup>
 </Project>
