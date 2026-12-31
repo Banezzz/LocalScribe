@@ -26,9 +26,7 @@ public partial class MainWindow : Window
     private nint handle;
     private bool toggleKey, holdKey, cancelKey, holding, cancelled, closed;
     private WaveInEvent? recorder;
-    private float[] pcm = [];
-    private int length;
-    private volatile float level;
+    private Recording? recording;
 
     public MainWindow()
     {
@@ -74,15 +72,16 @@ public partial class MainWindow : Window
             if (toggleKey) Target.UnregisterHotKey(handle, 1);
             if (holdKey) Target.UnregisterHotKey(handle, 2);
             if (cancelKey) Target.UnregisterHotKey(handle, 3);
+            recording?.Cancel();
             recorder?.Dispose();
             try
             {
                 LocalSettings.SavePreferences(new Preferences(
                     (string)((ComboBoxItem)LanguagePicker.SelectedItem).Tag,
                     ModePicker.SelectedIndex, Preset.SelectedIndex + 1,
-                    Native.IsLocal(model, ".bin") ? model : "",
+                    Native.IsSpeech(model) ? model : "",
                     Native.IsLocal(writer, ".gguf") ? writer : "",
-                    EngineChoice == Editing.Gguf, Warm.IsChecked == true));
+                    EngineChoice == Editing.Gguf, Warm.IsChecked == true, Gpu.IsChecked == true));
             }
             catch { MessageBox.Show("本次偏好未能保存，请检查本机应用数据目录。", "LocalScribe"); }
         };
@@ -99,7 +98,7 @@ public partial class MainWindow : Window
                 if (prefs.Mode is >= 0 and <= 3) ModePicker.SelectedIndex = prefs.Mode;
                 if (prefs.Preset is >= 1 and <= 7) Preset.SelectedIndex = prefs.Preset - 1;
                 if (prefs.Preset == 7) Instruction.Clear();
-                if (Native.IsLocal(prefs.SpeechModel, ".bin"))
+                if (Native.IsSpeech(prefs.SpeechModel))
                 {
                     model = prefs.SpeechModel;
                     ModelLabel.Text = Path.GetFileName(model);
@@ -112,6 +111,7 @@ public partial class MainWindow : Window
                     if (prefs.UseLocalEditor) Engine.SelectedIndex = (int)Editing.Gguf;
                 }
                 Warm.IsChecked = prefs.KeepWarm;
+                Gpu.IsChecked = prefs.Gpu;
             }
         }
         catch { Message.Text = "无法读取偏好，已使用默认选择。"; }
@@ -197,6 +197,9 @@ public partial class MainWindow : Window
         if (next == Stage.Ready)
         {
             timer.Stop();
+            LiveText.Clear();
+            LiveText.Visibility = Visibility.Collapsed;
+            Tabs.Visibility = Visibility.Visible;
             target = null;
             cancelled = false;
         }
@@ -204,9 +207,10 @@ public partial class MainWindow : Window
 
     private string? Pick(string extension, TextBlock label)
     {
-        var dialog = new OpenFileDialog { Filter = $"本地模型|*{extension}", AddToRecent = false };
+        string filter = extension == ".bin" ? "语音模型|*.bin;*.lsasr" : $"本地模型|*{extension}";
+        var dialog = new OpenFileDialog { Filter = filter, AddToRecent = false };
         if (dialog.ShowDialog(this) != true) return null;
-        if (!Native.IsLocal(dialog.FileName, extension))
+        if (!(extension == ".bin" ? Native.IsSpeech(dialog.FileName) : Native.IsLocal(dialog.FileName, extension)))
         {
             Message.Text = "请使用本机固定磁盘中的普通模型文件，避开云盘和链接。";
             return null;
@@ -314,9 +318,9 @@ public partial class MainWindow : Window
     private void Start(bool global, bool hold)
     {
         if (stage != Stage.Ready) return;
-        if (!Native.IsLocal(model, ".bin"))
+        if (!Native.IsSpeech(model))
         {
-            Message.Text = "请先选择本地 Whisper .bin 模型。";
+            Message.Text = "请先选择本地 .bin 或 .lsasr 模型。";
             return;
         }
         effectivePreset = Preset.SelectedIndex + 1;
@@ -331,47 +335,44 @@ public partial class MainWindow : Window
             + (EngineChoice == Editing.Hosted ? "未命中短语时外发转录文字和指令。" : "")
             + (target == null ? "本次结果只在听写页显示。" : "停止后尝试写入原输入框。请保持焦点。");
         Clock.Text = "00:00";
-        length = 0;
-        level = 0;
-        pcm = new float[16000 * 120];
         try
         {
+            string language = (string)((ComboBoxItem)LanguagePicker.SelectedItem).Tag;
+            var session = new Recording(model, language, EngineChoice == Editing.None ? ModePicker.SelectedIndex : 0,
+                Terms.Text, Gpu.IsChecked == true);
+            recording = session;
             recorder = new WaveInEvent { WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 50 };
-            recorder.DataAvailable += Samples;
-            recorder.RecordingStopped += (_, e) => Dispatcher.InvokeAsync(() => Finished(e.Exception));
+            recorder.DataAvailable += session.Samples;
+            recorder.RecordingStopped += (_, e) => Dispatcher.InvokeAsync(() => Finished(session, e.Exception));
             recorder.StartRecording();
             time.Restart();
+            Tabs.Visibility = Visibility.Collapsed;
+            LiveText.Visibility = Visibility.Visible;
             timer.Start();
         }
         catch
         {
+            recording?.Cancel();
+            recording = null;
             recorder?.Dispose();
             recorder = null;
-            pcm = [];
             SetStage(Stage.Ready, "无法录音", "请检查默认麦克风和 Windows 隐私设置。");
         }
-    }
-
-    private void Samples(object? sender, WaveInEventArgs e)
-    {
-        float peak = 0;
-        for (int i = 0; i + 1 < e.BytesRecorded && length < pcm.Length; i += 2)
-        {
-            float sample = BitConverter.ToInt16(e.Buffer, i) / 32768f;
-            peak = Math.Max(peak, Math.Abs(sample));
-            pcm[length++] = sample;
-        }
-        level = peak;
-        if (length == pcm.Length) Dispatcher.InvokeAsync(Stop);
     }
 
     private void Tick(object? sender, EventArgs e)
     {
         if (target != null && !target.StillActive()) target = null;
-        if (stage != Stage.Listening) return;
-        Meter.Value = Math.Min(1, level * 3);
+        if (stage != Stage.Listening || recording == null) return;
+        Meter.Value = Math.Min(1, recording.Level * 3);
+        var preview = recording.Preview;
+        if (preview != LiveText.Text)
+        {
+            LiveText.Text = preview;
+            LiveText.ScrollToEnd();
+        }
         Clock.Text = time.Elapsed.ToString(@"mm\:ss");
-        if (time.Elapsed.TotalSeconds >= 120 || (holding && Target.GetAsyncKeyState(0x78) >= 0)) Stop();
+        if (recording.ShouldStop || time.Elapsed.TotalMinutes >= 30 || (holding && Target.GetAsyncKeyState(0x78) >= 0)) Stop();
     }
 
     private void Stop()
@@ -389,32 +390,37 @@ public partial class MainWindow : Window
         cancelled = true;
         activeRequest?.Cancel();
         target = null;
+        recording?.Cancel();
         Stop();
         CancelButton.IsEnabled = false;
         Message.Text = stage == Stage.Installing ? "正在取消下载或校验…" : "本次结果将丢弃。正在等待本机任务完成。";
     }
 
-    private async void Finished(Exception? error)
+    private async void Finished(Recording session, Exception? error)
     {
-        if (closed || recorder == null) return;
+        if (closed || session != recording || recorder == null) return;
         recorder.Dispose();
         recorder = null;
+        bool interrupted = error != null || stage != Stage.Stopping;
+        if (interrupted) session.Cancel();
+        session.Finish();
+        SetStage(Stage.Thinking, "正在本机完成转录", "正在处理最后一段…");
         string transcript;
         try
         {
-            if (cancelled || error != null || stage != Stage.Stopping)
-            {
-                SetStage(Stage.Ready, cancelled ? "已取消" : "录音中断", "录音已丢弃。");
-                return;
-            }
-            SetStage(Stage.Thinking, "正在本机转录", "请稍候…");
-            string language = (string)((ComboBoxItem)LanguagePicker.SelectedItem).Tag;
-            int mode = EngineChoice == Editing.None ? ModePicker.SelectedIndex : 0;
-            string terms = Terms.Text;
-            transcript = await Task.Run(() => Native.Dictate(model, pcm, length, language, mode, terms));
+            transcript = await session.Result;
+            if (closed || session != recording) return;
+            if (cancelled || interrupted) throw new OperationCanceledException();
         }
-        catch (Exception ex) { Fail(ex); return; }
-        finally { Array.Clear(pcm); pcm = []; }
+        catch (Exception ex)
+        {
+            if (closed || session != recording) return;
+            if (cancelled || interrupted)
+                SetStage(Stage.Ready, cancelled ? "已取消" : "录音中断", "录音已丢弃。");
+            else Fail(ex);
+            return;
+        }
+        finally { if (recording == session) recording = null; }
         await ProcessTranscript(transcript, retry: false);
     }
 
