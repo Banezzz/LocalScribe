@@ -237,7 +237,7 @@ struct Workspace: View {
             Text("会话期间麦克风持续占用，未录音时丢弃输入。键盘可切换预设。点开始，再点停止，发现重要改动时请核对后选择。")
                 .font(.caption).foregroundStyle(.secondary)
             #else
-            Text("⌃⌥Space 切换听写    ·    ⌃⌥D 按住说话    ·    ⌃⌥Esc 取消")
+            Text("\(studio.chords[0].name) 切换听写    ·    \(studio.chords[1].name) 按住说话    ·    \(studio.chords[2].name) 取消")
                 .font(.callout).foregroundStyle(.secondary)
             #endif
             Divider()
@@ -417,8 +417,9 @@ struct Workspace: View {
                         _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
                     }
                 }
-            Text("授权辅助功能后写入可编辑的原输入框。只有按 ⌃⌥E 才读取选区并在本机按口述指令改写。")
+            Text("授权辅助功能后写入可编辑的原输入框。只有按 \(studio.chords[3].name) 才读取选区并在本机按口述指令改写。")
                 .font(.caption).foregroundStyle(.secondary)
+            KeySettings(studio: studio)
             #else
             Text("在系统设置的「通用 → 键盘 → 键盘」里添加 LocalScribe。跨应用听写需要允许完全访问，用于和主 App 通信。普通键入无需此授权。").font(.caption).foregroundStyle(.secondary)
             #endif

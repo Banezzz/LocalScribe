@@ -127,6 +127,22 @@ final class Studio: ObservableObject {
         onCancel: { [weak self] in self?.cancel() })
     #else
     private var shortcuts: HotKeys?
+    @Published var chords = Chord.defaults
+    @Published var proposed = Chord.defaults
+    @Published var showFloatingPreview = false
+
+    func applyKeys() {
+        guard !busy, let shortcuts else { return }
+        guard shortcuts.replace(proposed, previous: chords) else {
+            proposed = chords
+            message = shortcuts.ready ? "快捷键重复或被占用，已恢复原组合" : "原组合也被占用，请另选快捷键"
+            return
+        }
+        chords = proposed
+        if let data = try? JSONEncoder().encode(chords) { UserDefaults.standard.set(data, forKey: "keys") }
+        message = "快捷键已更新"
+    }
+
     private let indicator = Indicator()
     #if !LS_RENDER
     private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical])
@@ -156,7 +172,10 @@ final class Studio: ObservableObject {
         pressure.setEventHandler { ModelCache.release() }
         pressure.activate()
         guard installHotKeys else { return }
-        shortcuts = HotKeys { [weak self] action in self?.handle(action) }
+        indicator.owner = self
+        chords = Chord.load()
+        proposed = chords
+        shortcuts = HotKeys(chords) { [weak self] action in self?.handle(action) }
         if shortcuts?.ready == false { message = "部分快捷键已被占用，请使用窗口按钮" }
         #endif
         #endif
@@ -372,6 +391,10 @@ final class Studio: ObservableObject {
             let meter = mic.meter()
             elapsed = meter.elapsed
             level = meter.level
+            #if os(macOS)
+            if case .external = target { indicator.update("正在录音") }
+            if case .selection = target { indicator.update("口述编辑") }
+            #endif
             if meter.saturated && !paused {
                 if session { stop(); return }
                 paused = true
