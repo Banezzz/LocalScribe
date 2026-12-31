@@ -5,8 +5,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.2.0"
-    CURRENT_PROJECT_VERSION: 2
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: 3
     LS_BUNDLE: org.localscribe.mobile
     LS_GROUP: group.$(LS_BUNDLE)
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -33,7 +33,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(LS_BUNDLE)
         SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/AppBridge.h
         LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/build/$(PLATFORM_NAME)"
-        OTHER_LDFLAGS: "$(inherited) -lLocalScribeKit -lc++ -framework Accelerate"
+        OTHER_LDFLAGS: "$(inherited) -lLocalScribeKit -lc++ -ObjC -framework Accelerate -framework Metal -framework MetalKit -framework CoreML -framework Security -framework CoreVideo -framework CoreGraphics -framework Foundation"
     info:
       path: build/Info.plist
       properties:
