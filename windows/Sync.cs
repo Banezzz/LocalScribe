@@ -73,6 +73,7 @@ public partial class MainWindow
         var token = cts.Token;
         activeRequest = cts;
         SetStage(Stage.Thinking, upload ? "加密上传" : "下载并解密", "取消不会撤回已发送的内容。");
+        Badge.Text = "自托管 · 加密同步";
         try
         {
             var uri = SyncUri(SyncAddress.Text.Trim());

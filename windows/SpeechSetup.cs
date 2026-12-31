@@ -8,6 +8,33 @@ namespace LocalScribe;
 public partial class MainWindow
 {
     private SpeechModels speech = new();
+    private ModelEntry? starter;
+    private bool speechReady;
+
+    private void InstallStarter(object sender, RoutedEventArgs e)
+    {
+        if (starter == null || stage != Stage.Ready) return;
+        CatalogPicker.SelectedItem = starter;
+        InstallModel(sender, e);
+    }
+
+    private void ReadyToDictate()
+    {
+        RefreshSpeech();
+        if (pendingSpeech != null) return;
+        Tabs.SelectedIndex = 0;
+        try { _ = SelectedInput(); }
+        catch (InvalidDataException ex) { Message.Text = ex.Message; return; }
+        Message.Text = "模型已就绪。点击开始录音，再点一次停止。";
+        if (IsActive) RecordButton.Focus();
+    }
+
+    private void OpenHardware(object sender, RoutedEventArgs e)
+    {
+        const string url = "https://github.com/Banezzz/LocalScribe/blob/main/docs/hardware.md";
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch { Message.Text = "无法启动浏览器，请在项目的 docs/hardware.md 查看硬件建议。"; }
+    }
     private SpeechProfile Profile => (SpeechProfile)SpeechPicker.SelectedIndex;
 
     private void RestoreSpeech(Preferences prefs)
@@ -35,24 +62,51 @@ public partial class MainWindow
         string xName = speech.PreviewKind switch { 3 => "X 160 ms", 4 => "X 480 ms", _ => "X-ASR" };
         SlotsLabel.Text = $"经典　{Label(speech.Classic)}\n{xName}　{Label(speech.Preview)}\n" +
             $"Qwen3-ASR 0.6B　{Label(speech.Small)}\nQwen3-ASR 1.7B　{Label(speech.Large)}";
+        bool hasClassic = Native.IsSpeech(speech.Classic);
+        bool hasPreview = Native.IsSpeech(speech.Preview);
+        bool hasSmall = Native.IsSpeech(speech.Small);
+        bool hasLarge = Native.IsSpeech(speech.Large);
+        string[] labels = ["经典", "极速", "均衡", "精准"];
+        bool[] available = [hasClassic, hasPreview, hasPreview && hasSmall, hasPreview && hasLarge];
+        for (int i = 0; i < labels.Length; i++)
+        {
+            var item = (ListBoxItem)SpeechPicker.Items[i];
+            item.Content = available[i] ? labels[i] : $"{labels[i]} +";
+            item.ToolTip = available[i] ? "模型已安装" : "尚缺模型，选择后可查看所需文件";
+        }
+        bool firstRun = !hasClassic && !hasPreview
+            && pendingSpeech == null && original.Length == 0 && Editor.Text.Length == 0;
+        Welcome.Visibility = firstRun ? Visibility.Visible : Visibility.Collapsed;
+        DraftPane.Visibility = firstRun ? Visibility.Collapsed : Visibility.Visible;
+        speechReady = false;
         try
         {
             var input = SelectedInput();
             ModelLabel.Text = Profile switch
             {
-                SpeechProfile.Fast => $"{xName} · 仅实时识别",
-                SpeechProfile.Balanced => $"{xName} + Qwen3-ASR 0.6B · 约 1 GB",
-                SpeechProfile.Accurate => $"{xName} + Qwen3-ASR 1.7B · 约 2.4 GB",
+                SpeechProfile.Fast => $"{xName} · 建议可用 0.8 GB",
+                SpeechProfile.Balanced => $"{xName} + Qwen3-ASR 0.6B · 建议可用 3 GB",
+                SpeechProfile.Accurate => $"{xName} + Qwen3-ASR 1.7B · 建议可用 4.5 GB",
                 _ => Label(input.Model)
             };
-            if (stage == Stage.Ready) StateLabel.Text = "准备就绪";
+            speechReady = true;
+            if (stage == Stage.Ready && pendingSpeech == null) StateLabel.Text = "准备就绪";
         }
         catch (InvalidDataException ex)
         {
-            ModelLabel.Text = ex.Message;
-            if (stage == Stage.Ready) StateLabel.Text = "请检查听写设置";
+            ModelLabel.Text = !hasPreview && Profile == SpeechProfile.Balanced && !hasSmall
+                ? "需要 X-ASR 和 Qwen3-ASR 0.6B"
+                : !hasPreview && Profile == SpeechProfile.Accurate && !hasLarge
+                    ? "需要 X-ASR 和 Qwen3-ASR 1.7B" : ex.Message;
+            if (stage == Stage.Ready && pendingSpeech == null)
+            {
+                StateLabel.Text = firstRun ? "首次使用 · 设置语音模型" : "请检查听写设置";
+            }
         }
+        ModelLabel.Foreground = speechReady ? (System.Windows.Media.Brush)FindResource("Muted")
+            : System.Windows.Media.Brushes.SaddleBrown;
         ModelLabel.ToolTip = ModelLabel.Text;
+        if (stage == Stage.Ready) StatusControls();
     }
 
     private async void ImportSpeech(object sender, RoutedEventArgs e)
@@ -87,8 +141,8 @@ public partial class MainWindow
             speech = next;
             if (Profile == SpeechProfile.Classic && speech.Classic.Length == 0 && changed.Contains(SpeechSlot.Preview))
                 SpeechPicker.SelectedIndex = (int)SpeechProfile.Fast;
-            SetStage(Stage.Ready, "已导入", $"已校验 {paths.Length} 个文件。可在「听写」下拉框切换档位。");
-            RefreshSpeech();
+            SetStage(Stage.Ready, "已导入", $"已校验 {paths.Length} 个文件。");
+            ReadyToDictate();
         }
         catch (Exception ex)
         {
