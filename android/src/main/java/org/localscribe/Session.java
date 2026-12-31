@@ -6,9 +6,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.media.AudioFormat;
-import android.media.AudioRecord;
-import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -49,10 +46,10 @@ final class Session {
         warm(keep && !releasing.get());
     }
 
-    private static native byte[] transcribe(byte[] model, float[] pcm, int count,
-                                             byte[] language, int mode, byte[] dictionary);
     private static native byte[] rewrite(byte[] model, byte[] text, byte[] instruction);
 
+    static native byte[] correction(byte[] before, byte[] after);
+    private static native byte[] style(byte[] prompt, byte[] preference);
     private static native byte[] snippet(byte[] dictionary, byte[] text);
     private static native int review(byte[] source, byte[] candidate);
     private static native byte[] simplify(byte[] text);
@@ -75,7 +72,6 @@ final class Session {
     static final String[] LANG = {"auto", "zh", "en", "ja", "ko", "fr", "de", "es"};
     static final String[] MODES = {"原文", "智能清理", "列表", "译成英语"};
     static final String ASR = "voice.bin", LLM = "editor.gguf";
-    static final int RATE = 16000, LIMIT = RATE * 120;
     // Cancelling invalidates delivery, but native inference can still be draining.
     // Reject concurrent requests so a stale mic start can never wait in a queue.
     private static final ExecutorService WORK = new ThreadPoolExecutor(0, 1, 30,
@@ -93,6 +89,8 @@ final class Session {
     interface Display {
         void state(String label, int level);
         void result(String text);
+        void partial(String text);
+        void meter(String time, int level);
         void compare(String source, String candidate, String reason);
         default boolean acceptsResult() { return true; }
         default void draft(String text) {}
@@ -177,6 +175,7 @@ final class Session {
         generation++;
         transport.cancel();
         busy = recording = false;
+        ui.partial("");
         ui.state("已取消", 0);
     }
 
@@ -201,24 +200,48 @@ final class Session {
         byte[] language = LANG[prefs.getInt("language", 0)].getBytes(UTF_8);
         int mode = prefs.getInt("mode", 1);
         byte[] dictionary = prefs.getString("terms", "").getBytes(UTF_8);
+        String preference = prefs.getString("style", "");
         busy = recording = true;
         ui.state("准备麦克风…", 0);
         run(() -> {
             if (task != generation) return;
-            float[] samples = new float[LIMIT];
             try {
-                int count = capture(task, samples);
-                if (task != generation) return;
-                MAIN.post(() -> {
-                    if (task != generation) return;
-                    recording = false;
-                    ui.state("正在转录…", 0);
-                });
                 updateCachePolicy();
                 if (task != generation) return;
-                byte[] raw = count < RATE / 4 ? new byte[]{3} :
-                        transcribe(path(ASR), samples, count, language, mode, dictionary);
-                Arrays.fill(samples, 0f);
+                int seconds = keyboard ? 120 : 1800;
+                boolean showPreview = prefs.getBoolean("preview", true);
+                AudioStream stream = new AudioStream(() -> generation == task, () -> recording,
+                        seconds, new AudioStream.Events() {
+                    public void meter(int peak, int elapsed) {
+                        MAIN.post(() -> {
+                            if (generation == task && recording) {
+                                String clock = String.format(java.util.Locale.ROOT,
+                                        "●  %02d:%02d  /  %02d:00", elapsed / 60, elapsed % 60, seconds / 60);
+                                ui.meter(clock, peak);
+                            }
+                        });
+                    }
+                    public void partial(String text) {
+                        if (!showPreview) return;
+                        MAIN.post(() -> {
+                            if (generation == task && busy) ui.partial(text);
+                        });
+                    }
+                    public void stopped() {
+                        MAIN.post(() -> {
+                            if (generation != task || !busy) return;
+                            recording = false;
+                            ui.state("正在完成本机转录…", 0);
+                        });
+                    }
+                });
+                byte[] raw = stream.transcribe(app.getCacheDir().getAbsolutePath().getBytes(UTF_8),
+                        path(ASR), language, mode, dictionary);
+                if (task != generation) return;
+                if (stream.error() != null) {
+                    finish(task, stream.error(), null);
+                    return;
+                }
                 if (raw[0] != 0) {
                     complete(task, raw);
                     return;
@@ -236,12 +259,14 @@ final class Session {
                 } else if (engine == 0) {
                     finish(task, "转录完成", text);
                 } else {
-                    optimize(task, version, text, target, preset, custom);
+                    optimize(task, version, text, target, preset, custom, preference);
                 }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                finish(task, "转录已中断", null);
             } catch (RuntimeException e) {
-                finish(task, "无法录音，请检查麦克风和权限", null);
+                finish(task, "本机转录失败", null);
             } finally {
-                Arrays.fill(samples, 0f);
                 Arrays.fill(dictionary, (byte) 0);
             }
         });
@@ -253,10 +278,12 @@ final class Session {
         return text;
     }
 
-    private void optimize(long task, long version, String text, Target target, int preset, String custom) {
+    private void optimize(long task, long version, String text, Target target, int preset, String custom,
+                          String preference) {
         // Check the editor on its own thread before any request can leave this device.
         FutureTask<Boolean> ready = new FutureTask<>(() -> {
             if (task != generation || !ui.acceptsResult()) return false;
+            ui.partial("");
             ui.draft(text);
             if (version != settingsVersion) return false;
             ui.state(target == null ? "正在本机优化…" : "正在自托管服务优化…", 0);
@@ -269,6 +296,11 @@ final class Session {
             byte[] command = instruction(preset, (preset == 7 ? custom : text).getBytes(UTF_8));
             if (command[0] != 0) throw new IOException();
             String prompt = decode(command);
+            if (!preference.isEmpty()) {
+                byte[] styled = style(prompt.getBytes(UTF_8), preference.getBytes(UTF_8));
+                if (styled[0] != 0) throw new IOException();
+                prompt = decode(styled);
+            }
             String edited;
             if (target != null) {
                 edited = transport.generate(target, prompt, text,
@@ -317,44 +349,9 @@ final class Session {
         MAIN.post(() -> {
             if (task != generation) return;
             busy = recording = false;
+            ui.partial("");
             ui.compare(source, candidate, reason);
         });
-    }
-
-    private int capture(long task, float[] samples) {
-        int channel = AudioFormat.CHANNEL_IN_MONO;
-        int format = AudioFormat.ENCODING_PCM_16BIT;
-        int minimum = AudioRecord.getMinBufferSize(RATE, channel, format);
-        if (minimum <= 0) throw new IllegalStateException();
-        AudioRecord mic = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                RATE, channel, format, Math.max(minimum, 8192));
-        int count = 0;
-        short[] frame = new short[1600];
-        try {
-            if (!recording || task != generation) return 0;
-            mic.startRecording();
-            if (mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
-                throw new IllegalStateException();
-            while (count < LIMIT && recording && task == generation) {
-                int read = mic.read(frame, 0, Math.min(frame.length, LIMIT - count));
-                if (read <= 0) throw new IllegalStateException();
-                int peak = 0;
-                for (int i = 0; i < read; i++) {
-                    samples[count++] = frame[i] / 32768f;
-                    peak = Math.max(peak, Math.abs((int) frame[i]));
-                }
-                int level = Math.min(100, peak / 120);
-                int elapsed = count / RATE;
-                MAIN.post(() -> {
-                    if (task == generation && recording)
-                        ui.state("录音中   " + elapsed + " / 120 秒", level);
-                });
-            }
-        } finally {
-            mic.release();
-            Arrays.fill(frame, (short) 0);
-        }
-        return count;
     }
 
     void edit(String text, String prompt) {
@@ -369,7 +366,12 @@ final class Session {
         run(() -> {
             if (task != generation) return;
             updateCachePolicy();
-            byte[] generated = rewrite(path(LLM), text.getBytes(UTF_8), prompt.getBytes(UTF_8));
+            byte[] styled = style(prompt.getBytes(UTF_8), prefs.getString("style", "").getBytes(UTF_8));
+            if (styled[0] != 0) {
+                complete(task, styled);
+                return;
+            }
+            byte[] generated = rewrite(path(LLM), text.getBytes(UTF_8), decode(styled).getBytes(UTF_8));
             if (generated[0] == 0) deliverEdit(task, text, decode(generated));
             else complete(task, generated);
         });
@@ -388,6 +390,7 @@ final class Session {
         MAIN.post(() -> {
             if (task != generation) return;
             busy = recording = false;
+            ui.partial("");
             ui.state(label, 0);
             if (text != null && !text.trim().isEmpty()) ui.result(text);
         });
@@ -408,8 +411,10 @@ final class Session {
                     if (src == null) throw new IOException();
                     byte[] header = new byte[4];
                     new DataInputStream(src).readFully(header);
-                    String magic = ASR.equals(name) ? "lmgg" : "GGUF";
-                    if (!magic.equals(new String(header, UTF_8))) throw new IOException();
+                    String magic = new String(header, UTF_8);
+                    boolean valid = ASR.equals(name)
+                            ? magic.equals("lmgg") || magic.equals("LSA1") : magic.equals("GGUF");
+                    if (!valid) throw new IOException();
                     MessageDigest hash = item == null ? null : MessageDigest.getInstance("SHA-256");
                     if (hash != null) hash.update(header);
                     long bytes = header.length;

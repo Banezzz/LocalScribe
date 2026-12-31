@@ -17,6 +17,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     private TextView status, route;
     private HorizontalScrollView shortcuts;
     private ProgressBar meter;
+    private TextView preview;
     private EditorInfo target;
     private InputConnection connection;
     private Comparison comparison;
@@ -65,6 +66,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         }
         status = root.title("轻点录音，再点停止并输入", 14);
         meter = root.level();
+        preview = root.preview();
         comparison = new Comparison(root, true, this::result);
         LinearLayout row = root.row();
         record = root.button(row, "开始听写", true, this::toggle);
@@ -108,6 +110,15 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
             discard();
             state("当前输入框无法使用语音", 0);
         }
+    }
+
+    @Override public void partial(String text) {
+        Design.updatePreview(preview, text);
+    }
+
+    @Override public void meter(String time, int level) {
+        status.setText(time);
+        meter.setProgress(level);
     }
 
     @Override public void state(String label, int level) {
