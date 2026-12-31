@@ -23,6 +23,8 @@ final class Session {
                                              byte[] language, int mode, byte[] dictionary);
     private static native byte[] rewrite(byte[] model, byte[] text, byte[] instruction);
 
+    private static native byte[] snippet(byte[] dictionary, byte[] text);
+    private static native int review(byte[] source, byte[] candidate);
     private static native byte[] simplify(byte[] text);
     private static native byte[] instruction(int preset, byte[] custom);
 
@@ -61,6 +63,7 @@ final class Session {
     interface Display {
         void state(String label, int level);
         void result(String text);
+        void compare(String source, String candidate, String reason);
         default boolean acceptsResult() { return true; }
         default void draft(String text) {}
         default void editorInstalled() {}
@@ -149,7 +152,7 @@ final class Session {
                 byte[] raw = count < RATE / 4 ? new byte[]{3} :
                         transcribe(path(ASR), samples, count, language, mode, dictionary);
                 Arrays.fill(samples, 0f);
-                if (engine == 0 || raw[0] != 0) {
+                if (raw[0] != 0) {
                     complete(task, raw);
                     return;
                 }
@@ -158,10 +161,22 @@ final class Session {
                     finish(task, "未检测到有效语音", null);
                     return;
                 }
-                optimize(task, version, text, target, preset, custom);
+                byte[] expansion = snippet(dictionary, text.getBytes(UTF_8));
+                if (expansion[0] != 0) {
+                    hold(task, text, "", "短语匹配失败，未发送文字");
+                } else if (expansion.length > 1) {
+                    finish(task, "已展开本机短语", decode(expansion));
+                } else if (engine == 0) {
+                    finish(task, "转录完成", text);
+                } else {
+                    optimize(task, version, text, target, preset, custom);
+                }
             } catch (RuntimeException e) {
                 finish(task, "无法录音，请检查麦克风和权限", null);
-            } finally { Arrays.fill(samples, 0f); }
+            } finally {
+                Arrays.fill(samples, 0f);
+                Arrays.fill(dictionary, (byte) 0);
+            }
         });
     }
 
@@ -197,18 +212,46 @@ final class Session {
                 if (result[0] != 0) throw new IOException();
                 edited = decode(result).trim();
             }
-            if (edited.isEmpty() || edited.length() > 32768 || version != settingsVersion)
+            if (edited.length() > 32768 || version != settingsVersion)
                 throw new IOException();
-            if (preset == 6) {
+            if (preset == 6 && !edited.isEmpty()) {
                 byte[] simplified = simplify(edited.getBytes(UTF_8));
                 if (simplified[0] != 0) throw new IOException();
                 edited = decode(simplified);
             }
-            finish(task, "优化完成", edited);
+            deliverEdit(task, text, edited);
         } catch (Exception ex) {
             ready.cancel(false);
-            finish(task, "优化未完成，未自动写入", null);
+            hold(task, text, "", "优化失败，未自动写入");
         }
+    }
+
+    private void deliverEdit(long task, String source, String candidate) {
+        if (task != generation) return;
+        if (candidate.length() > 32768 || source.indexOf(0) >= 0 || candidate.indexOf(0) >= 0) {
+            hold(task, source, "", "结果格式异常，未自动写入");
+            return;
+        }
+        int flags = review(source.getBytes(UTF_8), candidate.getBytes(UTF_8));
+        if (flags == 0 && !candidate.trim().isEmpty()) {
+            finish(task, "优化完成", candidate);
+            return;
+        }
+        java.util.List<String> reasons = new java.util.ArrayList<>();
+        if ((flags & 1) != 0) reasons.add("数字、时间或金额");
+        if ((flags & 2) != 0) reasons.add("否定语义");
+        if ((flags & 4) != 0) reasons.add("链接或邮箱");
+        boolean empty = (flags & 8) != 0 || candidate.trim().isEmpty();
+        hold(task, source, empty ? "" : candidate, empty ? "优化结果为空" :
+                "请核对变化  ·  " + String.join("、", reasons));
+    }
+
+    private void hold(long task, String source, String candidate, String reason) {
+        MAIN.post(() -> {
+            if (task != generation) return;
+            busy = recording = false;
+            ui.compare(source, candidate, reason);
+        });
     }
 
     private int capture(long task, float[] samples) {
@@ -257,8 +300,10 @@ final class Session {
         busy = true;
         ui.state("正在本机生成…", 0);
         run(() -> {
-            if (task == generation)
-                complete(task, rewrite(path(LLM), text.getBytes(UTF_8), prompt.getBytes(UTF_8)));
+            if (task != generation) return;
+            byte[] generated = rewrite(path(LLM), text.getBytes(UTF_8), prompt.getBytes(UTF_8));
+            if (generated[0] == 0) deliverEdit(task, text, decode(generated));
+            else complete(task, generated);
         });
     }
 
@@ -276,7 +321,7 @@ final class Session {
             if (task != generation) return;
             busy = recording = false;
             ui.state(label, 0);
-            if (text != null) ui.result(text);
+            if (text != null && !text.trim().isEmpty()) ui.result(text);
         });
     }
 
