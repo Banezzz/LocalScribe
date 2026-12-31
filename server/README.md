@@ -4,11 +4,14 @@
 
 ## 启动
 
-从仓库根执行。首次构建需要联网下载编译依赖。将可信的 GGUF 指令模型放到 `server/models/model.gguf`。以下命令使用当前非 root 用户读取本地密钥文件。
+从仓库根目录执行。首次构建需要联网下载编译依赖。以下命令下载并校验 Qwen 1.5B，使用当前非 root 用户读取本地密钥文件。已准备好自己的权重时，跳过下载并将 LS_GGUF 设为该文件在 server/models 中的文件名。
 
 ```bash
+python3 models/download.py qwen-1.5b
+export LS_GGUF=qwen2.5-1.5b-instruct-q4_k_m.gguf
 umask 077
-test -e server/api.token || openssl rand -hex 32 > server/api.token
+key=server/api.token
+test -e "$key" || openssl rand -hex 32 > "$key"
 export LS_UID=$(id -u)
 export LS_GID=$(id -g)
 docker compose -f server/compose.yaml up --build -d
@@ -30,12 +33,13 @@ docker compose -f server/compose.yaml up --build -d
 
 ## 离线命令
 
-把 Whisper 模型也放到上述模型目录。在构建过镜像的机器上执行，输入须为 16 kHz 单声道 16 位 PCM WAV，最长 120 秒。结果输出到标准输出。去掉最后一项 GGUF 参数可仅转录。
+沿用上文设置的 LS_GGUF，在构建过镜像的机器上执行，输入须为 16 kHz 单声道 16 位 PCM WAV，最长 120 秒。结果输出到标准输出。去掉最后一项 GGUF 参数可仅转录。
 
 ```bash
+python3 models/download.py tiny
 cmd=(docker run --rm -i --network none --read-only)
 cmd+=(-v "$PWD/server/models:/models:ro")
 cmd+=(localscribe-server transcribe - --language zh)
-cmd+=(--asr ggml-tiny.bin --gguf model.gguf)
+cmd+=(--asr ggml-tiny.bin --gguf "$LS_GGUF")
 "${cmd[@]}" < sample.wav
 ```
