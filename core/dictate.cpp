@@ -12,6 +12,10 @@
 #include <stdexcept>
 #include <thread>
 
+#ifdef LS_METAL
+extern "C" int ls_metal_available(void);
+#endif
+
 namespace ls {
 std::mutex &engineLock() {
     static std::mutex guard;
@@ -24,7 +28,28 @@ static bool warm = false;
 static bool warm = true;
 #endif
 bool keepWarm() { return warm; }
-void dropSpeech() { model.clear(); }
+void dropSpeech() { model.clear(); dropOnnx(); }
+#if defined(LS_GPU) && defined(__APPLE__) && !TARGET_OS_IPHONE
+static bool gpu = true;
+#else
+static bool gpu = false;
+#endif
+bool accelerated() {
+#ifdef LS_METAL
+    static const bool available = ls_metal_available();
+    return gpu && available;
+#else
+    return gpu;
+#endif
+}
+
+// ggml initializes its GPU registry lazily. Register shutdown only AFTER a
+// GPU-backed model has been created so the weights die before the registry.
+void releaseBeforeBackendShutdown() {
+    if (!accelerated()) return;
+    static const int registered = std::atexit(ls_unload);
+    (void)registered;
+}
 
 int output(const std::string &value, char **result) {
     if (value.empty()) return LS_SILENT;
@@ -34,15 +59,23 @@ int output(const std::string &value, char **result) {
     return LS_OK;
 }
 
-static int load(const char *file) {
+static int load(const char *file, const char *language = "auto") {
     if (!file || !*file) return LS_INVALID;
+    int kind = engineKind(file);
+    if (kind < 0) { dropSpeech(); return LS_MODEL; }
+    if (kind > 0) {
+        model.clear();
+        return prepareOnnx(file, kind, language);
+    }
+    dropOnnx();
     auto *weights = model.acquire(file, [](const char *name) {
         whisper_log_set([](ggml_log_level, const char *, void *) {}, nullptr);
         auto options = whisper_context_default_params();
-        options.use_gpu = false;
+        options.use_gpu = accelerated();
         return whisper_init_from_file_with_params_no_state(name, options);
     });
     if (!weights) return LS_MODEL;
+    releaseBeforeBackendShutdown();
     return LS_OK;
 }
 }
@@ -69,6 +102,19 @@ extern "C" void ls_set_warm(int enabled) {
     }
 }
 
+extern "C" void ls_set_acceleration(int enabled) {
+#ifdef LS_GPU
+    std::lock_guard<std::mutex> guard(ls::engineLock());
+    if (ls::gpu != (enabled != 0)) {
+        ls::dropSpeech();
+        ls::dropWriter();
+        ls::gpu = enabled != 0;
+    }
+#else
+    (void)enabled;
+#endif
+}
+
 extern "C" int ls_transcribe(const char *file, const float *audio, int n,
                               const char *language, int mode, const char *dictionary, char **result) try {
     if (!result) return LS_INVALID;
@@ -85,9 +131,10 @@ extern "C" int ls_transcribe(const char *file, const float *audio, int n,
     if (n < 3200 || energy/n < 1e-8) return LS_SILENT;
     ls::Dictionary words(dictionary ? dictionary : "");
     std::lock_guard<std::mutex> guard(ls::engineLock());
-    if (int status = ls::load(file)) return status;
+    if (int status = ls::load(file, language)) return status;
 
     auto *model = ls::model.get();
+    if (!model) return ls::recognizeOnnx(audio, n, mode, words, result);
     const bool automatic = std::strcmp(language, "auto") == 0;
     if (!automatic && whisper_lang_id(language) < 0) return LS_LANGUAGE;
     if (!whisper_is_multilingual(model)) {

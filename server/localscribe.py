@@ -101,7 +101,7 @@ class Engine:
             raise ValueError
         samples = pcm(data)
         buffer = (c.c_float * len(samples)).from_buffer(samples)
-        text = self._invoke(self.lib.ls_transcribe, model_path(args.asr, ".bin"),
+        text = self._invoke(self.lib.ls_transcribe, model_path(args.asr, (".bin", ".lsasr")),
                             buffer, len(samples), string(args.language), args.mode, b"")
         if args.gguf:
             text = self.rewrite(args.gguf, text, args.instruction)
