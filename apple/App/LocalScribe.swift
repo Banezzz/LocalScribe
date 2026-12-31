@@ -74,6 +74,7 @@ struct Workspace: View {
     @ObservedObject var studio: Studio
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scene
+    @FocusState private var draftFocused: Bool
     @StateObject private var ui: Presentation
     init(studio: Studio, page: Int = 0) {
         self.studio = studio
@@ -245,7 +246,7 @@ struct Workspace: View {
                 if studio.recipe.engine != .plain { presets }
             }.pickerStyle(.menu).disabled(studio.busy || studio.session)
             if remote {
-                Text("将发送本次转写和指令到所选服务。录音留在本机。")
+                Text("将发送本次文字、指令及风格偏好到所选服务。录音留在本机。")
                     .font(.caption).foregroundStyle(.orange)
                 Button("配置服务") { ui.page = 2 }
             }
@@ -288,7 +289,10 @@ struct Workspace: View {
             if !studio.reviewReason.isEmpty {
                 ReviewCard(studio: studio)
             } else {
-                TextEditor(text: $studio.text).font(.body).scrollContentBackground(.hidden)
+                TextEditor(text: Binding(get: { studio.text }, set: studio.edited))
+                    .focused($draftFocused)
+                    .onChange(of: draftFocused) { _, focused in if !focused { studio.learnEdit() } }
+                    .font(.body).scrollContentBackground(.hidden)
                     .autocorrectionDisabled().frame(minHeight: 130)
                     .overlay(alignment: .topLeading) {
                         if studio.text.isEmpty {
@@ -301,7 +305,7 @@ struct Workspace: View {
                     Text("\(studio.text.count) 字").font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     if !studio.original.isEmpty && studio.text != studio.original {
-                        Button("恢复原文") { studio.text = studio.original }
+                        Button("恢复原文") { studio.resolve(useSuggestion: false) }
                     }
                     if studio.recipe.engine != .plain {
                         Button("口述编辑") { studio.toggle(.command) }.disabled(!studio.canRecord || studio.text.isEmpty)
@@ -309,10 +313,19 @@ struct Workspace: View {
                     }
                 }
             }
+            if !studio.learned.isEmpty {
+                HStack {
+                    Text("本次已学习 " + studio.learned).font(.caption).lineLimit(2)
+                    Spacer()
+                    Button("撤销") { studio.undoLearning() }
+                    if studio.learn { Button("关闭学习") { studio.learn = false } }
+                }
+            }
             if !studio.history.isEmpty {
                 DisclosureGroup("本次会话记录") {
                     ForEach(studio.history.indices, id: \.self) { index in
                         Button {
+                            studio.learnEdit()
                             studio.original = ""
                             studio.reviewReason = ""
                             studio.suggestion = ""
@@ -408,7 +421,7 @@ struct Workspace: View {
         rules
         VStack(alignment: .leading, spacing: 12) {
             Text("自托管文字优化").font(.headline)
-            Text("只在听写页选中自托管时发送本次文字和指令。服务设置仅在当前进程有效。")
+            Text("只在听写页选中自托管时发送本次文字、指令和风格偏好。服务设置仅在当前进程有效。")
                 .font(.caption).foregroundStyle(.secondary)
             Group {
                 TextField("https://主机/v1/chat/completions", text: $studio.recipe.url)
@@ -430,6 +443,15 @@ struct Workspace: View {
             Text("::周报=>本周进展\\n下周计划").font(.system(.caption, design: .monospaced))
             TextEditor(text: $studio.recipe.dictionary).font(.body).frame(minHeight: 92)
                 .autocorrectionDisabled().padding(6).background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+            Toggle("从手动修改的听写草稿学习纠错", isOn: $studio.learn).toggleStyle(.switch)
+            Text("仅本次运行有效。离开草稿时提取单条替换规则，可撤销。不保存草稿全文。")
+                .font(.caption).foregroundStyle(.secondary)
+            Divider()
+            Text("风格偏好").font(.headline)
+            TextField("例如，保留英文术语，使用短句", text: $studio.recipe.style, axis: .vertical)
+                .textFieldStyle(.roundedBorder).autocorrectionDisabled()
+            Text("\(studio.recipe.style.utf8.count) / 512 字节 · 选择自托管时会随指令一起发送")
+                .font(.caption).foregroundStyle(studio.recipe.style.utf8.count > 512 ? Color.red : Color.secondary)
             #if os(macOS)
             Divider()
             appRules.font(.body)
@@ -441,16 +463,17 @@ struct Workspace: View {
                 Spacer()
                 Text(studio.rulesMessage).foregroundStyle(.secondary)
             }.font(.callout)
-            .confirmationDialog("清空词典、短语和应用规则？", isPresented: $ui.clearingRules) {
+            .confirmationDialog("清空词典、风格、短语和应用规则？", isPresented: $ui.clearingRules) {
                 Button("清空并移除本机副本", role: .destructive) { studio.storeRules(clear: true) }
             }
         }.font(.callout).surface().disabled(studio.busy || studio.session)
         .onChange(of: studio.recipe.dictionary) { _, _ in resetRulesMessage() }
+        .onChange(of: studio.recipe.style) { _, _ in resetRulesMessage() }
         .onChange(of: studio.mappings) { _, _ in resetRulesMessage() }
     }
 
     private func resetRulesMessage() {
-        if !studio.recipe.dictionary.isEmpty || !studio.mappings.isEmpty || studio.rulesMessage != "已清空" {
+        if !studio.recipe.dictionary.isEmpty || !studio.recipe.style.isEmpty || !studio.mappings.isEmpty || studio.rulesMessage != "已清空" {
             studio.rulesMessage = ""
         }
     }

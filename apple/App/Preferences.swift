@@ -25,6 +25,7 @@ extension Recipe {
 struct PersonalRules: Codable {
     let dictionary: String
     let apps: [String: Int]
+    var style: String?
 
     private static var file: URL {
         ModelKind.speech.file.deletingLastPathComponent().appendingPathComponent("rules.json")

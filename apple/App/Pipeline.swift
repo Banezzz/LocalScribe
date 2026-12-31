@@ -97,6 +97,7 @@ struct Recipe {
     var language = "auto"
     var mode = 1
     var dictionary = ""
+    var style = ""
     var engine = Engine.plain
     var preset = 1
     var custom = ""
@@ -148,7 +149,9 @@ struct Recipe {
     func edit(_ text: String) async throws -> String {
         try Task.checkCancellation()
         if engine == .plain { return text }
-        let instruction = try Self.native { ls_instruction(Int32(preset), preset == 7 ? custom : text, $0) }
+        let base = try Self.native { ls_instruction(Int32(preset), preset == 7 ? custom : text, $0) }
+        guard style.utf8.count <= 512, !style.contains("\0") else { throw Failure("风格最多 512 字节") }
+        let instruction = style.isEmpty ? base : try Self.native { ls_style(base, style, $0) }
         let edited: String
         if engine == .device {
             edited = try Self.native { ls_rewrite(ModelKind.editor.file.path, text, instruction, $0) }

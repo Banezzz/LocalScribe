@@ -40,6 +40,44 @@ final class Studio: ObservableObject {
     @Published var perApp = false
     @Published var phase = Phase.idle
     @Published var text = ""
+    @Published var learn = false { didSet { if !learn { correctionBase = nil } } }
+    @Published private(set) var learned = ""
+    private var correctionBase: String?
+
+    // Called only by the editable draft binding. Programmatic restores,
+    // history and keyboard transcripts are never considered corrections.
+    func edited(_ value: String) {
+        if learn && correctionBase == nil && !original.isEmpty { correctionBase = text }
+        text = value
+    }
+
+    func learnEdit() {
+        defer { correctionBase = nil }
+        guard learn, let before = correctionBase, before != text else { return }
+        var result: UnsafeMutablePointer<CChar>?
+        defer { ls_free(result) }
+        guard ls_correction(before, text, &result) == 0, let result,
+              let rule = String(validatingUTF8: result), !rule.isEmpty,
+              !recipe.dictionary.components(separatedBy: "\n").contains(rule) else { return }
+        if !recipe.dictionary.isEmpty && !recipe.dictionary.hasSuffix("\n") { recipe.dictionary += "\n" }
+        recipe.dictionary += rule
+        learned = rule
+    }
+
+    func undoLearning() {
+        guard !learned.isEmpty else { return }
+        var lines = recipe.dictionary.components(separatedBy: "\n")
+        if let n = lines.lastIndex(of: learned) { lines.remove(at: n) }
+        recipe.dictionary = lines.joined(separator: "\n")
+        learned = ""
+    }
+
+    func applyPreferences(dictionary: String, style: String) {
+        correctionBase = nil
+        learned = ""
+        recipe.dictionary = dictionary
+        recipe.style = style
+    }
     @Published var original = ""
     @Published var suggestion = ""
     @Published var reviewReason = ""
@@ -110,7 +148,7 @@ final class Studio: ObservableObject {
         ModelCache.configure(warm)
         do {
             if let rules = try PersonalRules.read() {
-                recipe.dictionary = rules.dictionary
+                applyPreferences(dictionary: rules.dictionary, style: rules.style ?? "")
                 mappings = rules.apps.filter { (1...6).contains($0.value) }
             }
         } catch { rulesMessage = "无法读取已保存的规则" }
@@ -129,12 +167,13 @@ final class Studio: ObservableObject {
         do {
             if clear {
                 try PersonalRules.remove()
-                recipe.dictionary = ""
+                applyPreferences(dictionary: "", style: "")
                 mappings.removeAll()
                 perApp = false
                 rulesMessage = "已清空"
             } else {
-                try PersonalRules(dictionary: recipe.dictionary, apps: mappings).save()
+                guard recipe.style.utf8.count <= 512 else { rulesMessage = "风格超过长度限制"; return }
+                try PersonalRules(dictionary: recipe.dictionary, apps: mappings, style: recipe.style).save()
                 rulesMessage = "已保存到本机"
             }
         } catch { rulesMessage = "无法更新本机规则，请检查存储权限" }
@@ -181,6 +220,7 @@ final class Studio: ObservableObject {
     }
 
     func resolve(useSuggestion: Bool) {
+        correctionBase = nil
         text = useSuggestion ? suggestion : original
         reviewReason = ""
         suggestion = ""
@@ -188,6 +228,7 @@ final class Studio: ObservableObject {
     }
 
     func clear() {
+        correctionBase = nil
         text = ""; original = ""; suggestion = ""; reviewReason = ""
         history.removeAll(); latency = nil; message = ""
     }
@@ -239,6 +280,7 @@ final class Studio: ObservableObject {
     #endif
 
     private func prepare(_ destination: Destination?) {
+        learnEdit()
         guard !speechName.isEmpty else { message = "请先导入语音模型"; return }
         // Resolve once, before permission UI can change the frontmost app.
         var preset: Int?
@@ -462,6 +504,7 @@ final class Studio: ObservableObject {
 
     func revise() {
         guard !busy && !session && !text.isEmpty && recipe.engine != .plain else { return }
+        learnEdit()
         current = UUID()
         let id = current
         target = .draft
