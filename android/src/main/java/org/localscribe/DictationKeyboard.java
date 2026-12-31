@@ -14,7 +14,8 @@ import android.widget.*;
 public final class DictationKeyboard extends InputMethodService implements Session.Display {
     private Session session;
     private Button record;
-    private TextView status;
+    private TextView status, route;
+    private HorizontalScrollView shortcuts;
     private ProgressBar meter;
     private EditorInfo target;
     private InputConnection connection;
@@ -38,14 +39,30 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         target = null;
         connection = null;
         if (comparison != null) comparison.clear();
+        if (shortcuts != null) shortcuts.setVisibility(View.VISIBLE);
     }
 
     @Override public View onCreateInputView() {
         discard();
         getWindow().getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        session = new Session(this, this);
-        Design root = new Design(this, 16, Design.PAPER);
-        root.title(Transport.AVAILABLE ? "LocalScribe Connect" : "LocalScribe   /   本机听写", 17);
+        session = new Session(this, this, true);
+        Design root = new Design(this, 10, Design.PAPER);
+        route = root.title("", 15);
+        shortcuts = root.add(new HorizontalScrollView(this), 4);
+        LinearLayout items = new LinearLayout(this);
+        shortcuts.addView(items);
+        for (int i = 0; i <= Session.PRESETS.length; i++) {
+            int number = i;
+            Button chip = root.button(items, i == 0 ? "仅转录" : Session.PRESETS[i - 1], false, () -> {
+                if (session.busy()) return;
+                discard();
+                session.choosePreset(number);
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, root.px(42));
+            params.rightMargin = root.px(6);
+            chip.setLayoutParams(params);
+            chip.setPadding(root.px(12), 0, root.px(12), 0);
+        }
         status = root.title("轻点录音，再点停止并输入", 14);
         meter = root.level();
         comparison = new Comparison(root, true, this::result);
@@ -94,7 +111,8 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     }
 
     @Override public void state(String label, int level) {
-        status.setText(!session.busy() && session.target() != null ? "自托管 • " + label : label);
+        route.setText("LocalScribe   /   " + session.processing());
+        status.setText(label);
         meter.setProgress(level);
         record.setEnabled(allowed(getCurrentInputEditorInfo()) &&
                 (!session.busy() || session.recording()));
@@ -109,6 +127,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
             return;
         }
         arm(30);
+        shortcuts.setVisibility(View.GONE);
         comparison.show(source, candidate);
         state(reason + " · 30 秒内选择", 0);
     }
@@ -134,7 +153,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         super.onStartInputView(e, restarting);
         discard();
         if (record != null) {
-            state(allowed(e) ? (session.target() == null ? session.processing() : "将发送转写和指令") : "此输入框已禁用听写", 0);
+            state(allowed(e) ? "轻点录音，再点停止并输入" : "此输入框已禁用听写", 0);
             record.setEnabled(allowed(e));
         }
     }

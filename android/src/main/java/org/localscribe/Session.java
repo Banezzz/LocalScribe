@@ -71,12 +71,14 @@ final class Session {
 
     private final Context app;
     private final Display ui;
+    private final boolean keyboard;
     final SharedPreferences prefs;
     private volatile long generation;
     private volatile boolean recording;
     private boolean busy;
 
-    Session(Context context, Display display) {
+    Session(Context context, Display display, boolean keyboard) {
+        this.keyboard = keyboard;
         app = context.getApplicationContext();
         prefs = app.getSharedPreferences("preferences", Context.MODE_PRIVATE);
         ui = display;
@@ -90,19 +92,52 @@ final class Session {
         return new File(app.getNoBackupFilesDir(), name).getAbsolutePath().getBytes(UTF_8);
     }
 
-    Target target() { return selected; }
-    int engine() { return selected == null ? prefs.getInt("engine", 0) : 2; }
+    Target target() {
+        return keyboard && prefs.getBoolean("localKeys", false) ? null : selected;
+    }
+
+    private int shortcut() { return keyboard ? prefs.getInt("shortcut", -1) : -1; }
+
+    int engine() {
+        if (shortcut() == 0) return 0;
+        if (target() != null) return 2;
+        if (shortcut() > 0) return has(LLM) ? 1 : 0;
+        return prefs.getInt("engine", 0);
+    }
+
+    private int activePreset() {
+        return shortcut() > 0 ? shortcut() : prefs.getInt("preset", 1);
+    }
+
+    void choosePreset(int number) {
+        if (busy || !keyboard) return;
+        if (number > 0 && target() == null && !has(LLM)) {
+            ui.state("请先在主应用导入 GGUF 模型", 0);
+            return;
+        }
+        if (number == 7 && prefs.getString("custom", "").trim().isEmpty()) {
+            ui.state("请先在主应用保存自定义指令", 0);
+            return;
+        }
+        SharedPreferences.Editor change = prefs.edit().putInt("shortcut", number);
+        // Only Studio can explicitly restore remote access after a local-only choice.
+        if (number == 0) change.putBoolean("localKeys", true);
+        change.apply();
+        ui.state("已切换", 0);
+    }
 
     void configure(Target remote, int engine, int preset, String custom) {
         settingsVersion++;
         selected = remote;
-        prefs.edit().putInt("engine", engine == 1 ? 1 : 0)
+        prefs.edit().remove("localKeys").remove("shortcut").putInt("engine", engine == 1 ? 1 : 0)
                 .putInt("preset", preset).putString("custom", custom).apply();
     }
 
     String processing() {
-        return engine() == 2 ? "自托管 • 将发送转写和指令"
-                : engine() == 1 ? "本机 GGUF" : "仅转录";
+        int selectedEngine = engine();
+        if (selectedEngine == 0) return "仅转录";
+        return (selectedEngine == 2 ? "自托管 • 将发送转写和指令 • " : "本机 GGUF • ")
+                + PRESETS[activePreset() - 1];
     }
 
     boolean recording() { return recording; }
@@ -129,9 +164,9 @@ final class Session {
         }
         long task = ++generation;
         long version = settingsVersion;
-        Target target = selected;
+        Target target = target();
         int engine = engine();
-        int preset = prefs.getInt("preset", 1);
+        int preset = activePreset();
         String custom = preset == 7 ? prefs.getString("custom", "") : "";
         byte[] language = LANG[prefs.getInt("language", 0)].getBytes(UTF_8);
         int mode = prefs.getInt("mode", 1);

@@ -35,7 +35,7 @@ public final class Studio extends Activity implements Session.Display {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        session = new Session(this, this);
+        session = new Session(this, this, false);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(PAPER);
         scroll.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -163,6 +163,7 @@ public final class Studio extends Activity implements Session.Display {
 
         Design keys = page.add(new Design(this, 16, -1), 14);
         keys.title("语音键盘", 19);
+        keys.title("滑动键盘上方的预设栏即可切换。选择仅转录会停用键盘自托管，需在此重新应用自动优化设置才能恢复。", 14);
         keys.title("授权麦克风并启用 LocalScribe。停止后自动输入，需核对的结果请在 30 秒内选择。", 14);
         row = keys.row();
         keys.button(row, "麦克风", false, this::authorize);
@@ -274,7 +275,20 @@ public final class Studio extends Activity implements Session.Display {
     }
 
     private void authorize() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(this, "麦克风已授权", Toast.LENGTH_SHORT).show();
+            return;
+        }
         requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 3);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(code, permissions, grants);
+        if (code != 3) return;
+        boolean allowed = grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED;
+        String note = allowed ? "麦克风已授权，请点击开始听写" : "请在系统设置的应用权限中允许麦克风";
+        state(note, 0);
+        Toast.makeText(this, note, Toast.LENGTH_LONG).show();
     }
 
     private void listen() {
