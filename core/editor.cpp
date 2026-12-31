@@ -2,9 +2,49 @@
 #include <algorithm>
 #include <cctype>
 #include <sstream>
+#include <set>
 #include <stdexcept>
 
 namespace ls {
+// Compare acronyms without penalizing a change in letter case alone.
+bool changedTerms(const std::string &a, const std::string &b) {
+    std::set<std::string> terms;
+    auto scan = [&](const std::string &s) {
+        std::multiset<std::string> words;
+        for (size_t i = 0; i < s.size();) {
+            std::string word;
+            size_t capitals = 0;
+            while (i < s.size()) {
+                char c = s[i];
+                if (c >= 'A' && c <= 'Z') { ++capitals; word += char(c+'a'-'A'); }
+                else if (c >= 'a' && c <= 'z') word += c;
+                else break;
+                ++i;
+            }
+            // Qwen can spell an acronym as separate letters on some CPUs.
+            if (word.size() == 1 && capitals == 1) {
+                while (i < s.size() && s[i] == ' ' && word.size() < 24) {
+                    size_t j = s.find_first_not_of(' ', i);
+                    if (j == std::string::npos || s[j] < 'A' || s[j] > 'Z') break;
+                    if (j+1 < s.size() && ((s[j+1] >= 'a' && s[j+1] <= 'z') ||
+                                          (s[j+1] >= 'A' && s[j+1] <= 'Z'))) break;
+                    word += char(s[j]+'a'-'A');
+                    ++capitals;
+                    i = j+1;
+                }
+            }
+            if (!word.empty()) words.insert(word);
+            if (capitals >= 2 && word.size() <= 24) terms.insert(word);
+            if (i < s.size()) ++i;
+        }
+        return words;
+    };
+    auto left = scan(a);
+    auto right = scan(b);
+    for (const auto &term : terms) if (left.count(term) != right.count(term)) return true;
+    return false;
+}
+
 static std::string trim(const std::string &s) {
     auto begin = s.find_first_not_of(" \t\n\r");
     return begin == std::string::npos ? "" : s.substr(begin, s.find_last_not_of(" \t\n\r") - begin + 1);

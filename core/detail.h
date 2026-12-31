@@ -6,6 +6,7 @@
 #include <utility>
 
 namespace ls {
+bool changedTerms(const std::string &a, const std::string &b);
 struct Dictionary {
     std::string prompt;
     std::vector<std::pair<std::string,std::string>> rules;

@@ -102,6 +102,11 @@ int main() {
     CHECK(hintsForSpeech.segmentHints("推送到 Git Hub") == "GitHub");
     CHECK(hintsForSpeech.segmentHints("我今天不写代码").empty());
     CHECK(hintsForSpeech.segmentHints("地址 private").empty());
+    CHECK(ls::changedTerms("与 always always", "与 O S O S 什么意思"));
+    CHECK(ls::changedTerms("改成 BTC", "改成 E T H"));
+    CHECK(!ls::changedTerms("查看 API", "查看 A P I"));
+    CHECK(!ls::changedTerms("I like this", "I Like This"));
+    CHECK(!ls::changedTerms("hello github", "Hello GitHub"));
     ls_unload();
     ls_free(nullptr);
 }
