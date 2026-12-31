@@ -1,6 +1,7 @@
 """List, verify or install local models. No third-party Python packages needed."""
 import argparse
 import hashlib
+import dual_models
 import json
 from pathlib import Path
 import struct
@@ -35,6 +36,10 @@ def read_catalog():
             if (url.scheme != "https" or url.netloc != "huggingface.co" or
                     len(bytes.fromhex(part["sha256"])) != 32 or part["bytes"] <= 0):
                 raise ValueError("Invalid source")
+        catalog[profile["id"]] = profile
+    for profile in dual_models.catalog(ROOT):
+        if profile["id"] in catalog:
+            raise ValueError("Duplicate model ID")
         catalog[profile["id"]] = profile
     return catalog
 
@@ -78,6 +83,8 @@ class HTTPSRedirects(urllib.request.HTTPRedirectHandler):
 
 
 def install(record, root, check):
+    if record.get("kind") == "dual":
+        return dual_models.install(urllib.request.build_opener(HTTPSRedirects), record, root, check)
     path = root / record["filename"]
     if path.exists() or check:
         verify(path, record)
