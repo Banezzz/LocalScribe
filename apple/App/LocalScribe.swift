@@ -19,7 +19,8 @@ struct LocalScribeApp: App {
         }
         .defaultSize(width: 720, height: 800)
         .windowResizability(.contentMinSize)
-        MenuBarExtra("LocalScribe", systemImage: studio.phase == .recording ? "mic.fill" : "waveform") {
+        MenuBarExtra("LocalScribe", systemImage: studio.phase == .recording ? "mic.fill" :
+                     (studio.reviewReason.isEmpty ? "waveform" : "exclamationmark.bubble.fill")) {
             MenuCommands(studio: studio)
         }
         #else
@@ -33,7 +34,7 @@ private struct MenuCommands: View {
     @ObservedObject var studio: Studio
     @Environment(\.openWindow) var openWindow
     var body: some View {
-        Button("打开 LocalScribe") {
+        Button(studio.reviewReason.isEmpty ? "打开 LocalScribe" : "检查本次改写") {
             openWindow(id: "studio")
             NSApp.activate(ignoringOtherApps: true)
         }
@@ -141,6 +142,9 @@ struct Workspace: View {
         .onChange(of: studio.phase) { _, value in
             if value != .recording { ui.samples = Array(repeating: 0.04, count: 40) }
         }
+        .onChange(of: studio.reviewReason) { _, value in
+            if !value.isEmpty { ui.page = 0 }
+        }
         .onChange(of: studio.recipe.url) { _, _ in studio.recipe.token = "" }
         .onChange(of: studio.text) { _, _ in ui.copied = false }
         #if os(iOS)
@@ -197,10 +201,12 @@ struct Workspace: View {
                     Button { studio.toggle() } label: {
                         Label(recording ? "停止并转录" : (studio.busy ? studio.phase.rawValue : "开始听写"),
                               systemImage: recording ? "stop.fill" : "mic.fill")
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+                        .font(.headline).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(studio.canRecord ? (recording ? Color.red : teal) : Color.secondary,
+                                    in: RoundedRectangle(cornerRadius: 13))
                     }
-                    .buttonStyle(.borderedProminent).tint(recording ? Color.red : teal)
-                    .controlSize(.large).disabled(!studio.canRecord)
+                    .buttonStyle(.plain).disabled(!studio.canRecord)
                     if studio.busy && !studio.session && studio.phase != .installing {
                         Button("取消") { studio.cancel() }.controlSize(.large)
                     }
@@ -257,7 +263,7 @@ struct Workspace: View {
                     Text(String(format: "%.2f 秒", latency)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(ui.copied ? "已复制" : "复制") {
+                Button(ui.copied ? "已复制" : (studio.reviewReason.isEmpty ? "复制" : "复制原文")) {
                     #if os(macOS)
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(studio.text, forType: .string)
@@ -270,40 +276,27 @@ struct Workspace: View {
                 Button("清空", role: .destructive) { studio.clear() }
             }
             if !studio.reviewReason.isEmpty {
-                VStack(alignment: .leading, spacing: 9) {
-                    Label(studio.reviewReason, systemImage: "exclamationmark.triangle")
-                        .font(.subheadline.bold()).foregroundStyle(.orange)
-                    Text("原文").font(.caption.bold()).foregroundStyle(.secondary)
-                    Text(studio.original)
-                    if !studio.suggestion.isEmpty {
-                        Text("建议").font(.caption.bold()).foregroundStyle(.secondary)
-                        Text(studio.suggestion)
-                        HStack {
-                            Button("保留原文") { studio.resolve(useSuggestion: false) }
-                            Button("采用建议") { studio.resolve(useSuggestion: true) }.buttonStyle(.bordered)
+                ReviewCard(studio: studio)
+            } else {
+                TextEditor(text: $studio.text).font(.body).scrollContentBackground(.hidden)
+                    .autocorrectionDisabled().frame(minHeight: 130)
+                    .overlay(alignment: .topLeading) {
+                        if studio.text.isEmpty {
+                            Text("转录结果会出现在这里，也可以直接输入文字。")
+                                .foregroundStyle(.tertiary).padding(6).allowsHitTesting(false)
                         }
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
-                    .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-            }
-            TextEditor(text: $studio.text).font(.body).scrollContentBackground(.hidden)
-                .autocorrectionDisabled().frame(minHeight: 130)
-                .overlay(alignment: .topLeading) {
-                    if studio.text.isEmpty {
-                        Text("转录结果会出现在这里，也可以直接输入文字。")
-                            .foregroundStyle(.tertiary).padding(6).allowsHitTesting(false)
+                Divider()
+                HStack {
+                    Text("\(studio.text.count) 字").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    if !studio.original.isEmpty && studio.text != studio.original {
+                        Button("恢复原文") { studio.text = studio.original }
                     }
-                }
-            Divider()
-            HStack {
-                Text("\(studio.text.count) 字").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                if !studio.original.isEmpty && studio.text != studio.original {
-                    Button("恢复原文") { studio.text = studio.original }
-                }
-                if studio.recipe.engine != .plain {
-                    Button("口述编辑") { studio.toggle(.command) }.disabled(!studio.canRecord || studio.text.isEmpty)
-                    Button("应用预设") { studio.revise() }.disabled(studio.text.isEmpty)
+                    if studio.recipe.engine != .plain {
+                        Button("口述编辑") { studio.toggle(.command) }.disabled(!studio.canRecord || studio.text.isEmpty)
+                        Button("应用预设") { studio.revise() }.disabled(studio.text.isEmpty)
+                    }
                 }
             }
             if !studio.history.isEmpty {
@@ -489,4 +482,58 @@ struct Workspace: View {
         }
     }
     #endif
+}
+
+private struct ReviewCard: View {
+    @ObservedObject var studio: Studio
+
+    // Cap the diff on long passages. The full source and suggestion remain visible.
+    private func highlight(_ value: String, from other: String, color: Color) -> AttributedString {
+        guard max(value.utf8.count, other.utf8.count) < 1024, max(value.count, other.count) <= 400 else {
+            return AttributedString(value)
+        }
+        let changes = Set(value.difference(from: other).insertions.compactMap { change -> Int? in
+            if case let .insert(offset, _, _) = change { return offset }
+            return nil
+        })
+        var marked = AttributedString()
+        for (index, ch) in value.enumerated() {
+            var part = AttributedString(String(ch))
+            if changes.contains(index) {
+                part.backgroundColor = color.opacity(0.27)
+                part.font = .body.bold()
+            }
+            marked.append(part)
+        }
+        return marked
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(studio.reviewReason, systemImage: "exclamationmark.triangle.fill")
+                .font(.subheadline.bold()).symbolRenderingMode(.multicolor)
+            Divider()
+            VStack(alignment: .leading, spacing: 5) {
+                Text("原文").font(.caption.bold()).foregroundStyle(.secondary)
+                Text(highlight(studio.original, from: studio.suggestion, color: .orange))
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+            if !studio.suggestion.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("建议").font(.caption.bold()).foregroundStyle(.secondary)
+                    Text(highlight(studio.suggestion, from: studio.original, color: .mint))
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack {
+                Button("保留原文") { studio.resolve(useSuggestion: false) }.buttonStyle(.borderedProminent)
+                if !studio.suggestion.isEmpty {
+                    Button("采用建议") { studio.resolve(useSuggestion: true) }.buttonStyle(.bordered)
+                }
+            }
+            Text("仅更新本机草稿，不会自动写入其他应用。").font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+            .padding(15)
+            .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 13))
+    }
 }
