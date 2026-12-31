@@ -1,6 +1,6 @@
 # 构建与验证
 
-以下操作从仓库根目录执行。构建脚本会下载固定版本的原生依赖，实际听写可完全断网。除 Android 外请使用 CMake 3.22 或更高版本。构建产物不包含模型。先查[四端平台要求和每个语音模型的最低配置](docs/hardware.md)。[下载模型](models/README.md)或手动导入自己的权重。
+以下操作从仓库根目录执行。构建脚本会下载固定版本的原生依赖，实际听写可完全断网。除 Android 外请使用 CMake 3.22 或更高版本。默认构建产物不包含模型，Android 可单独启用试用包。先查[四端平台要求和每个语音模型的最低配置](docs/hardware.md)。[下载模型](models/README.md)或手动导入自己的权重。
 
 ## macOS 14+
 
@@ -45,6 +45,19 @@ gradle -p android --no-daemon assembleDebug
 ```
 
 在 `android/build/outputs/apk/` 下选择 `offline/debug` 或 `connected/debug`。两者均为 arm64-v8a 调试包。安装后先在主应用导入模型并授权麦克风，再到系统输入法设置启用 LocalScribe。发布商店包前需要自行配置发布签名。
+
+### Android 优化预览包
+
+以下命令使用本机测试签名构建三版 arm64 APK，原生推理使用优化配置，应用不可调试。常规 Debug 构建不适合测推理性能。第一次打包需先准备两个经校验的模型。
+
+```bash
+python3 models/download.py base-q5_1 x-asr-160
+build=(gradle -p android --no-daemon -PwithStarter=true)
+"${build[@]}" assemblePreview testConnectedPreviewUnitTest
+python3 tests/android_packages.py
+```
+
+产物在 `android/build/outputs/apk/<版本>/preview/` 下，版本为 `trial`、`offline`、`connected`。不提供 `-PwithStarter=true` 时只生成后两版，无需下载权重。试用包只打包两个清单中的指定文件，安装说明见 [Android 指南](docs/android.md)。CI 还会在转换前核验真实 X-ASR 压缩包，比较 Android 和桌面模型摘要，并检查 APK 签名、16 KiB 对齐与权限。正式商店签名仍按[独立流程](android/RELEASE.md)处理。
 
 ## iOS 17+
 
