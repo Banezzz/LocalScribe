@@ -3,6 +3,7 @@ package org.localscribe;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.ActivityNotFoundException;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -18,6 +19,10 @@ import static org.localscribe.Session.*;
 public final class Studio extends Activity implements Session.Display {
     private Session session;
     private Button record, voice, editor;
+    private static final int CATALOG_REQUEST = 100;
+    private CatalogItem[] catalog;
+    private Spinner pickModel;
+    private Button browser, verify;
     private EditText output, terms, prompt;
     private Spinner language, mode, engine, preset;
     private EditText custom, endpoint, remoteModel, token;
@@ -63,13 +68,16 @@ public final class Studio extends Activity implements Session.Display {
             state("已清空", 0);
         });
 
+        Design center = page.add(new Design(this, 16, -1), 14);
+        center.title("模型中心", 19);
+        buildCatalog(center);
         Design config = page.add(new Design(this, 16, -1), 14);
-        config.title("本机模型", 19);
+        config.title("自选模型与听写设置", 19);
         models = config.title("", 14);
         row = config.row();
         voice = config.button(row, "导入 .bin", false, () -> choose(1));
         editor = config.button(row, "导入 .gguf", false, () -> choose(2));
-        config.title("选用可信的 Whisper GGML 语音模型，改写模型可选。再次导入会替换对应模型。", 13);
+        config.title("手动导入其他可信的 Whisper GGML 或 GGUF 文件，不做清单校验。再次导入会替换同类模型。", 13);
         language = picker(config, new String[]{"自动检测", "中文", "英语", "日语", "韩语", "法语", "德语", "西班牙语"},
                 session.prefs.getInt("language", 0));
         mode = picker(config, MODES, session.prefs.getInt("mode", 1));
@@ -147,6 +155,45 @@ public final class Studio extends Activity implements Session.Display {
         setContentView(scroll);
     }
 
+    private void buildCatalog(Design panel) {
+        try {
+            catalog = CatalogItem.load(getAssets());
+        } catch (java.io.IOException | org.json.JSONException ex) {
+            panel.title("内置清单不可用，可在下方手动导入", 14);
+            return;
+        }
+        String id = session.prefs.getString("catalogSelection", "base-q5_1");
+        int selected = 0;
+        String[] names = new String[catalog.length];
+        for (int i = 0; i < catalog.length; i++) {
+            if (id.equals(catalog[i].id)) selected = i;
+            names[i] = catalog[i].name;
+        }
+        pickModel = picker(panel, names, selected);
+        TextView details = panel.title(catalog[selected].description(), 15);
+        pickModel.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onNothingSelected(AdapterView<?> parent) {}
+            public void onItemSelected(AdapterView<?> parent, View v, int position, long id) {
+                CatalogItem item = catalog[position];
+                details.setText(item.description());
+                session.prefs.edit().putString("catalogSelection", item.id).apply();
+            }
+        });
+        LinearLayout row = panel.row();
+        browser = panel.button(row, "浏览器下载", false, () -> {
+            CatalogItem item = catalog[pickModel.getSelectedItemPosition()];
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, item.uri)
+                        .addCategory(Intent.CATEGORY_BROWSABLE));
+            } catch (ActivityNotFoundException ex) {
+                Toast.makeText(this, "未找到支持下载的浏览器", Toast.LENGTH_LONG).show();
+            }
+        });
+        verify = panel.button(row, "校验并导入", false,
+                () -> choose(CATALOG_REQUEST + pickModel.getSelectedItemPosition()));
+        panel.title("浏览器将访问 Hugging Face。下载后返回，选择对应文件导入。大小和 SHA-256 匹配后才会替换同类模型。", 13);
+    }
+
     private void revokeRemote() {
         if (session.target() == null) return;
         session.cancel();
@@ -196,8 +243,14 @@ public final class Studio extends Activity implements Session.Display {
     }
     @Override protected void onActivityResult(int request, int code, Intent intent) {
         super.onActivityResult(request, code, intent);
-        if ((request == 1 || request == 2) && code == RESULT_OK && intent != null
-                && intent.getData() != null) session.install(intent.getData(), request == 1 ? ASR : LLM);
+        if (code != RESULT_OK || intent == null || intent.getData() == null) return;
+        int index = request - CATALOG_REQUEST;
+        if (request == 1 || request == 2) {
+            session.install(intent.getData(), request == 1 ? ASR : LLM, null);
+        } else if (catalog != null && index >= 0 && index < catalog.length) {
+            CatalogItem item = catalog[index];
+            session.install(intent.getData(), item.slot, item);
+        }
     }
 
     private void authorize() {
@@ -220,8 +273,12 @@ public final class Studio extends Activity implements Session.Display {
         voice.setEnabled(!session.busy());
         editor.setEnabled(!session.busy());
         output.setEnabled(!session.busy());
-        models.setText("语音 " + (session.has(ASR) ? "已导入" : "未导入")
-                + "    ·    改写 " + (session.has(LLM) ? "已导入" : "未导入"));
+        if (pickModel != null) {
+            pickModel.setEnabled(!session.busy());
+            browser.setEnabled(!session.busy());
+            verify.setEnabled(!session.busy());
+        }
+        models.setText("语音  " + session.modelName(ASR) + "\n改写  " + session.modelName(LLM));
     }
 
     @Override public void editorInstalled() { engine.setSelection(session.engine()); }
