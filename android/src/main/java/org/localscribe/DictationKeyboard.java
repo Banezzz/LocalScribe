@@ -19,7 +19,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         discard();
         session = new Session(this, this);
         Design root = new Design(this, 16, Design.PAPER);
-        root.title("LocalScribe   /   本机听写", 17);
+        root.title(Transport.AVAILABLE ? "LocalScribe Connect" : "LocalScribe   /   本机听写", 17);
         status = root.title("轻点录音，再点停止并输入", 14);
         meter = root.level();
         LinearLayout row = root.row();
@@ -61,11 +61,13 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     }
 
     @Override public void state(String label, int level) {
-        status.setText(label);
+        status.setText(!session.busy() && session.target() != null ? "自托管 • " + label : label);
         meter.setProgress(level);
         record.setEnabled(!session.busy() || session.recording());
         record.setText(session.recording() ? "停止并输入" : "开始听写");
     }
+
+    @Override public boolean acceptsResult() { return unchanged(); }
 
     @Override public void result(String text) {
         boolean ok = unchanged() && !text.isEmpty() && connection.commitText(text, 1);
@@ -89,7 +91,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         super.onStartInputView(e, restarting);
         discard();
         if (record != null) {
-            state(allowed(e) ? "轻点录音，再点停止并输入" : "此输入框已禁用听写", 0);
+            state(allowed(e) ? (session.target() == null ? session.processing() : "将发送转写和指令") : "此输入框已禁用听写", 0);
             record.setEnabled(allowed(e));
         }
     }

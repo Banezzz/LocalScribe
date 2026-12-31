@@ -49,3 +49,10 @@ Java_org_localscribe_Session_rewrite(JNIEnv* env, jclass, jbyteArray model, jbyt
                             bytes(env, instruction).c_str(), &result);
     return response(env, status, result);
 }
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_org_localscribe_Session_instruction(JNIEnv* env, jclass, jint preset, jbyteArray custom) {
+    char* result = nullptr;
+    int status = ls_instruction(preset, bytes(env, custom).c_str(), &result);
+    return response(env, status, result);
+}

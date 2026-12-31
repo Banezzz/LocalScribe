@@ -21,6 +21,22 @@ final class Session {
                                              byte[] language, int mode, byte[] dictionary);
     private static native byte[] rewrite(byte[] model, byte[] text, byte[] instruction);
 
+    private static native byte[] instruction(int preset, byte[] custom);
+
+    static final class Target {
+        final String endpoint, model, token;
+        Target(String endpoint, String model, String token) {
+            this.endpoint = endpoint;
+            this.model = model;
+            this.token = token;
+        }
+    }
+
+    // Never persist remote opt-in or credentials across process lifetimes.
+    private static volatile Target selected;
+    private static volatile long settingsVersion;
+    private final Transport transport = new Transport();
+    static final String[] PRESETS = {"自然整理", "精简", "工作邮件", "行动清单", "翻译成英文", "翻译成简体中文", "自定义指令"};
     static final String[] LANG = {"auto", "zh", "en", "ja", "ko", "fr", "de", "es"};
     static final String[] MODES = {"原文", "智能清理", "列表", "译成英语"};
     static final String ASR = "voice.bin", LLM = "editor.gguf";
@@ -42,6 +58,9 @@ final class Session {
     interface Display {
         void state(String label, int level);
         void result(String text);
+        default boolean acceptsResult() { return true; }
+        default void draft(String text) {}
+        default void editorInstalled() {}
     }
 
     private final Context app;
@@ -62,11 +81,27 @@ final class Session {
         return new File(app.getNoBackupFilesDir(), name).getAbsolutePath().getBytes(UTF_8);
     }
 
+    Target target() { return selected; }
+    int engine() { return selected == null ? prefs.getInt("engine", 0) : 2; }
+
+    void configure(Target remote, int engine, int preset, String custom) {
+        settingsVersion++;
+        selected = remote;
+        prefs.edit().putInt("engine", engine == 1 ? 1 : 0)
+                .putInt("preset", preset).putString("custom", custom).apply();
+    }
+
+    String processing() {
+        return engine() == 2 ? "自托管 • 将发送转写和指令"
+                : engine() == 1 ? "本机 GGUF" : "仅转录";
+    }
+
     boolean recording() { return recording; }
     boolean busy() { return busy; }
 
     void cancel() {
         generation++;
+        transport.cancel();
         busy = recording = false;
         ui.state("已取消", 0);
     }
@@ -84,6 +119,11 @@ final class Session {
             return;
         }
         long task = ++generation;
+        long version = settingsVersion;
+        Target target = selected;
+        int engine = engine();
+        int preset = prefs.getInt("preset", 1);
+        String custom = preset == 7 ? prefs.getString("custom", "") : "";
         byte[] language = LANG[prefs.getInt("language", 0)].getBytes(UTF_8);
         int mode = prefs.getInt("mode", 1);
         byte[] dictionary = prefs.getString("terms", "").getBytes(UTF_8);
@@ -100,12 +140,64 @@ final class Session {
                     recording = false;
                     ui.state("正在转录…", 0);
                 });
-                complete(task, count < RATE / 4 ? new byte[]{3} :
-                        transcribe(path(ASR), samples, count, language, mode, dictionary));
+                byte[] raw = count < RATE / 4 ? new byte[]{3} :
+                        transcribe(path(ASR), samples, count, language, mode, dictionary);
+                Arrays.fill(samples, 0f);
+                if (engine == 0 || raw[0] != 0) {
+                    complete(task, raw);
+                    return;
+                }
+                String text = decode(raw);
+                if (task != generation || text.trim().isEmpty()) {
+                    finish(task, "未检测到有效语音", null);
+                    return;
+                }
+                optimize(task, version, text, target, preset, custom);
             } catch (RuntimeException e) {
                 finish(task, "无法录音，请检查麦克风和权限", null);
             } finally { Arrays.fill(samples, 0f); }
         });
+    }
+
+    private static String decode(byte[] data) {
+        String text = new String(data, 1, data.length - 1, UTF_8);
+        Arrays.fill(data, (byte) 0);
+        return text;
+    }
+
+    private void optimize(long task, long version, String text, Target target, int preset, String custom) {
+        // Check the editor on its own thread before any request can leave this device.
+        FutureTask<Boolean> ready = new FutureTask<>(() -> {
+            if (task != generation || !ui.acceptsResult()) return false;
+            ui.draft(text);
+            if (version != settingsVersion) return false;
+            ui.state(target == null ? "正在本机优化…" : "正在自托管服务优化…", 0);
+            return true;
+        });
+        MAIN.post(ready);
+        try {
+            if (!ready.get(3, TimeUnit.SECONDS) || generation != task)
+                throw new IOException();
+            byte[] command = instruction(preset, custom.getBytes(UTF_8));
+            if (command[0] != 0) throw new IOException();
+            String prompt = decode(command);
+            String edited;
+            if (target != null) {
+                edited = transport.generate(target, prompt, text,
+                        () -> task == generation && target == selected && version == settingsVersion);
+            } else {
+                if (task != generation) return;
+                byte[] result = rewrite(path(LLM), text.getBytes(UTF_8), prompt.getBytes(UTF_8));
+                if (result[0] != 0) throw new IOException();
+                edited = decode(result).trim();
+            }
+            if (edited.isEmpty() || edited.length() > 32768 || version != settingsVersion)
+                throw new IOException();
+            finish(task, "优化完成", edited);
+        } catch (Exception ex) {
+            ready.cancel(false);
+            finish(task, "优化未完成，未自动写入", null);
+        }
     }
 
     private int capture(long task, float[] samples) {
@@ -134,7 +226,7 @@ final class Session {
                 int elapsed = count / RATE;
                 MAIN.post(() -> {
                     if (task == generation && recording)
-                        ui.state("录音中   " + elapsed + " / 120 秒", level);
+                        ui.state(processing() + "   " + elapsed + " / 120 秒", level);
                 });
             }
         } finally {
@@ -205,6 +297,13 @@ final class Session {
                 if (task != generation) return;
                 if (staging.length() < 1024 || !staging.renameTo(new File(dir, name)))
                     throw new IOException();
+                MAIN.post(() -> {
+                    if (generation == task && LLM.equals(name) && engine() == 0) {
+                        settingsVersion++;
+                        prefs.edit().putInt("engine", 1).apply();
+                        ui.editorInstalled();
+                    }
+                });
                 finish(task, "模型已导入", null);
             } catch (IOException | RuntimeException e) {
                 finish(task, "导入失败，请检查模型格式和空间", null);

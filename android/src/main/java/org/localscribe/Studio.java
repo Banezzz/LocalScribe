@@ -7,6 +7,9 @@ import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.*;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.text.Editable;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import static org.localscribe.Design.*;
@@ -16,7 +19,9 @@ public final class Studio extends Activity implements Session.Display {
     private Session session;
     private Button record, voice, editor;
     private EditText output, terms, prompt;
-    private Spinner language, mode;
+    private Spinner language, mode, engine, preset;
+    private EditText custom, endpoint, remoteModel, token;
+    private TextView active;
     private TextView status, models;
     private ProgressBar meter;
     private String previous;
@@ -35,7 +40,8 @@ public final class Studio extends Activity implements Session.Display {
         Design page = new Design(this, 18, PAPER);
         scroll.addView(page);
         page.title("LocalScribe", 30);
-        page.title("离线听写   /   不保存音频或文字历史", 14);
+        page.title("本机转录   /   不保存音频或文字历史", 14);
+        active = page.title("", 14);
 
         Design mic = page.add(new Design(this, 16, -1), 18);
         status = mic.title("", 16);
@@ -76,8 +82,50 @@ public final class Studio extends Activity implements Session.Display {
             Toast.makeText(this, "已应用到听写和键盘", Toast.LENGTH_SHORT).show();
         });
 
+        Design auto = page.add(new Design(this, 16, -1), 14);
+        auto.title("录音后自动优化", 19);
+        auto.title("应用于主应用和语音键盘。键盘会直接输入优化结果。", 14);
+        engine = picker(auto, Transport.AVAILABLE
+                ? new String[]{"仅转录", "本机 GGUF", "自托管"}
+                : new String[]{"仅转录", "本机 GGUF"}, session.engine());
+        preset = picker(auto, PRESETS, session.prefs.getInt("preset", 1) - 1);
+        custom = auto.field("选择自定义指令时填写，保存在本机", 2);
+        custom.setText(session.prefs.getString("custom", ""));
+        if (Transport.AVAILABLE) {
+            Design host = auto.add(new Design(this, 12, FOAM), 8);
+            host.title("自托管会向下方服务发送每次转写文字和所选指令。音频留在本机。连接设置仅在当前进程有效。", 14);
+            endpoint = host.field("https://…/v1/chat/completions", 1);
+            remoteModel = host.field("模型名", 1);
+            token = host.field("可选 Bearer 凭据，仅驻留内存", 1);
+            token.setSingleLine(true);
+            token.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            Target current = session.target();
+            if (current != null) {
+                endpoint.setText(current.endpoint);
+                remoteModel.setText(current.model);
+                token.setText(current.token);
+            }
+            TextWatcher revoke = new TextWatcher() {
+                public void beforeTextChanged(CharSequence value, int a, int b, int c) {}
+                public void afterTextChanged(Editable value) {}
+                public void onTextChanged(CharSequence value, int a, int b, int c) { revokeRemote(); }
+            };
+            endpoint.addTextChangedListener(revoke);
+            remoteModel.addTextChangedListener(revoke);
+            token.addTextChangedListener(revoke);
+            host.setVisibility(session.engine() == 2 ? View.VISIBLE : View.GONE);
+            engine.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                public void onNothingSelected(AdapterView<?> parent) {}
+                public void onItemSelected(AdapterView<?> parent, View v, int position, long id) {
+                    if (position != 2) revokeRemote();
+                    host.setVisibility(position == 2 ? View.VISIBLE : View.GONE);
+                }
+            });
+        }
+        auto.button(auto.row(), "应用自动优化设置", true, this::saveEngine);
+
         Design edit = page.add(new Design(this, 16, -1), 14);
-        edit.title("本机改写", 19);
+        edit.title("手动改写 · 本机 GGUF", 19);
         edit.title("生成内容仅填入上方编辑框，请检查后使用。", 14);
         prompt = edit.field("例如，翻译成日语或整理成会议纪要", 2);
         edit.button(edit.row(), "处理当前文字", true, () -> {
@@ -97,6 +145,38 @@ public final class Studio extends Activity implements Session.Display {
 
         state(session.has(ASR) ? "准备就绪" : "先导入语音模型", 0);
         setContentView(scroll);
+    }
+
+    private void revokeRemote() {
+        if (session.target() == null) return;
+        session.cancel();
+        session.configure(null, 0, session.prefs.getInt("preset", 1),
+                session.prefs.getString("custom", ""));
+        state("自托管已停用，应用设置后重新启用", 0);
+    }
+
+    private void saveEngine() {
+        int selected = engine.getSelectedItemPosition();
+        int number = preset.getSelectedItemPosition() + 1;
+        String instruction = custom.getText().toString().trim();
+        String error = null;
+        Target remote = null;
+        if (session.busy()) error = "请先停止当前任务";
+        else if (selected == 1 && !session.has(LLM)) error = "请先导入 GGUF 模型";
+        else if (selected != 0 && number == 7 && instruction.isEmpty()) error = "请填写自定义指令";
+        else if (Transport.AVAILABLE && selected == 2) {
+            remote = new Target(endpoint.getText().toString().trim(),
+                    remoteModel.getText().toString().trim(), token.getText().toString().trim());
+            if (!Transport.valid(remote)) error = "请检查 HTTPS 地址、模型名和凭据";
+        }
+        if (error != null) {
+            Toast.makeText(this, error, Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (remote == null && token != null) token.setText("");
+        session.configure(remote, selected, number, instruction);
+        state("已应用", 0);
+        Toast.makeText(this, session.processing(), Toast.LENGTH_SHORT).show();
     }
 
     private Spinner picker(Design panel, String[] choices, int index) {
@@ -132,6 +212,8 @@ public final class Studio extends Activity implements Session.Display {
 
     @Override public void state(String label, int level) {
         status.setText(label);
+        active.setText("生效中   /   " + session.processing());
+
         meter.setProgress(level);
         record.setEnabled(!session.busy() || session.recording());
         record.setText(session.recording() ? "停止并转录" : "开始听写");
@@ -140,6 +222,13 @@ public final class Studio extends Activity implements Session.Display {
         output.setEnabled(!session.busy());
         models.setText("语音 " + (session.has(ASR) ? "已导入" : "未导入")
                 + "    ·    改写 " + (session.has(LLM) ? "已导入" : "未导入"));
+    }
+
+    @Override public void editorInstalled() { engine.setSelection(session.engine()); }
+
+    @Override public void draft(String text) {
+        previous = null;
+        output.setText(text);
     }
 
     @Override public void result(String text) {

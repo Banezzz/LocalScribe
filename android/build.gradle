@@ -7,6 +7,15 @@ android {
     compileSdk 35
     ndkVersion '27.2.12479018'
 
+    flavorDimensions += 'privacy'
+    productFlavors {
+        offline { dimension 'privacy' }
+        connected {
+            dimension 'privacy'
+            applicationIdSuffix '.connected'
+        }
+    }
+
     defaultConfig {
         applicationId 'org.localscribe'
         minSdk 26
