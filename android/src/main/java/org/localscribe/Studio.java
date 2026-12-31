@@ -13,6 +13,7 @@ import android.text.TextWatcher;
 import android.text.Editable;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.localscribe.Design.*;
 import static org.localscribe.Session.*;
 
@@ -30,7 +31,11 @@ public final class Studio extends Activity implements Session.Display {
     private TextView status, models;
     private ProgressBar meter;
     private TextView preview;
-    private String previous;
+    private String previous, correctionSource, learned;
+    private EditText preference;
+    private TextView latest;
+    private Button undoLearn;
+    private CheckBox learning;
     private Comparison comparison;
 
     @Override public void onCreate(Bundle saved) {
@@ -69,10 +74,18 @@ public final class Studio extends Activity implements Session.Display {
         });
         output = mic.field("转录结果可编辑", 4);
         output.setFilters(new android.text.InputFilter[0]);
+        output.setOnFocusChangeListener((v, focused) -> {
+            if (!focused && !session.busy()) learnEdit();
+        });
+        latest = mic.title("", 14);
+        latest.setSaveEnabled(false);
+        undoLearn = mic.button(mic.row(), "撤销本次学习", false, this::undoLearning);
+        clearLearned();
         row = mic.row();
         mic.button(row, "撤销替换", false, () -> {
             if (session.busy()) return;
             comparison.clear();
+            correctionSource = null;
             if (previous != null) output.setText(previous);
             previous = null;
         });
@@ -80,6 +93,7 @@ public final class Studio extends Activity implements Session.Display {
             session.cancel();
             previous = null;
             comparison.clear();
+            correctionSource = null;
             output.setText("");
             prompt.setText("");
             state("已清空", 0);
@@ -111,13 +125,31 @@ public final class Studio extends Activity implements Session.Display {
         language = picker(config, new String[]{"自动检测", "中文", "英语", "日语", "韩语", "法语", "德语", "西班牙语"},
                 session.prefs.getInt("language", 0));
         mode = picker(config, MODES, session.prefs.getInt("mode", 1));
-        config.title("词典和短语仅保存在本机。整句匹配的短语直接展开，不交给改写模型。", 14);
+        config.title("词典和短语默认保存在本机。整句匹配的短语直接展开，不交给改写模型。", 14);
         terms = config.field("每行一词，或 错写=>正确\n::问候=>您好！\\n很高兴见到您。", 3);
         terms.setText(session.prefs.getString("terms", ""));
-        config.button(config.row(), "保存语言、模式和词典到本机", true, () -> {
+        preference = config.field("改写风格，例如保留技术名词、使用短句", 2);
+        preference.setText(session.prefs.getString("style", ""));
+        config.title("词典最多 32768 字节，风格最多 512 字节。使用自托管改写时，风格会随指令一起发送。", 13);
+        learning = config.add(new CheckBox(this), 10);
+        learning.setText("从主应用中的手动纠错学习单条词典规则");
+        learning.setChecked(session.prefs.getBoolean("learning", false));
+        learning.setOnCheckedChangeListener((v, checked) -> {
+            correctionSource = null;
+            session.prefs.edit().putBoolean("learning", checked).apply();
+        });
+        config.title("离开编辑框或下次听写时，仅将匹配的纠错规则加入本机词典，可在结果下方撤销。关闭后停止学习。", 13);
+        config.button(config.row(), "保存听写、词典和风格", true, () -> {
+            String dictionary = terms.getText().toString();
+            String style = preference.getText().toString().trim();
+            if (!validPersonal(dictionary, style)) {
+                Toast.makeText(this, "词典或风格超长，或含无效字符", Toast.LENGTH_LONG).show();
+                return;
+            }
             session.prefs.edit().putInt("language", language.getSelectedItemPosition())
                     .putInt("mode", mode.getSelectedItemPosition())
-                    .putString("terms", terms.getText().toString()).apply();
+                    .putString("style", style).putString("terms", dictionary).apply();
+            preference.setText(style);
             Toast.makeText(this, "已应用到听写和键盘", Toast.LENGTH_SHORT).show();
         });
 
@@ -126,6 +158,8 @@ public final class Studio extends Activity implements Session.Display {
                         .setNegativeButton("取消", null)
                         .setPositiveButton("清除", (dialog, button) -> {
                             session.prefs.edit().remove("terms").apply();
+                            clearLearned();
+                            correctionSource = null;
                             terms.setText("");
                         }).show());
 
@@ -140,7 +174,7 @@ public final class Studio extends Activity implements Session.Display {
         custom.setText(session.prefs.getString("custom", ""));
         if (Transport.AVAILABLE) {
             Design host = auto.add(new Design(this, 12, FOAM), 8);
-            host.title("自托管会向下方服务发送每次转写文字和所选指令。音频留在本机。连接设置仅在当前进程有效。", 14);
+            host.title("自托管会向下方服务发送每次转写文字、所选指令和风格。音频留在本机。连接设置仅在当前进程有效。", 14);
             endpoint = host.field("https://…/v1/chat/completions", 1);
             remoteModel = host.field("模型名", 1);
             token = host.field("可选 Bearer 凭据，仅驻留内存", 1);
@@ -177,6 +211,7 @@ public final class Studio extends Activity implements Session.Display {
         prompt = edit.field("例如，翻译成日语或整理成会议纪要", 2);
         edit.button(edit.row(), "处理当前文字", true, () -> {
             scroll.smoothScrollTo(0, 0);
+            learnEdit();
             session.edit(output.getText().toString(), prompt.getText().toString());
         });
 
@@ -193,6 +228,60 @@ public final class Studio extends Activity implements Session.Display {
 
         state(session.has(ASR) ? "准备就绪" : "先导入语音模型", 0);
         setContentView(window);
+    }
+
+    static boolean validPersonal(String dictionary, String style) {
+        return dictionary.indexOf(0) < 0 && style.indexOf(0) < 0
+                && dictionary.getBytes(UTF_8).length <= 32768 && style.getBytes(UTF_8).length <= 512;
+    }
+
+    private void clearLearned() {
+        learned = null;
+        latest.setText("");
+        latest.setVisibility(View.GONE);
+        undoLearn.setVisibility(View.GONE);
+    }
+
+    private void learnEdit() {
+        if (correctionSource == null || !learning.isChecked() || session.busy()) return;
+        String after = output.getText().toString();
+        String before = correctionSource;
+        if (after.equals(before)) return;
+        correctionSource = null;
+        String dictionary = session.prefs.getString("terms", "");
+        // Never overwrite pending unsaved dictionary edits or persist a full draft.
+        if (!dictionary.contentEquals(terms.getText()) || before.indexOf(0) >= 0
+                || after.indexOf(0) >= 0 || before.length() > 32768 || after.length() > 32768) return;
+        byte[] result = Session.correction(before.getBytes(UTF_8), after.getBytes(UTF_8));
+        if (result[0] != 0 || result.length == 1) return;
+        String rule = new String(result, 1, result.length - 1, UTF_8);
+        if (rule.contains("\n") || !rule.contains("=>")
+                || java.util.Arrays.asList(dictionary.split("\n")).contains(rule)) return;
+        String updated = dictionary + (dictionary.isEmpty() ? "" : "\n") + rule;
+        if (!validPersonal(updated, "")) return;
+        session.prefs.edit().putString("terms", updated).apply();
+        terms.setText(updated);
+        learned = rule;
+        latest.setText("已加入词典  ·  " + rule);
+        latest.setVisibility(View.VISIBLE);
+        undoLearn.setVisibility(View.VISIBLE);
+    }
+
+    private void undoLearning() {
+        String dictionary = session.prefs.getString("terms", "");
+        if (learned == null) return;
+        if (!dictionary.contentEquals(terms.getText())) {
+            Toast.makeText(this, "请先保存词典修改", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        java.util.List<String> rules = new java.util.ArrayList<>(
+                java.util.Arrays.asList(dictionary.split("\n", -1)));
+        if (rules.remove(learned)) {
+            String updated = String.join("\n", rules);
+            session.prefs.edit().putString("terms", updated).apply();
+            terms.setText(updated);
+        }
+        clearLearned();
     }
 
     private void buildCatalog(Design panel) {
@@ -313,7 +402,10 @@ public final class Studio extends Activity implements Session.Display {
     private void listen() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             authorize();
-        else session.toggle();
+        else {
+            if (!session.busy()) learnEdit();
+            session.toggle();
+        }
     }
 
     @Override public void partial(String text) {
@@ -350,6 +442,7 @@ public final class Studio extends Activity implements Session.Display {
     @Override public void draft(String text) {
         previous = null;
         output.setText(text);
+        correctionSource = learning.isChecked() ? text : null;
     }
 
     @Override public void compare(String source, String candidate, String reason) {
@@ -362,6 +455,7 @@ public final class Studio extends Activity implements Session.Display {
         comparison.clear();
         previous = output.getText().toString();
         output.setText(text);
+        correctionSource = learning.isChecked() ? text : null;
     }
 
     @Override protected void onPause() {

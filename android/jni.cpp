@@ -100,3 +100,17 @@ extern "C" JNIEXPORT void JNICALL
 Java_org_localscribe_Session_unload(JNIEnv*, jclass) {
     ls_unload();
 }
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_org_localscribe_Session_correction(JNIEnv* env, jclass, jbyteArray before, jbyteArray after) {
+    char* result = nullptr;
+    int status = ls_correction(bytes(env, before).c_str(), bytes(env, after).c_str(), &result);
+    return response(env, status, result);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_org_localscribe_Session_style(JNIEnv* env, jclass, jbyteArray prompt, jbyteArray preference) {
+    char* result = nullptr;
+    int status = ls_style(bytes(env, prompt).c_str(), bytes(env, preference).c_str(), &result);
+    return response(env, status, result);
+}

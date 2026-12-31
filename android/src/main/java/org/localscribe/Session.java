@@ -48,6 +48,8 @@ final class Session {
 
     private static native byte[] rewrite(byte[] model, byte[] text, byte[] instruction);
 
+    static native byte[] correction(byte[] before, byte[] after);
+    private static native byte[] style(byte[] prompt, byte[] preference);
     private static native byte[] snippet(byte[] dictionary, byte[] text);
     private static native int review(byte[] source, byte[] candidate);
     private static native byte[] simplify(byte[] text);
@@ -198,6 +200,7 @@ final class Session {
         byte[] language = LANG[prefs.getInt("language", 0)].getBytes(UTF_8);
         int mode = prefs.getInt("mode", 1);
         byte[] dictionary = prefs.getString("terms", "").getBytes(UTF_8);
+        String preference = prefs.getString("style", "");
         busy = recording = true;
         ui.state("准备麦克风…", 0);
         run(() -> {
@@ -256,7 +259,7 @@ final class Session {
                 } else if (engine == 0) {
                     finish(task, "转录完成", text);
                 } else {
-                    optimize(task, version, text, target, preset, custom);
+                    optimize(task, version, text, target, preset, custom, preference);
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -275,7 +278,8 @@ final class Session {
         return text;
     }
 
-    private void optimize(long task, long version, String text, Target target, int preset, String custom) {
+    private void optimize(long task, long version, String text, Target target, int preset, String custom,
+                          String preference) {
         // Check the editor on its own thread before any request can leave this device.
         FutureTask<Boolean> ready = new FutureTask<>(() -> {
             if (task != generation || !ui.acceptsResult()) return false;
@@ -292,6 +296,11 @@ final class Session {
             byte[] command = instruction(preset, (preset == 7 ? custom : text).getBytes(UTF_8));
             if (command[0] != 0) throw new IOException();
             String prompt = decode(command);
+            if (!preference.isEmpty()) {
+                byte[] styled = style(prompt.getBytes(UTF_8), preference.getBytes(UTF_8));
+                if (styled[0] != 0) throw new IOException();
+                prompt = decode(styled);
+            }
             String edited;
             if (target != null) {
                 edited = transport.generate(target, prompt, text,
@@ -357,7 +366,12 @@ final class Session {
         run(() -> {
             if (task != generation) return;
             updateCachePolicy();
-            byte[] generated = rewrite(path(LLM), text.getBytes(UTF_8), prompt.getBytes(UTF_8));
+            byte[] styled = style(prompt.getBytes(UTF_8), prefs.getString("style", "").getBytes(UTF_8));
+            if (styled[0] != 0) {
+                complete(task, styled);
+                return;
+            }
+            byte[] generated = rewrite(path(LLM), text.getBytes(UTF_8), decode(styled).getBytes(UTF_8));
             if (generated[0] == 0) deliverEdit(task, text, decode(generated));
             else complete(task, generated);
         });
