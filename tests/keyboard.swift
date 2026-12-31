@@ -3,6 +3,10 @@ import Foundation
 @MainActor @main
 struct KeyboardCheck {
     static func main() throws {
+        let session = KeyboardBridge.Menu(deadline: 200)
+        precondition(session.remaining(at: 20) == 180)
+        precondition(session.remaining(at: 199.8) == 1)
+        precondition(session.remaining(at: 200) == 0 && session.remaining(at: 201) == 0)
         let root = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent(UUID().uuidString)
         let bridge = KeyboardBridge(cache: root)!
         defer { try? FileManager.default.removeItem(at: root) }
