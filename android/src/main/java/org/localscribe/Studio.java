@@ -89,6 +89,13 @@ public final class Studio extends Activity implements Session.Display {
         voice = config.button(row, "导入 .bin", false, () -> choose(1));
         editor = config.button(row, "导入 .gguf", false, () -> choose(2));
         config.title("手动导入其他可信的 Whisper GGML 或 GGUF 文件，不做清单校验。再次导入会替换同类模型。", 13);
+        CheckBox warm = config.add(new CheckBox(this), 10);
+        warm.setText("内存充足时在本机保留模型权重");
+        warm.setChecked(session.prefs.getBoolean("warm", false));
+        warm.setOnCheckedChangeListener((control, checked) -> {
+            session.prefs.edit().putBoolean("warm", checked).apply();
+            if (!checked) Session.releaseWeights();
+        });
         language = picker(config, new String[]{"自动检测", "中文", "英语", "日语", "韩语", "法语", "德语", "西班牙语"},
                 session.prefs.getInt("language", 0));
         mode = picker(config, MODES, session.prefs.getInt("mode", 1));
@@ -338,5 +345,15 @@ public final class Studio extends Activity implements Session.Display {
     @Override protected void onPause() {
         if (session.busy()) session.cancel();
         super.onPause();
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (session != null) Session.releaseWeights();
+    }
+
+    @Override public void onLowMemory() {
+        super.onLowMemory();
+        if (session != null) Session.releaseWeights();
     }
 }

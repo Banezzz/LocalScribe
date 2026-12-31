@@ -1,6 +1,8 @@
 package org.localscribe;
 
 import android.Manifest;
+import android.app.ActivityManager;
+import java.util.concurrent.atomic.AtomicBoolean;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -19,6 +21,34 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 final class Session {
     static { System.loadLibrary("localscribe"); }
+    private static native void warm(boolean enabled);
+    private static native void unload();
+    private static final AtomicBoolean releasing = new AtomicBoolean();
+
+    static void releaseWeights() {
+        if (!releasing.compareAndSet(false, true)) return;
+        new Thread(() -> {
+            try {
+                warm(false);
+                unload();
+            } finally { releasing.set(false); }
+        }, "model-release").start();
+    }
+
+    private void updateCachePolicy() {
+        ActivityManager manager = app.getSystemService(ActivityManager.class);
+        boolean keep = prefs.getBoolean("warm", false) && !manager.isLowRamDevice();
+        if (keep) {
+            ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+            manager.getMemoryInfo(info);
+            long model = new File(app.getNoBackupFilesDir(), ASR).length();
+            long editor = new File(app.getNoBackupFilesDir(), LLM).length();
+            long reserve = info.threshold + (768L << 20) + 2 * (model + editor);
+            keep = !info.lowMemory && info.availMem > reserve;
+        }
+        warm(keep && !releasing.get());
+    }
+
     private static native byte[] transcribe(byte[] model, float[] pcm, int count,
                                              byte[] language, int mode, byte[] dictionary);
     private static native byte[] rewrite(byte[] model, byte[] text, byte[] instruction);
@@ -184,6 +214,8 @@ final class Session {
                     recording = false;
                     ui.state("正在转录…", 0);
                 });
+                updateCachePolicy();
+                if (task != generation) return;
                 byte[] raw = count < RATE / 4 ? new byte[]{3} :
                         transcribe(path(ASR), samples, count, language, mode, dictionary);
                 Arrays.fill(samples, 0f);
@@ -315,7 +347,7 @@ final class Session {
                 int elapsed = count / RATE;
                 MAIN.post(() -> {
                     if (task == generation && recording)
-                        ui.state(processing() + "   " + elapsed + " / 120 秒", level);
+                        ui.state("录音中   " + elapsed + " / 120 秒", level);
                 });
             }
         } finally {
@@ -336,6 +368,7 @@ final class Session {
         ui.state("正在本机生成…", 0);
         run(() -> {
             if (task != generation) return;
+            updateCachePolicy();
             byte[] generated = rewrite(path(LLM), text.getBytes(UTF_8), prompt.getBytes(UTF_8));
             if (generated[0] == 0) deliverEdit(task, text, decode(generated));
             else complete(task, generated);
@@ -405,6 +438,7 @@ final class Session {
                 if (task != generation) return;
                 if (staging.length() < 1024 || !staging.renameTo(new File(dir, name)))
                     throw new IOException();
+                unload();
                 prefs.edit().putString("model." + name, item == null ? "自选模型" : item.name).apply();
                 MAIN.post(() -> {
                     if (generation == task && LLM.equals(name) && engine() == 0) {

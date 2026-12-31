@@ -169,4 +169,14 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     @Override public void onUnbindInput() { discard(); super.onUnbindInput(); }
     @Override public void onWindowHidden() { discard(); super.onWindowHidden(); }
     @Override public void onDestroy() { discard(); super.onDestroy(); }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (session != null) Session.releaseWeights();
+    }
+
+    @Override public void onLowMemory() {
+        super.onLowMemory();
+        if (session != null) Session.releaseWeights();
+    }
 }
