@@ -25,6 +25,7 @@ final class TypingSession {
     private final KeyboardLexicon lexicon;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayDeque<Integer> pendingSelections = new ArrayDeque<>();
+    private final ArrayDeque<Runnable> afterLookup = new ArrayDeque<>();
     private final Runnable expire = () -> reset(true);
     private EditorInfo editor;
     private InputConnection field;
@@ -71,6 +72,7 @@ final class TypingSession {
     List<Candidate> choices() { return choices; }
     int revision() { return revision; }
     boolean multiline() { return DictationKeyboard.multiline(editor); }
+    boolean waiting() { return awaiting; }
 
     void detach() {
         reset(false);
@@ -87,6 +89,7 @@ final class TypingSession {
         composing = false;
         raw = "";
         pendingSelections.clear();
+        afterLookup.clear();
         invalidate();
         if (repaint) host.drawChoices();
     }
@@ -101,16 +104,24 @@ final class TypingSession {
 
     private void query(String input, int mode) {
         invalidate();
+        awaiting = !direct && !input.isEmpty();
         host.drawChoices();
-        if (direct || input.isEmpty()) return;
+        if (!awaiting) return;
         int request = revision;
-        awaiting = true;
         main.postDelayed(expire, 45000);
         lexicon.lookup(input, mode, found -> {
             if (request != revision || !active()) return;
             choices = found;
             awaiting = false;
-            host.drawChoices();
+            if (afterLookup.isEmpty()) {
+                host.drawChoices();
+                return;
+            }
+            // A fast space or punctuation tap may arrive before the dictionary.
+            // Only replay explicit typing in this field, never an editor action.
+            ArrayDeque<Runnable> queued = new ArrayDeque<>(afterLookup);
+            afterLookup.clear();
+            while (!queued.isEmpty() && active()) queued.removeFirst().run();
         });
     }
 
@@ -147,6 +158,10 @@ final class TypingSession {
 
     void letter(String key) {
         if (!active()) return;
+        if (!afterLookup.isEmpty()) {
+            if (afterLookup.size() < 64) afterLookup.addLast(() -> letter(key));
+            return;
+        }
         if (direct) {
             write(key, false);
         } else {
@@ -198,6 +213,10 @@ final class TypingSession {
 
     void backspace() {
         if (!active()) return;
+        if (!afterLookup.isEmpty()) {
+            afterLookup.removeLast();
+            return;
+        }
         if (!raw.isEmpty()) {
             String shortened = raw.substring(0, raw.length() - 1);
             if (composing && !write(shortened, !shortened.isEmpty())) {
@@ -215,6 +234,14 @@ final class TypingSession {
 
     void literal(String value) {
         if (!active()) return;
+        if (direct) {
+            write(value, false);
+            return;
+        }
+        if (!english && !raw.isEmpty() && awaiting) {
+            if (afterLookup.size() < 64) afterLookup.addLast(() -> literal(value));
+            return;
+        }
         if (!english && !raw.isEmpty() && !choices.isEmpty()) {
             Candidate candidate = choices.get(0);
             if (" ".equals(value) || candidate.consumed == raw.length()) {
@@ -222,7 +249,6 @@ final class TypingSession {
                 if (" ".equals(value) || !raw.isEmpty()) return;
             }
         }
-        if (!english && !raw.isEmpty() && awaiting) return;
         if (keepRaw()) write(value, false);
     }
 

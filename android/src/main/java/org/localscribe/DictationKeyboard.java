@@ -108,6 +108,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
 
     @Override public View onCreateInputView() {
         discard();
+        if (typing != null) typing.detach();
         if (lexicon == null) lexicon = new KeyboardLexicon(this);
         getWindow().getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         compact = getResources().getConfiguration().screenHeightDp < 480;
@@ -330,10 +331,11 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         boolean review = comparison.pending();
         if (busy || review || !enabled) expanded = false;
         String setup = enabled && !busy && !review ? setupIssue() : null;
-        String description = privateInput ? session.recognition().label + " · 私人输入 · 仅本机原文" : session.processing();
-        if (privateInput && session.voiceEnabled()) description = "只听我 · 私人输入 · 仅本机原文";
-        route.setText(enabled ? description : "LocalScribe · 受限输入框");
-        route.setTextColor(Design.tone(this, !privateInput && session.engine() == 2 ? Design.ALERT : Design.JADE));
+        String description = enabled ? session.processing() : "LocalScribe · 仅手动输入";
+        if (enabled && privateInput && session.voiceEnabled()) description = "只听我 · 私人输入 · 仅本机原文";
+        route.setText(description);
+        route.setTextColor(Design.tone(this, enabled && !privateInput && session.engine() == 2
+                ? Design.ALERT : Design.JADE));
         info.setVisibility(compact && (review || expanded) ? View.GONE : View.VISIBLE);
         status.setText(enabled ? label : "此输入框仅支持手动输入");
         status.setTextColor(Design.tone(this, live ? Design.RED : (review || setup != null) ? Design.ALERT : Design.INK));
@@ -455,6 +457,9 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     @Override public void onDestroy() {
         endField();
         if (lexicon != null) lexicon.close();
+        typing = null;
+        lexicon = null;
+        session = null;
         super.onDestroy();
     }
 
