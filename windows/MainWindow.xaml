@@ -97,7 +97,12 @@
     <TabControl x:Name="Tabs" BorderBrush="#CDDAD9" Padding="12">
       <TabItem Header="听写">
         <DockPanel>
-          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" x:Name="SpeechOptions" Visibility="Collapsed">
+            <Button x:Name="UseFinal" Content="选校对稿" Click="SelectSpeech" DockPanel.Dock="Right" Padding="10,4" Margin="6,0,0,0" />
+            <Button x:Name="UseInitial" Content="选原稿" Click="SelectSpeech" DockPanel.Dock="Right" Padding="10,4" />
+            <TextBlock Text="请核对后选择一稿。选择只更新此页。" VerticalAlignment="Center" TextWrapping="Wrap" />
+          </DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" x:Name="DraftActions">
             <Button x:Name="RetryButton" Content="用原文重试" IsEnabled="False" Click="Retry"
                 DockPanel.Dock="Right" Padding="10,4" Margin="6,0,0,0" />
             <Button Content="恢复原文" x:Name="RestoreButton" DockPanel.Dock="Right" Click="Restore"
@@ -115,12 +120,12 @@
               <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <DockPanel x:Name="OriginalView" Visibility="Collapsed" Margin="0,0,8,0">
-              <TextBlock DockPanel.Dock="Top" Text="转录原文" Margin="0,0,0,4" Foreground="{StaticResource Muted}" />
+              <TextBlock x:Name="OriginalCaption" DockPanel.Dock="Top" Text="转录原文" Margin="0,0,0,4" Foreground="{StaticResource Muted}" />
               <TextBox x:Name="OriginalText" IsReadOnly="True" AcceptsReturn="True"
                   FontSize="16" AutomationProperties.Name="转录原文" />
             </DockPanel>
             <DockPanel Grid.Column="1">
-              <TextBlock DockPanel.Dock="Top" Text="可编辑结果" Margin="0,0,0,4" Foreground="{StaticResource Muted}" />
+              <TextBlock x:Name="ResultCaption" DockPanel.Dock="Top" Text="可编辑结果" Margin="0,0,0,4" Foreground="{StaticResource Muted}" />
               <TextBox x:Name="Editor" AcceptsReturn="True" FontSize="16" AutomationProperties.Name="听写结果" />
             </DockPanel>
           </Grid>
@@ -169,7 +174,7 @@
                 TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
           </DockPanel>
           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-            <Button Content="生成草稿" DockPanel.Dock="Right" Click="Rewrite" Margin="8,0,0,0" />
+            <Button x:Name="ManualDraft" Content="生成草稿" DockPanel.Dock="Right" Click="Rewrite" Margin="8,0,0,0" />
             <TextBox x:Name="Instruction" Text="保留原意，改写为简洁自然的中文。" MaxHeight="70" AutomationProperties.Name="写作指令" />
           </DockPanel>
           <TextBox x:Name="Draft" AcceptsReturn="True" AutomationProperties.Name="草稿" />

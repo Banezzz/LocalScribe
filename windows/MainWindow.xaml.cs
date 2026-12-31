@@ -367,8 +367,8 @@ public partial class MainWindow : Window
         try
         {
             string language = (string)((ComboBoxItem)LanguagePicker.SelectedItem).Tag;
-            var session = new Recording(model, language, ModePicker.SelectedIndex,
-                Terms.Text, Gpu.IsChecked == true);
+            var input = new SpeechInput(SpeechProfile.Classic, model, "", language, ModePicker.SelectedIndex);
+            var session = new Recording(input, Terms.Text, Gpu.IsChecked == true);
             recording = session;
             recorder = new WaveInEvent { WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 50 };
             recorder.DataAvailable += session.Samples;
@@ -397,6 +397,11 @@ public partial class MainWindow : Window
     private void Tick(object? sender, EventArgs e)
     {
         if (target != null && !target.StillActive()) target = null;
+        if (recording != null && !cancelled && recording.Preview != LiveText.Text)
+        {
+            LiveText.Text = recording.Preview;
+            LiveText.ScrollToEnd();
+        }
         if (stage != Stage.Listening || recording == null)
         {
             overlay?.Refresh(Clock.Text, 0, StateLabel.Text, false);
@@ -404,11 +409,6 @@ public partial class MainWindow : Window
         }
         Meter.Value = Math.Min(1, recording.Level * 3);
         var preview = recording.Preview;
-        if (preview != LiveText.Text)
-        {
-            LiveText.Text = preview;
-            LiveText.ScrollToEnd();
-        }
         Clock.Text = time.Elapsed.ToString(@"mm\:ss");
         overlay?.Refresh(Clock.Text, Meter.Value,
             Reveal.IsChecked == true && preview.Length > 0 ? preview : "录音中  ·  " + Badge.Text, true);
@@ -444,11 +444,13 @@ public partial class MainWindow : Window
         bool interrupted = error != null || stage != Stage.Stopping;
         if (interrupted) session.Cancel();
         session.Finish();
-        SetStage(Stage.Thinking, "正在本机完成转录", "正在处理最后一段…");
-        string transcript;
+        SetStage(Stage.Thinking, session.Verifies ? "正在本机校对" : "正在本机完成转录",
+            session.Verifies ? "正在处理最后一段并用 Qwen3-ASR 复核，请稍候。" : "正在处理最后一段…");
+        SpeechResult result;
         try
         {
-            transcript = await session.Result;
+            result = await session.Result;
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
             if (closed || session != recording) return;
             if (cancelled || interrupted) throw new OperationCanceledException();
         }
@@ -461,7 +463,12 @@ public partial class MainWindow : Window
             return;
         }
         finally { if (recording == session) recording = null; }
-        await ProcessTranscript(transcript, retry: false);
+        if (result.NeedsReview)
+        {
+            ShowSpeechReview(result);
+            return;
+        }
+        await ProcessTranscript(result.Final, retry: false);
     }
 
     private async Task<string> Edit(string transcript)
@@ -536,6 +543,7 @@ public partial class MainWindow : Window
 
     private void Display(string source, string result)
     {
+        ResetSpeechReview();
         original = OriginalText.Text = source;
         RestoreButton.IsEnabled = RetryButton.IsEnabled = source.Length != 0;
         bool compare = source != result;
@@ -548,6 +556,7 @@ public partial class MainWindow : Window
 
     private async void Rewrite(object sender, RoutedEventArgs e)
     {
+        if (pendingSpeech != null) return;
         var input = Editor.SelectionLength > 0 ? Editor.SelectedText : Editor.Text;
         var command = Instruction.Text;
         if (string.IsNullOrWhiteSpace(input) || string.IsNullOrWhiteSpace(command) || writer.Length == 0)
