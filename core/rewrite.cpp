@@ -26,10 +26,12 @@ int generate(const char *file, const char *text, const char *instruction, char *
     auto &slot = ls::keepWarm() ? cached : singleUse;
     auto *model = slot.acquire(file, [](const char *name) {
         auto options = llama_model_default_params();
-        options.n_gpu_layers = 0;
+        options.n_gpu_layers = ls::accelerated() ? 99 : 0;
         return llama_model_load_from_file(name, options);
     });
-    if (!model || llama_model_has_encoder(model)) return LS_MODEL;
+    if (!model) return LS_MODEL;
+    ls::releaseBeforeBackendShutdown();
+    if (llama_model_has_encoder(model)) return LS_MODEL;
     auto *vocab = llama_model_get_vocab(model);
     auto *chat = llama_model_chat_template(model, nullptr);
     if (!vocab || !chat) return LS_MODEL;

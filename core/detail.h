@@ -16,4 +16,10 @@ std::string edit(const std::string &raw, int mode, const Dictionary &words);
 int output(const std::string &value, char **result);
 std::mutex &engineLock();
 void dropSpeech();
+int engineKind(const char *path);
+void dropOnnx();
+int prepareOnnx(const char *path, int engine, const std::string &language);
+int recognizeOnnx(const float *pcm, int n, int mode, const Dictionary &words, char **result);
+bool accelerated();
+void releaseBeforeBackendShutdown();
 }

@@ -9,7 +9,10 @@ struct Failure: LocalizedError {
 enum ModelKind: String, Identifiable {
     case speech = "bin", editor = "gguf"
     var id: String { rawValue }
-    var signature: Data { Data((self == .speech ? "lmgg" : "GGUF").utf8) }
+    static func encoder(for model: URL) -> URL {
+        model.deletingLastPathComponent().appendingPathComponent(
+            model.deletingPathExtension().lastPathComponent + "-encoder.mlmodelc", isDirectory: true)
+    }
     var key: String { "model." + rawValue }
 
     // Keep imported weights outside the group shared with the keyboard.
@@ -19,7 +22,7 @@ enum ModelKind: String, Identifiable {
     }
 
     var installed: Bool { FileManager.default.fileExists(atPath: file.path) }
-    func install(from url: URL) throws {
+    func install(from url: URL, paired: Bool = false) throws {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let manager = FileManager.default
@@ -33,17 +36,50 @@ enum ModelKind: String, Identifiable {
         }
         let source = try FileHandle(forReadingFrom: url)
         defer { try? source.close() }
-        guard try source.read(upToCount: 4) == signature else {
-            throw Failure("模型格式不匹配，请选择有效的 ." + rawValue + " 文件")
+        let header = String(decoding: try source.read(upToCount: 4) ?? Data(), as: UTF8.self)
+        guard self == .speech ? ["lmgg", "LSA1"].contains(header) : header == "GGUF" else {
+            throw Failure("模型格式不匹配，请选择兼容的语音或文字模型")
         }
-        let stage = root.appendingPathComponent(UUID().uuidString)
-        defer { try? manager.removeItem(at: stage) }
+        let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        var rollbackNeeded = false
+        defer { if !rollbackNeeded { try? manager.removeItem(at: folder) } }
+        let stage = folder.appendingPathComponent(file.lastPathComponent)
         try manager.copyItem(at: url, to: stage)
         if self == .speech {
+            let incoming = Self.encoder(for: stage)
+            if paired {
+                let encoder = Self.encoder(for: url)
+                guard header == "lmgg", let metadata = try? encoder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                      metadata.isDirectory == true, metadata.isSymbolicLink == false else {
+                    throw Failure("请选择 Whisper .bin 以及同目录下同名的 -encoder.mlmodelc")
+                }
+                try manager.copyItem(at: encoder, to: incoming)
+            }
             guard ls_prepare(stage.path) == 0 else { throw Failure("无法载入该语音模型") }
             ls_unload()
-        }
-        if installed {
+            // Move any old encoder first. Even interrupted installs cannot
+            // pair the new speech model with an encoder for another model.
+            let active = Self.encoder(for: file)
+            let oldEncoder = folder.appendingPathComponent("prior-encoder.mlmodelc")
+            let oldModel = folder.appendingPathComponent("prior.bin")
+            rollbackNeeded = true
+            do {
+                if manager.fileExists(atPath: active.path) { try manager.moveItem(at: active, to: oldEncoder) }
+                if installed { try manager.moveItem(at: file, to: oldModel) }
+                try manager.moveItem(at: stage, to: file)
+                if paired { try manager.moveItem(at: incoming, to: active) }
+            } catch {
+                if !manager.fileExists(atPath: stage.path) && installed {
+                    try manager.moveItem(at: file, to: stage)
+                }
+                if manager.fileExists(atPath: oldModel.path) { try manager.moveItem(at: oldModel, to: file) }
+                if manager.fileExists(atPath: oldEncoder.path) { try manager.moveItem(at: oldEncoder, to: active) }
+                rollbackNeeded = false
+                throw error
+            }
+            rollbackNeeded = false
+        } else if installed {
             _ = try manager.replaceItemAt(file, withItemAt: stage)
         } else {
             try manager.moveItem(at: stage, to: file)
@@ -61,6 +97,7 @@ struct Recipe {
     var language = "auto"
     var mode = 1
     var dictionary = ""
+    var style = ""
     var engine = Engine.plain
     var preset = 1
     var custom = ""
@@ -84,13 +121,6 @@ struct Recipe {
             throw Failure(status > 0 && errors.indices.contains(status) ? errors[status] : "未获得有效结果")
         }
         return value
-    }
-
-    func recognize(_ samples: [Float]) throws -> String {
-        try samples.withUnsafeBufferPointer { audio in
-            try Self.native { ls_transcribe(ModelKind.speech.file.path, audio.baseAddress, Int32(audio.count),
-                                           language, Int32(mode), dictionary, $0) }
-        }
     }
 
     func expansion(_ text: String) throws -> String? {
@@ -119,7 +149,9 @@ struct Recipe {
     func edit(_ text: String) async throws -> String {
         try Task.checkCancellation()
         if engine == .plain { return text }
-        let instruction = try Self.native { ls_instruction(Int32(preset), preset == 7 ? custom : text, $0) }
+        let base = try Self.native { ls_instruction(Int32(preset), preset == 7 ? custom : text, $0) }
+        guard style.utf8.count <= 512, !style.contains("\0") else { throw Failure("风格最多 512 字节") }
+        let instruction = style.isEmpty ? base : try Self.native { ls_style(base, style, $0) }
         let edited: String
         if engine == .device {
             edited = try Self.native { ls_rewrite(ModelKind.editor.file.path, text, instruction, $0) }
@@ -131,7 +163,7 @@ struct Recipe {
     }
 }
 
-private final class Remote: NSObject, URLSessionTaskDelegate {
+final class Remote: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
@@ -154,22 +186,9 @@ private final class Remote: NSObject, URLSessionTaskDelegate {
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "model": config.model, "messages": messages, "stream": false, "temperature": 0
         ])
-        let options = URLSessionConfiguration.ephemeral
-        options.urlCache = nil
-        options.httpCookieStorage = nil
-        options.urlCredentialStorage = nil
-        options.timeoutIntervalForResource = 35
-        let session = URLSession(configuration: options, delegate: Remote(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-        try Task.checkCancellation()
-        let (bytes, response) = try await session.bytes(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+        let (data, http) = try await requestData(request)
+        guard http.statusCode == 200 else {
             throw Failure("自托管服务拒绝请求，请检查地址、凭据和模型")
-        }
-        var data = Data()
-        for try await byte in bytes {
-            guard data.count < 262144 else { throw Failure("服务返回内容过大") }
-            data.append(byte)
         }
         struct Response: Decodable {
             struct Choice: Decodable {
@@ -185,5 +204,26 @@ private final class Remote: NSObject, URLSessionTaskDelegate {
         guard case let value = output.trimmingCharacters(in: .whitespacesAndNewlines),
               !value.contains("\0"), value.utf8.count <= 65536 else { throw Failure("未获得有效的改写结果") }
         return value
+    }
+
+    static func requestData(_ request: URLRequest, limit: Int = 262144) async throws -> (Data, HTTPURLResponse) {
+        let options = URLSessionConfiguration.ephemeral
+        options.requestCachePolicy = .reloadIgnoringLocalCacheData
+        options.httpShouldSetCookies = false
+        options.urlCache = nil
+        options.httpCookieStorage = nil
+        options.urlCredentialStorage = nil
+        options.timeoutIntervalForResource = 35
+        let session = URLSession(configuration: options, delegate: Remote(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        try Task.checkCancellation()
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else { throw Failure("服务响应格式无效") }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw Failure("服务返回内容过大") }
+            data.append(byte)
+        }
+        return (data, http)
     }
 }

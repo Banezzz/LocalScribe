@@ -1,0 +1,48 @@
+name: Sign and notarize LocalScribe for macOS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-release
+  cancel-in-progress: false
+
+jobs:
+  mac:
+    if: github.repository == 'Banezzz/LocalScribe' && github.ref == 'refs/heads/main'
+    environment: apple-release
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require the current main commit
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git ls-remote --exit-code https://github.com/Banezzz/LocalScribe.git refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+      - name: Build from this checkout without signing credentials
+        run: bash apple/build-mac.sh
+      - name: Verify source has not changed
+        run: |
+          git diff --exit-code HEAD --
+          test "$(git ls-remote --exit-code https://github.com/Banezzz/LocalScribe.git refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+      - name: Sign, notarize and validate
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: bash apple/release/sign-mac.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LocalScribe-macOS-signed-${{ github.sha }}
+          path: build/mac/LocalScribe-notarized.zip
+          retention-days: 7
+          if-no-files-found: error

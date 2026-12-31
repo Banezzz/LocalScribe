@@ -8,7 +8,13 @@ final class Microphone: @unchecked Sendable {
     private var samples: [Float]?
     private var peak: Float = 0
     private var epoch = UUID()
-    private let limit = 120 * 16000
+    // At most one unread chunk. If inference falls behind, pause rather than
+    // accumulating an unbounded queue or silently splicing over missing speech.
+    private let limit = 30 * 16000
+    private var total = 0
+    private var paused = false
+    private var needsReset = true
+    private var saturated = false
     var isRunning: Bool { engine?.isRunning == true }
 
     static func permission() async -> Bool {
@@ -48,14 +54,22 @@ final class Microphone: @unchecked Sendable {
             epoch = UUID()
             samples = []
             samples?.reserveCapacity(limit)
+            total = 0
+            paused = false
+            saturated = false
+            needsReset = true
             peak = 0
         }
     }
 
     private func receive(_ buffer: AVAudioPCMBuffer, _ converter: AVAudioConverter, _ mono: AVAudioFormat) {
-        guard let id = guardLock.withLock({ samples == nil ? nil : epoch }) else { return }
-        // Reset the resampler at the first audio frame of each new request.
-        if guardLock.withLock({ samples?.isEmpty == true }) { converter.reset() }
+        let frame: (UUID, Bool)? = guardLock.withLock {
+            guard !paused, samples != nil else { return nil }
+            defer { needsReset = false }
+            return (epoch, needsReset)
+        }
+        guard let (id, reset) = frame else { return }
+        if reset { converter.reset() }
         let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * 16000 / buffer.format.sampleRate)) + 128
         guard let dest = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: capacity) else { return }
         var used = false
@@ -69,18 +83,40 @@ final class Microphone: @unchecked Sendable {
         guard status != .error, let channel = dest.floatChannelData?[0] else { return }
         guardLock.withLock {
             guard epoch == id, let count = samples?.count else { return }
-            for index in 0..<min(Int(dest.frameLength), limit - count) {
+            let size = min(Int(dest.frameLength), limit - count, 1800 * 16000 - total)
+            for index in 0..<size {
                 let value = min(1, max(-1, channel[index]))
                 samples?.append(value)
                 peak = max(peak, abs(value))
             }
+            total += size
+            if count + size == limit { paused = true; saturated = true }
         }
     }
 
-    func meter() -> (Double, Double) {
+    func pause(_ value: Bool) {
+        guardLock.withLock {
+            epoch = UUID()
+            paused = value
+            needsReset = true
+            if !value { saturated = false }
+        }
+    }
+
+    func meter() -> (elapsed: Double, level: Double, buffered: Int, saturated: Bool) {
         guardLock.withLock {
             defer { peak *= 0.3 }
-            return (Double(samples?.count ?? 0) / 16000, min(1, Double(peak) * 5))
+            return (Double(total) / 16000, min(1, Double(peak) * 5), samples?.count ?? 0, saturated)
+        }
+    }
+
+    func drain() -> [Float] {
+        var empty: [Float] = []
+        empty.reserveCapacity(limit)
+        return guardLock.withLock {
+            guard samples != nil else { return [] }
+            swap(&samples!, &empty)
+            return empty
         }
     }
 

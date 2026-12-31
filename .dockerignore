@@ -7,3 +7,4 @@
 !LICENSE
 !licenses/
 !licenses/*.txt
+!server/profile_sync.py

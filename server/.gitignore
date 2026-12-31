@@ -1,3 +1,5 @@
 *.token
 models/
 __pycache__/
+sync-data/
+*.sqlite3*

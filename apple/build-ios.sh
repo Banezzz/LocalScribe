@@ -20,5 +20,16 @@ for name in localscribe whisper llama ggml ggml-base ggml-cpu; do
 done
 blas=$(find "$build" -type f -name libggml-blas.a -print -quit)
 if [[ -n "$blas" ]]; then libs+=("$blas"); fi
+for name in ggml-metal whisper.coreml; do
+    archive=$(find "$build" -type f -name "lib$name.a" -print -quit)
+    if [[ -n "$archive" ]]; then libs+=("$archive"); fi
+done
+slice=ios-arm64
+if [[ "$sdk" == iphonesimulator ]]; then slice=ios-arm64_x86_64-simulator; fi
+for name in sherpa-onnx onnxruntime; do
+    archive=$(find "$build" -path "*/$name.xcframework/$slice/$name.a" -print -quit)
+    test -n "$archive" || { echo "Missing $name for $slice"; exit 1; }
+    libs+=("$archive")
+done
 xcrun libtool -static -o "$build/libLocalScribeKit.a" "${libs[@]}"
 xcodegen generate --spec apple/project.yml

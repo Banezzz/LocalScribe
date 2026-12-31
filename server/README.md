@@ -33,7 +33,7 @@ docker compose -f server/compose.yaml up --build -d
 
 ## 离线命令
 
-沿用上文设置的 LS_GGUF，在构建过镜像的机器上执行，输入须为 16 kHz 单声道 16 位 PCM WAV，最长 120 秒。结果输出到标准输出。去掉最后一项 GGUF 参数可仅转录。
+沿用上文设置的 LS_GGUF，在构建过镜像的机器上执行，输入须为 16 kHz 单声道 16 位 PCM WAV，最长 30 分钟。结果输出到标准输出。去掉最后一项 GGUF 参数可仅转录。
 
 ```bash
 python3 models/download.py tiny
@@ -43,3 +43,17 @@ cmd+=(localscribe-server transcribe - --language zh)
 cmd+=(--asr ggml-tiny.bin --gguf "$LS_GGUF")
 "${cmd[@]}" < sample.wav
 ```
+
+长录音按块读取。如内容超过文字模型的处理上限，请先去掉 GGUF 参数保留完整转录，再分段改写。若在只读容器中使用 SenseVoice 或 Paraformer，需额外提供临时空间。下例使用已经构建好的镜像。
+
+```bash
+python3 models/download.py paraformer-int8
+cmd=(docker run --rm -i --network none --read-only)
+cmd+=(--tmpfs /tmp:size=384m)
+cmd+=(-v "$PWD/server/models:/models:ro")
+cmd+=(localscribe-server transcribe - --language zh)
+cmd+=(--asr paraformer-int8.lsasr)
+"${cmd[@]}" < sample.wav
+```
+
+独立的[加密设置同步服务](../docs/sync.md)不加载模型，也不与文字改写共用凭据或端口。

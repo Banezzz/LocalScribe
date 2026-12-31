@@ -1,0 +1,109 @@
+name: Sign Windows package
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sign-windows
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'Banezzz/LocalScribe' && github.ref == 'refs/heads/main'
+    environment: windows-release
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require the current main checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $head = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha
+          if ($LASTEXITCODE -ne 0 -or $head -ne $env:GITHUB_SHA -or (git rev-parse HEAD) -ne $head) {
+            throw 'The requested commit is not the current main tip.'
+          }
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
+      - run: ./windows/CheckVersions.ps1
+      - run: cmake -S . -B build -A x64 -T ClangCL -DLS_TESTS=ON
+      - run: cmake --build build --target contract --config Release --parallel 3
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - run: dotnet publish windows/LocalScribe.Windows.csproj -c Release -r win-x64 --self-contained true -o build/windows
+      - name: Stage the complete package and isolate first-party binaries
+        run: |
+          Copy-Item build/Release/localscribe.dll build/windows/
+          Copy-Item build/Release/sherpa-onnx-c-api.dll build/windows/
+          Copy-Item build/Release/onnxruntime*.dll build/windows/
+          if (!(Test-Path build/windows/onnxruntime.dll -PathType Leaf)) { throw 'ONNX runtime missing.' }
+          Copy-Item LICENSE build/windows/
+          Copy-Item licenses build/windows/ -Recurse
+          New-Item -ItemType Directory build/sign
+          foreach ($binary in 'LocalScribe.Windows.exe','LocalScribe.Windows.dll','localscribe.dll') {
+            Move-Item "build/windows/$binary" build/sign/
+          }
+      - name: Recheck main before requesting signatures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $head = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha
+          if ($LASTEXITCODE -ne 0 -or $head -ne $env:GITHUB_SHA) { throw 'main changed during build.' }
+      - name: Authenticate the release identity via OIDC
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign LocalScribe executables with Microsoft Artifact Signing
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ secrets.WINDOWS_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.WINDOWS_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.WINDOWS_SIGNING_PROFILE }}
+          files-folder: '${{ github.workspace }}\build\sign'
+          files-folder-filter: exe,dll
+          files-folder-recurse: false
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Verify the publisher, trust chain and timestamps
+        env:
+          EXPECTED_SUBJECT: ${{ secrets.WINDOWS_SIGNING_SUBJECT }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:EXPECTED_SUBJECT)) { throw 'Missing expected publisher.' }
+          $tool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$tool) { throw 'Windows SDK SignTool not found.' }
+          foreach ($binary in 'LocalScribe.Windows.exe','LocalScribe.Windows.dll','localscribe.dll') {
+            $file = "build/sign/$binary"
+            & $tool.FullName verify /pa /all /tw $file
+            if ($LASTEXITCODE -ne 0) { throw "SignTool verification failed for $binary." }
+            $signature = Get-AuthenticodeSignature -FilePath $file
+            if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or
+                $signature.SignerCertificate.Subject -cne $env:EXPECTED_SUBJECT) {
+              throw "Publisher or timestamp check failed for $binary."
+            }
+            Move-Item $file build/windows/
+          }
+          $archive = "LocalScribe-windows-x64-$env:GITHUB_SHA.zip"
+          Compress-Archive -Path build/windows/* -DestinationPath $archive
+          Get-FileHash -Algorithm SHA256 $archive | Format-List
+          $head = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha
+          if ($LASTEXITCODE -ne 0 -or $head -ne $env:GITHUB_SHA) { throw 'main changed during signing.' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Windows-x64-signed-${{ github.sha }}
+          path: LocalScribe-windows-x64-${{ github.sha }}.zip
+          if-no-files-found: error
+          retention-days: 7

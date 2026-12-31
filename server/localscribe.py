@@ -3,6 +3,7 @@
 import argparse
 import array
 import ctypes as c
+from contextlib import nullcontext
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -17,8 +18,7 @@ import threading
 import wave
 
 MAX_BODY = 64 * 1024
-MAX_SAMPLES = 120 * 16_000
-MAX_WAVE = 2 * MAX_SAMPLES + 64 * 1024
+MAX_SAMPLES = 30 * 60 * 16_000
 
 
 def model_path(name, extension):
@@ -43,19 +43,26 @@ def load_token():
     return token.encode("ascii")
 
 
+def blocks(reader):
+    n = reader.getnframes()
+    if (reader.getframerate(), reader.getnchannels(), reader.getsampwidth(),
+            reader.getcomptype()) != (16000, 1, 2, "NONE") or not 1 <= n <= MAX_SAMPLES:
+        raise ValueError
+    while n:
+        length = min(n, 16000 * 20)
+        data = reader.readframes(length)
+        if len(data) != 2 * length:
+            raise ValueError
+        samples = array.array("h", data)
+        if sys.byteorder == "big":
+            samples.byteswap()
+        n -= length
+        yield array.array("f", (sample / 32768.0 for sample in samples)), not n
+
+
 def pcm(wav):
     with wave.open(io.BytesIO(wav), "rb") as reader:
-        n = reader.getnframes()
-        if (reader.getframerate(), reader.getnchannels(), reader.getsampwidth(),
-                reader.getcomptype()) != (16000, 1, 2, "NONE") or not 1 <= n <= MAX_SAMPLES:
-            raise ValueError
-        data = reader.readframes(n)
-    if len(data) != 2 * n:
-        raise ValueError
-    samples = array.array("h", data)
-    if sys.byteorder == "big":
-        samples.byteswap()
-    return array.array("f", (sample / 32768.0 for sample in samples))
+        return array.array("f", (v for chunk, _ in blocks(reader) for v in chunk))
 
 
 def string(value):
@@ -69,8 +76,11 @@ class Engine:
         self.lib = c.CDLL(os.getenv("LS_LIBRARY", "/app/liblocalscribe.so"))
         output = c.POINTER(c.c_char_p)
         self.lib.ls_rewrite.argtypes = [c.c_char_p, c.c_char_p, c.c_char_p, output]
-        self.lib.ls_transcribe.argtypes = [c.c_char_p, c.POINTER(c.c_float), c.c_int,
-                                           c.c_char_p, c.c_int, c.c_char_p, output]
+        self.lib.ls_stream_open.argtypes = [c.c_char_p, c.c_char_p, c.c_int, c.c_char_p,
+                                            c.POINTER(c.c_void_p)]
+        self.lib.ls_stream_feed.argtypes = [c.c_void_p, c.POINTER(c.c_float), c.c_int, c.c_int, output]
+        self.lib.ls_stream_close.argtypes = [c.c_void_p]
+        self.lib.ls_stream_close.restype = None
         self.lib.ls_free.argtypes = [c.c_char_p]
         self.lib.ls_free.restype = None
 
@@ -92,17 +102,25 @@ class Engine:
                             string(text), string(instruction))
 
     def transcribe(self, args):
-        if args.wav == "-":
-            data = sys.stdin.buffer.read(MAX_WAVE + 1)
-        else:
-            with open(args.wav, "rb") as stream:
-                data = stream.read(MAX_WAVE + 1)
-        if len(data) > MAX_WAVE:
+        path = model_path(args.asr, (".bin", ".lsasr"))
+        state = c.c_void_p()
+        if self.lib.ls_stream_open(path, string(args.language), args.mode, b"", c.byref(state)):
             raise ValueError
-        samples = pcm(data)
-        buffer = (c.c_float * len(samples)).from_buffer(samples)
-        text = self._invoke(self.lib.ls_transcribe, model_path(args.asr, ".bin"),
-                            buffer, len(samples), string(args.language), args.mode, b"")
+        try:
+            src = nullcontext(sys.stdin.buffer) if args.wav == "-" else open(args.wav, "rb")
+            with src as f, wave.open(f, "rb") as reader:
+                for samples, last in blocks(reader):
+                    buffer = (c.c_float * len(samples)).from_buffer(samples)
+                    if last:
+                        text = self._invoke(self.lib.ls_stream_feed, state, buffer, len(samples), 1)
+                    else:
+                        value = c.c_char_p()
+                        code = self.lib.ls_stream_feed(state, buffer, len(samples), 0, c.byref(value))
+                        self.lib.ls_free(value)
+                        if code:
+                            raise RuntimeError
+        finally:
+            self.lib.ls_stream_close(state)
         if args.gguf:
             text = self.rewrite(args.gguf, text, args.instruction)
         return text

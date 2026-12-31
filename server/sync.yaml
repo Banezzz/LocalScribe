@@ -1,0 +1,25 @@
+services:
+  sync:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile.sync
+    image: localscribe-sync
+    read_only: true
+    user: "${LS_UID:-10001}:${LS_GID:-10001}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 32
+    ulimits:
+      core: 0
+    environment:
+      LS_SYNC_BIND: 0.0.0.0
+      LS_SYNC_TOKEN_FILE: /run/secrets/sync
+      LS_SYNC_DB: /data/profile.sqlite3
+    volumes:
+      - ${LS_SYNC_DIR:-./sync-data}:/data
+    ports:
+      - "127.0.0.1:8788:8788"
+    secrets: [sync]
+secrets:
+  sync:
+    file: ${LS_SYNC_TOKEN_FILE:-./sync.token}

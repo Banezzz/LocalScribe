@@ -1,0 +1,46 @@
+[
+  {
+    "id": "sensevoice-int8",
+    "name": "SenseVoice · INT8",
+    "tag": 1,
+    "note": "中英粤日韩，本机转录",
+    "filename": "sensevoice-int8.lsasr",
+    "bytes": 239549748,
+    "parts": [
+      {
+        "filename": "tokens.txt",
+        "bytes": 315894,
+        "sha256": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/tokens.txt"
+      },
+      {
+        "filename": "model.int8.onnx",
+        "bytes": 239233841,
+        "sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/model.int8.onnx"
+      }
+    ]
+  },
+  {
+    "id": "paraformer-int8",
+    "name": "Paraformer Small · INT8",
+    "tag": 2,
+    "note": "中文轻量转录",
+    "filename": "paraformer-int8.lsasr",
+    "bytes": 81904040,
+    "parts": [
+      {
+        "filename": "tokens.txt",
+        "bytes": 75352,
+        "sha256": "4b2d964e18b9cf139b473003b6698fb2ed9a2a5ec55b93daa677b28f578897aa",
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-small-2024-03-09/resolve/63ddc3cd0f2810b68289a7b3876e62ef5d53d6df/tokens.txt"
+      },
+      {
+        "filename": "model.int8.onnx",
+        "bytes": 81828675,
+        "sha256": "3ef6c19369b912f7caf3cef8e545c5ccd1a33d9d7ec792a46668dc41c4b229ec",
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-small-2024-03-09/resolve/63ddc3cd0f2810b68289a7b3876e62ef5d53d6df/model.int8.onnx"
+      }
+    ]
+  }
+]

@@ -6,12 +6,12 @@ namespace LocalScribe;
 // Keep these allowlists independent. No endpoint, credentials, instruction,
 // recording, result, external application identity or consent belongs here.
 internal sealed record Preferences(string Language, int Mode, int Preset, string SpeechModel,
-    string EditorModel, bool UseLocalEditor, bool KeepWarm);
-internal sealed record Vocabulary(string Terms, string Rules);
+    string EditorModel, bool UseLocalEditor, bool KeepWarm, bool Gpu = false, string[]? Shortcuts = null, bool CheckReleases = false);
+internal sealed record Vocabulary(string Terms, string Rules, string Style = "");
 
 internal static class LocalSettings
 {
-    private static string Location<T>()
+    private static string DirectoryPath()
     {
         var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (!Path.IsPathFullyQualified(root) || root.StartsWith(@"\\")
@@ -21,7 +21,20 @@ internal static class LocalSettings
         for (var dir = new DirectoryInfo(directory); dir != null; dir = dir.Parent)
             if (dir.Exists && dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException();
         Directory.CreateDirectory(directory);
-        string file = Path.Combine(directory, typeof(T).Name + ".json");
+        return directory;
+    }
+
+    internal static string ModelCache()
+    {
+        string cache = Path.Combine(DirectoryPath(), "Cache");
+        var info = Directory.CreateDirectory(cache);
+        if (info.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException();
+        return cache;
+    }
+
+    private static string Location<T>()
+    {
+        string file = Path.Combine(DirectoryPath(), typeof(T).Name + ".json");
         if (File.Exists(file) && !Native.IsLocal(file, ".json")) throw new IOException();
         return file;
     }

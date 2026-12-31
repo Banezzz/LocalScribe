@@ -22,7 +22,15 @@ struct KeyboardCheck {
         try send(.start, ticket: ticket, preset: 1)
         precondition(events.isEmpty && bridge.readStatus()?.phase == .idle)
         try send(.start, ticket: ticket)
+        host.preview("unfinished sentence")
+        let partial = bridge.readStatus()!
+        let ciphertext = try JSONEncoder().encode(partial)
+        precondition(partial.phase == .listening && ciphertext.range(of: Data("unfinished".utf8)) == nil)
+        let preview = try KeyboardBridge.decrypt(partial.response!, key: key, request: id, ticket: ticket)
+        precondition(preview == .preview("unfinished sentence"))
         try send(.stop, ticket: ticket)
+        host.preview("late preview")
+        precondition(bridge.readStatus()?.response == nil)
         let sentence = "Meeting at 3 PM · 测试"
         host.finish(.insert(sentence))
         let reply = bridge.readStatus()!

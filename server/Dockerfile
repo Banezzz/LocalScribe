@@ -11,7 +11,7 @@ FROM python:3.12-slim-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libstdc++6 libgomp1 && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY --from=build /src/build/liblocalscribe.so .
+COPY --from=build /src/build/liblocalscribe.so /src/build/libsherpa-onnx-c-api.so* /src/build/libonnxruntime.so* ./
 COPY server/localscribe.py LICENSE ./
 COPY licenses/ licenses/
 USER 10001:10001

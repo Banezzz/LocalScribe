@@ -2,6 +2,15 @@ plugins {
     id 'com.android.application' version '8.9.2'
 }
 
+def releaseStore = System.getenv('LS_ANDROID_KEYSTORE')
+def releaseStorePass = System.getenv('LS_ANDROID_STORE_PASSWORD')
+def releaseAlias = System.getenv('LS_ANDROID_ALIAS')
+def releaseKeyPass = System.getenv('LS_ANDROID_KEY_PASSWORD')
+def configured = [releaseStore, releaseStorePass, releaseAlias, releaseKeyPass].count { it }
+if (configured != 0 && configured != 4) {
+    throw new GradleException('Release signing needs all four LS_ANDROID_* values or none.')
+}
+
 android {
     namespace 'org.localscribe'
     compileSdk 35
@@ -16,12 +25,24 @@ android {
         }
     }
 
+    if (configured == 4) {
+        signingConfigs {
+            localRelease {
+                storeFile file(releaseStore)
+                storePassword releaseStorePass
+                keyAlias releaseAlias
+                keyPassword releaseKeyPass
+            }
+        }
+        buildTypes.release.signingConfig = signingConfigs.localRelease
+    }
+
     defaultConfig {
         applicationId 'org.localscribe'
         minSdk 26
         targetSdk 35
-        versionCode 2
-        versionName '0.2.0'
+        versionCode 3
+        versionName '0.3.0'
         ndk { abiFilters 'arm64-v8a' }
         externalNativeBuild {
             cmake {
@@ -49,6 +70,7 @@ android {
 def catalogDir = layout.buildDirectory.dir('generated/modelCatalog')
 def stageCatalog = tasks.register('stageModelCatalog', Sync) {
     from file('../models/catalog.json')
+    from file('../models/professional.txt')
     from file('../LICENSE')
     from('../licenses') { into 'licenses' }
     into catalogDir
