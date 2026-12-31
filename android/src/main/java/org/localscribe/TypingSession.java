@@ -1,0 +1,267 @@
+package org.localscribe;
+
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.KeyEvent;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import java.util.ArrayDeque;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import org.localscribe.KeyboardLexicon.Candidate;
+
+// One controller per input view. The only persisted choice is the Chinese layout.
+// No text is ever requested from the editor, including for correction or deletion.
+final class TypingSession {
+    interface Host {
+        boolean accepts(EditorInfo editor, InputConnection connection);
+        void drawChoices();
+        void drawKeys();
+    }
+
+    private final Host host;
+    private final KeyboardLexicon lexicon;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ArrayDeque<Integer> pendingSelections = new ArrayDeque<>();
+    private final Runnable expire = () -> reset(true);
+    private EditorInfo editor;
+    private InputConnection field;
+    private String raw = "";
+    private int caret, revision;
+    private boolean selected, awaiting, composing;
+    private List<Candidate> choices = Collections.emptyList();
+    boolean english, nine, direct, numeric, phone, address, email, password;
+    int shift;
+
+    TypingSession(Host host, KeyboardLexicon lexicon) {
+        this.host = host;
+        this.lexicon = lexicon;
+    }
+
+    void bind(EditorInfo e, InputConnection connection, boolean t9) {
+        detach();
+        if (e == null) return;
+        editor = e;
+        field = connection;
+        caret = Math.min(e.initialSelStart, e.initialSelEnd);
+        selected = e.initialSelStart != e.initialSelEnd;
+        int kind = e.inputType & InputType.TYPE_MASK_CLASS;
+        int variation = e.inputType & InputType.TYPE_MASK_VARIATION;
+        phone = kind == InputType.TYPE_CLASS_PHONE;
+        numeric = phone || kind == InputType.TYPE_CLASS_NUMBER || kind == InputType.TYPE_CLASS_DATETIME;
+        password = kind == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                || kind == InputType.TYPE_CLASS_TEXT && !DictationKeyboard.allowed(e);
+        email = kind == InputType.TYPE_CLASS_TEXT &&
+                (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                        || variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS);
+        address = email || kind == InputType.TYPE_CLASS_TEXT && variation == InputType.TYPE_TEXT_VARIATION_URI;
+        direct = numeric || password || address || kind != InputType.TYPE_CLASS_TEXT;
+        english = direct;
+        nine = t9;
+        shift = 0;
+    }
+
+    boolean active() {
+        return editor != null && field != null && host.accepts(editor, field);
+    }
+
+    String buffer() { return raw; }
+    List<Candidate> choices() { return choices; }
+    int revision() { return revision; }
+    boolean multiline() { return DictationKeyboard.multiline(editor); }
+
+    void detach() {
+        reset(false);
+        field = null;
+        editor = null;
+        shift = 0;
+    }
+
+    void abort() { reset(true); }
+
+    private void reset(boolean repaint) {
+        // Finish only our own composing span and only on the original connection.
+        if (composing && active()) field.finishComposingText();
+        composing = false;
+        raw = "";
+        pendingSelections.clear();
+        invalidate();
+        if (repaint) host.drawChoices();
+    }
+
+    private void invalidate() {
+        revision++;
+        awaiting = false;
+        main.removeCallbacks(expire);
+        choices = Collections.emptyList();
+        lexicon.cancel();
+    }
+
+    private void query(String input, int mode) {
+        invalidate();
+        host.drawChoices();
+        if (direct || input.isEmpty()) return;
+        int request = revision;
+        awaiting = true;
+        main.postDelayed(expire, 45000);
+        lexicon.lookup(input, mode, found -> {
+            if (request != revision || !active()) return;
+            choices = found;
+            awaiting = false;
+            host.drawChoices();
+        });
+    }
+
+    void selection(int start, int end) {
+        selected = start != end;
+        // Hosts can coalesce several IME-originated cursor changes.
+        if (!selected && pendingSelections.contains(end)) {
+            while (pendingSelections.removeFirst() != end) { /* consume acknowledgments */ }
+            return;
+        }
+        if (!selected && end == caret) return;
+        caret = Math.min(start, end);
+        reset(true);
+    }
+
+    private void expect(int next) {
+        if (next >= 0 && !direct) {
+            if (pendingSelections.size() == 64) pendingSelections.removeFirst();
+            pendingSelections.addLast(next);
+        }
+        caret = next;
+        selected = false;
+    }
+
+    private boolean write(String value, boolean compose) {
+        if (!active()) return false;
+        int next = caret < 0 ? -1 : caret + value.length() - (composing ? raw.length() : 0);
+        boolean ok = compose ? field.setComposingText(value, 1) : field.commitText(value, 1);
+        if (!ok) return false;
+        composing = compose;
+        expect(next);
+        return true;
+    }
+
+    void letter(String key) {
+        if (!active()) return;
+        if (direct) {
+            write(key, false);
+        } else {
+            if (raw.length() == 64 && !keepRaw()) return;
+            String word = raw + key;
+            if (english && !write(word, true)) {
+                reset(true);
+                write(key, false);
+            } else {
+                raw = word;
+                query(raw, english ? 2 : nine ? 1 : 0);
+            }
+        }
+        if (shift == 1) {
+            shift = 0;
+            host.drawKeys();
+        }
+    }
+
+    // Explicit raw choice, or a switch to another typing layout.
+    boolean keepRaw() {
+        if (!active()) return false;
+        if (!english && !raw.isEmpty() && !write(raw, false)) return false;
+        reset(true);
+        return true;
+    }
+
+    String display(Candidate candidate) {
+        String text = candidate.text;
+        if (!english || raw.isEmpty() || text.isEmpty() || !Character.isUpperCase(raw.charAt(0)))
+            return text;
+        if (raw.length() > 1 && raw.equals(raw.toUpperCase(Locale.ROOT)))
+            return text.toUpperCase(Locale.ROOT);
+        return Character.toUpperCase(text.charAt(0)) + text.substring(1);
+    }
+
+    void choose(int request, Candidate candidate) {
+        if (request != revision || !active() || direct) return;
+        int used = candidate.consumed;
+        if (used < 0 || used > raw.length() || (used == 0) != raw.isEmpty()) return;
+        String chosen = display(candidate);
+        if (chosen.isEmpty() || !write(chosen, false)) return;
+        raw = raw.substring(used);
+        while (raw.startsWith("'")) raw = raw.substring(1);
+        if (english) query("", 2);
+        else if (!raw.isEmpty()) query(raw, nine ? 1 : 0);
+        else query(chosen, 3);
+    }
+
+    void backspace() {
+        if (!active()) return;
+        if (!raw.isEmpty()) {
+            String shortened = raw.substring(0, raw.length() - 1);
+            if (composing && !write(shortened, !shortened.isEmpty())) {
+                reset(true);
+                return;
+            }
+            raw = shortened;
+            query(raw, english ? 2 : nine ? 1 : 0);
+            return;
+        }
+        reset(true);
+        if (selected) write("", false);
+        else if (field.deleteSurroundingTextInCodePoints(1, 0)) caret = -1;
+    }
+
+    void literal(String value) {
+        if (!active()) return;
+        if (!english && !raw.isEmpty() && !choices.isEmpty()) {
+            Candidate candidate = choices.get(0);
+            if (" ".equals(value) || candidate.consumed == raw.length()) {
+                choose(revision, candidate);
+                if (" ".equals(value) || !raw.isEmpty()) return;
+            }
+        }
+        if (!english && !raw.isEmpty() && awaiting) return;
+        if (keepRaw()) write(value, false);
+    }
+
+    private void keyEvent(int code) {
+        field.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
+        field.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
+    }
+
+    void move(boolean right) {
+        if (keepRaw()) keyEvent(right ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT);
+    }
+
+    private int action() {
+        if (editor == null || (editor.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0)
+            return EditorInfo.IME_ACTION_NONE;
+        return editor.imeOptions & EditorInfo.IME_MASK_ACTION;
+    }
+
+    String enterLabel() {
+        if (!raw.isEmpty()) return "原文";
+        switch (action()) {
+            case EditorInfo.IME_ACTION_GO: return "前往";
+            case EditorInfo.IME_ACTION_SEARCH: return "搜索";
+            case EditorInfo.IME_ACTION_SEND: return "发送";
+            case EditorInfo.IME_ACTION_NEXT: return "下一项";
+            case EditorInfo.IME_ACTION_DONE: return "完成";
+            case EditorInfo.IME_ACTION_PREVIOUS: return "上一项";
+            default: return multiline() ? "换行" : "回车";
+        }
+    }
+
+    // This is the only editor action path. A tap during preedit only accepts the raw input.
+    void enter() {
+        if (!active()) return;
+        boolean hadText = !raw.isEmpty();
+        if (!keepRaw() || hadText) return;
+        int action = action();
+        if (action > EditorInfo.IME_ACTION_NONE) field.performEditorAction(action);
+        else if (multiline()) write("\n", false);
+        else keyEvent(KeyEvent.KEYCODE_ENTER);
+    }
+}
