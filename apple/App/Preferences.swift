@@ -58,7 +58,16 @@ enum ModelCache {
     #endif
 
     static func configure(_ enabled: Bool) {
-        queue.async { ls_set_warm(enabled ? 1 : 0) }
+        queue.async {
+            let manager = FileManager.default
+            let root = manager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("org.localscribe.speech", isDirectory: true)
+            if (try? manager.createDirectory(at: root, withIntermediateDirectories: true,
+                                             attributes: [.posixPermissions: 0o700])) != nil {
+                _ = ls_cache_directory(root.path)
+            }
+            ls_set_warm(enabled ? 1 : 0)
+        }
     }
 
     static func release() {

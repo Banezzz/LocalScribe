@@ -67,6 +67,7 @@ private final class Presentation: ObservableObject {
     @Published var samples = Array(repeating: 0.04, count: 40)
     @Published var copied = false
     @Published var importing = false
+    @Published var paired = false
 }
 
 struct Workspace: View {
@@ -126,8 +127,8 @@ struct Workspace: View {
         .background(colorScheme == .dark ? Color(red: 0.07, green: 0.10, blue: 0.11) : Color(red: 0.945, green: 0.967, blue: 0.962))
         .tint(teal)
         .fileImporter(isPresented: $ui.importing, allowedContentTypes: [.data]) { result in
-            defer { ui.picker = nil }
-            if let kind = ui.picker, case .success(let url) = result { studio.install(kind, url) }
+            defer { ui.picker = nil; ui.paired = false }
+            if let kind = ui.picker, case .success(let url) = result { studio.install(kind, url, paired: ui.paired) }
         }
         .alert("下载并替换所选模型？", isPresented: Binding(get: { ui.selected != nil }, set: { if !$0 { ui.selected = nil } }),
                presenting: ui.selected) { item in
@@ -198,7 +199,7 @@ struct Workspace: View {
                         .frame(maxWidth: .infinity, minHeight: 46)
                         .background(teal, in: RoundedRectangle(cornerRadius: 13))
                 }.buttonStyle(.plain)
-                Text("可下载轻量模型，或从本机导入 .bin 文件。")
+                Text("可下载轻量模型，或从本机导入 .bin 和 .lsasr 文件。")
                     .font(.callout).foregroundStyle(.secondary)
             } else {
                 Text(studio.speechName + (studio.recipe.engine == .plain ? "" : "  →  " + studio.activeModel))
@@ -328,11 +329,23 @@ struct Workspace: View {
     @ViewBuilder private var models: some View {
         VStack(alignment: .leading, spacing: 15) {
             Text("本机模型").font(.headline)
-            modelRow(.speech, "语音转录 · Whisper", studio.speechName)
+            modelRow(.speech, "语音转录", studio.speechName)
+            #if os(macOS)
+            DisclosureGroup("配对导入 Core ML 编码器") {
+                Text("选择 Whisper 的 .bin 文件，另需同目录对应的「模型名-encoder.mlmodelc」。需构建支持 Core ML。常规导入会移除旧配对。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("选择配对模型…") { ui.paired = true; ui.picker = .speech; ui.importing = true }
+            }
+            #endif
             Divider()
             modelRow(.editor, "文字优化 · GGUF", studio.editorName)
-            Text("可导入自己的模型。语音使用 whisper.cpp 格式的 .bin，改写使用带对话模板的指令模型。")
+            Text("语音模型根据文件内容识别，支持 Whisper .bin 和 SenseVoice / Paraformer .lsasr。改写使用带对话模板的 GGUF。")
                 .font(.caption).foregroundStyle(.secondary)
+            DisclosureGroup("准备 .lsasr 模型") {
+                Text("在电脑上的项目目录执行其中一条命令，再把生成的单文件导入本机。")
+                Text("python3 models/download.py sensevoice-int8\npython3 models/download.py paraformer-int8")
+                    .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+            }.font(.callout)
         }.surface().disabled(studio.busy || studio.session)
         VStack(alignment: .leading, spacing: 10) {
             Text("模型目录").font(.headline)
@@ -361,7 +374,7 @@ struct Workspace: View {
                 Text(name.isEmpty ? "尚未导入" : name).lineLimit(2).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Button("导入文件") { ui.picker = kind; ui.importing = true }.buttonStyle(.bordered)
+            Button("导入文件") { ui.paired = false; ui.picker = kind; ui.importing = true }.buttonStyle(.bordered)
         }
     }
 

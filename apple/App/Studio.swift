@@ -164,16 +164,17 @@ final class Studio: ObservableObject {
         if downloading { pending?.cancel() }
     }
 
-    func install(_ kind: ModelKind, _ url: URL) {
+    func install(_ kind: ModelKind, _ url: URL, paired: Bool = false) {
         guard !busy && !session else { return }
         phase = .installing
         message = ""
         Task {
             do {
-                try await Task.detached(priority: .userInitiated) { try kind.install(from: url) }.value
+                try await Task.detached(priority: .userInitiated) { try kind.install(from: url, paired: paired) }.value
                 if kind == .speech { speechName = url.lastPathComponent }
                 else { editorName = url.lastPathComponent; recipe.engine = .device }
-                message = kind == .speech ? "语音模型已导入" : "已启用本机文本优化"
+                message = paired ? "已导入语音模型和 Core ML 编码器" :
+                    (kind == .speech ? "语音模型已导入" : "已启用本机文本优化")
             } catch { message = (error as? Failure)?.message ?? "模型导入失败，请检查可用空间和文件权限" }
             phase = .idle
         }
@@ -238,7 +239,7 @@ final class Studio: ObservableObject {
     #endif
 
     private func prepare(_ destination: Destination?) {
-        guard !speechName.isEmpty else { message = "请先导入 Whisper 语音模型"; return }
+        guard !speechName.isEmpty else { message = "请先导入语音模型"; return }
         // Resolve once, before permission UI can change the frontmost app.
         var preset: Int?
         #if os(macOS)
