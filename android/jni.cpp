@@ -114,3 +114,36 @@ Java_org_localscribe_Session_style(JNIEnv* env, jclass, jbyteArray prompt, jbyte
     int status = ls_style(bytes(env, prompt).c_str(), bytes(env, preference).c_str(), &result);
     return response(env, status, result);
 }
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_org_localscribe_Connections_seal(JNIEnv* env, jclass, jbyteArray password,
+                                     jbyteArray terms, jbyteArray style) {
+    char* result = nullptr;
+    auto secret = bytes(env, password);
+    int status = ls_seal(secret.c_str(), bytes(env, terms).c_str(), bytes(env, style).c_str(), &result);
+    for (volatile char& c : secret) c = 0;
+    return response(env, status, result);
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_org_localscribe_Connections_unseal(JNIEnv* env, jclass, jbyteArray password, jbyteArray payload) {
+    char* terms = nullptr;
+    char* style = nullptr;
+    auto secret = bytes(env, password);
+    int status = ls_unseal(secret.c_str(), bytes(env, payload).c_str(), &terms, &style);
+    for (volatile char& c : secret) c = 0;
+    if (status != LS_OK) {
+        if (terms) ls_free(terms);
+        if (style) ls_free(style);
+        return nullptr;
+    }
+    jobjectArray output = env->NewObjectArray(2, env->FindClass("[B"), nullptr);
+    if (output) {
+        env->SetObjectArrayElement(output, 0, response(env, status, terms));
+        env->SetObjectArrayElement(output, 1, response(env, status, style));
+    } else {
+        if (terms) ls_free(terms);
+        if (style) ls_free(style);
+    }
+    return output;
+}

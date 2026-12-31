@@ -37,6 +37,7 @@ public final class Studio extends Activity implements Session.Display {
     private Button undoLearn;
     private CheckBox learning;
     private Comparison comparison;
+    private Connections connections;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -226,6 +227,7 @@ public final class Studio extends Activity implements Session.Display {
         keys.button(row, "切换键盘", false, () ->
                 getSystemService(InputMethodManager.class).showInputMethodPicker());
 
+        connections = new Connections(this, page, session);
         state(session.has(ASR) ? "准备就绪" : "先导入语音模型", 0);
         setContentView(window);
     }
@@ -233,6 +235,19 @@ public final class Studio extends Activity implements Session.Display {
     static boolean validPersonal(String dictionary, String style) {
         return dictionary.indexOf(0) < 0 && style.indexOf(0) < 0
                 && dictionary.getBytes(UTF_8).length <= 32768 && style.getBytes(UTF_8).length <= 512;
+    }
+
+    void applyPersonal(String dictionary, String style) {
+        session.prefs.edit().putString("terms", dictionary).putString("style", style).apply();
+        terms.setText(dictionary);
+        preference.setText(style);
+        clearLearned();
+        correctionSource = null;
+    }
+
+    @Override protected void onDestroy() {
+        if (connections != null) connections.close();
+        super.onDestroy();
     }
 
     private void clearLearned() {
