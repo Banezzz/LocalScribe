@@ -148,7 +148,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         emoji.setContentDescription("表情键盘");
         secondary = key(tools, "模式", 1, () -> {
             if (locked()) { discard(); return; }
-            typing.abort();
+            if (!typing.prepareSwitch()) return;
             expanded = !expanded;
             idle();
         });
@@ -256,12 +256,14 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     }
 
     private void back() {
+        if (!typing.prepareSwitch()) return;
         discard();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && switchToPreviousInputMethod()) return;
         picker();
     }
 
     private void picker() {
+        if (!typing.prepareSwitch()) return;
         discard();
         getSystemService(InputMethodManager.class).showInputMethodPicker();
     }
@@ -286,7 +288,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         if (comparison.pending() || (session.busy() && !session.recording())) return;
         if (!session.busy()) {
             if (!currentField()) { discard(); return; }
-            typing.abort();
+            if (!typing.prepareSwitch()) return;
             if (setupIssue() != null) { openStudio(); return; }
             clearTarget();
             expanded = false;
@@ -435,7 +437,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     }
     @Override public void onUpdateSelection(int a, int b, int c, int d, int s, int t) {
         super.onUpdateSelection(a, b, c, d, s, t);
-        if (target == null && typing != null && !locked()) typing.selection(c, d);
+        if (target == null && typing != null && !locked()) typing.selection(c, d, s, t);
         if (target != null && (a != c || b != d)) {
             discard();
             state("光标已移动，本次听写已取消", 0);
