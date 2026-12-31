@@ -1,10 +1,15 @@
 #include "engine.h"
+#include <climits>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <iostream>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <unistd.h>
 
 namespace {
 void require(bool condition, const std::string& message) {
@@ -55,6 +60,28 @@ void fixture() {
     for (int i = 1; i <= 105; ++i) std::cout << "shi\t示" << i << "\t" << i << '\n';
 }
 
+void region(const char* path) {
+    std::ifstream in(path, std::ios::binary);
+    const std::string data{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    FILE* container = std::tmpfile();
+    require(container && !data.empty(), "create asset fixture");
+    const long long offset = sysconf(_SC_PAGESIZE) + 37;
+    const auto length = static_cast<long long>(data.size());
+    require(!std::fseek(container, offset, SEEK_SET) &&
+            std::fwrite(data.data(), 1, data.size(), container) == data.size() &&
+            std::fputc(0, container) == 0 && !std::fflush(container), "write asset fixture");
+    int fd = fileno(container);
+    require(!ls_keys_open_region(-1, offset, length) && !ls_keys_open_region(fd, -1, length) &&
+            !ls_keys_open_region(fd, offset, -1) && !ls_keys_open_region(fd, offset, 0) &&
+            !ls_keys_open_region(fd, LLONG_MAX, length) && !ls_keys_open_region(fd, offset, LLONG_MAX) &&
+            !ls_keys_open_region(fd, offset, length + 2) && !ls_keys_open_region(fd, offset, length - 1) &&
+            !ls_keys_open_region(fd, offset - 1, length), "reject invalid slice");
+    auto* mapped = ls_keys_open_region(fd, offset, length);
+    require(mapped && !std::fclose(container), "caller retains file descriptor");
+    first(mapped, "nihao", 0, "你好");
+    ls_keys_close(mapped);
+}
+
 void test(void* db) {
     for (const char* q : {"nihao", "NI HAO", "nh", "nhao", "nih", "ni'hao"}) first(db, q, 0, "你好");
     for (const char* q : {"zhongguo", "zhongg", "zguo", "zg"}) first(db, q, 0, "中国");
@@ -101,6 +128,7 @@ int main(int argc, char** argv) try {
     if (argc > 3) {
         for (int i = 3; i < argc; ++i) std::cout << argv[i] << "\n" << ls_keys_lookup(db, argv[i], std::stoi(argv[2]), 10) << "\n";
     } else {
+        region(argv[1]);
         test(db);
         std::cout << "Pinyin, keypad, phrase boundaries, English and continuation checks passed\n";
     }
