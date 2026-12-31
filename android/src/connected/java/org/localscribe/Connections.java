@@ -225,7 +225,7 @@ final class Connections {
         if (http != null) new Thread(http::disconnect).start();
     }
 
-    private static final String VERSION = "v0.3.0-preview.1";
+    private static final String VERSION = "v0.4.0-preview.1";
     private static final Pattern TAG = Pattern.compile(
             "v([0-9]{1,6})[.]([0-9]{1,6})[.]([0-9]{1,6})(?:-preview[.]([0-9]{1,6}))?");
 
