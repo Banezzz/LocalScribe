@@ -194,6 +194,18 @@
       <TabItem Header="偏好">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Margin="0,0,8,0">
+            <WrapPanel Margin="0,0,0,10">
+              <CheckBox x:Name="ShowBar" IsChecked="True" Content="显示录音浮窗" />
+              <CheckBox x:Name="Reveal" Content="在浮窗显示文字预览（仅本次运行）" Margin="20,0,0,0" />
+            </WrapPanel>
+            <TextBlock Text="全局快捷键 · 至少一个修饰键，示例 Ctrl+Shift+F8" Margin="0,0,0,6" />
+            <WrapPanel Margin="0,0,0,12">
+              <TextBox x:Name="ToggleKeys" Width="130" MaxLength="32" ToolTip="切换录音" AutomationProperties.Name="切换录音" />
+              <TextBox x:Name="HoldKeys" Width="130" MaxLength="32" ToolTip="按住说话" AutomationProperties.Name="按住说话" Margin="6,0" />
+              <TextBox x:Name="CancelKeys" Width="130" MaxLength="32" ToolTip="取消" AutomationProperties.Name="取消" />
+              <Button Content="应用" Click="ApplyKeys" Margin="8,0" />
+              <Button Content="恢复默认" Click="ResetKeys" />
+            </WrapPanel>
             <CheckBox x:Name="Gpu" Margin="0,0,0,10" Content="尝试 GPU 加速（需支持 GPU 的构建，下一次录音生效）" />
             <CheckBox x:Name="Warm" IsChecked="True" Click="ToggleWarm" Margin="0,0,0,12"
                 Content="保留模型权重，加快下次听写（占用更多内存）" />

@@ -24,7 +24,8 @@ public partial class MainWindow : Window
     private string model = "", writer = "";
     private Target? target;
     private nint handle;
-    private bool toggleKey, holdKey, cancelKey, holding, cancelled, closed;
+    private bool holding, cancelled, closed;
+    private RecordingBar? overlay;
     private WaveInEvent? recorder;
     private Recording? recording;
 
@@ -56,12 +57,7 @@ public partial class MainWindow : Window
         {
             handle = new WindowInteropHelper(this).Handle;
             HwndSource.FromHwnd(handle)?.AddHook(HotKey);
-            const uint modifiers = 0x4006; // Control + Shift, no repeats
-            toggleKey = Target.RegisterHotKey(handle, 1, modifiers, 0x77);
-            holdKey = Target.RegisterHotKey(handle, 2, modifiers, 0x78);
-            cancelKey = Target.RegisterHotKey(handle, 3, modifiers, 0x76);
-            KeysLabel.Text = "全局 Ctrl + Shift  ·  F8 " + (toggleKey ? "按一次开始，再按停止" : "不可用")
-                + "  ·  F9 " + (holdKey ? "按住说话" : "不可用") + "  ·  F7 " + (cancelKey ? "取消" : "不可用");
+            if (!Bind(shortcuts, true)) Bind(Defaults, true);
         };
         Closed += (_, _) =>
         {
@@ -69,9 +65,9 @@ public partial class MainWindow : Window
             activeRequest?.Cancel();
             Bearer.Clear();
             timer.Stop();
-            if (toggleKey) Target.UnregisterHotKey(handle, 1);
-            if (holdKey) Target.UnregisterHotKey(handle, 2);
-            if (cancelKey) Target.UnregisterHotKey(handle, 3);
+            Unregister();
+            overlay?.Close();
+            overlay = null;
             recording?.Cancel();
             recorder?.Dispose();
             try
@@ -81,7 +77,7 @@ public partial class MainWindow : Window
                     ModePicker.SelectedIndex, Preset.SelectedIndex + 1,
                     Native.IsSpeech(model) ? model : "",
                     Native.IsLocal(writer, ".gguf") ? writer : "",
-                    EngineChoice == Editing.Gguf, Warm.IsChecked == true, Gpu.IsChecked == true));
+                    EngineChoice == Editing.Gguf, Warm.IsChecked == true, Gpu.IsChecked == true, shortcuts));
             }
             catch { MessageBox.Show("本次偏好未能保存，请检查本机应用数据目录。", "LocalScribe"); }
         };
@@ -112,6 +108,7 @@ public partial class MainWindow : Window
                 }
                 Warm.IsChecked = prefs.KeepWarm;
                 Gpu.IsChecked = prefs.Gpu;
+                shortcuts = prefs.Shortcuts ?? Defaults;
             }
         }
         catch { Message.Text = "无法读取偏好，已使用默认选择。"; }
@@ -196,6 +193,8 @@ public partial class MainWindow : Window
         if (next != Stage.Listening) Meter.Value = 0;
         if (next == Stage.Ready)
         {
+            overlay?.Close();
+            overlay = null;
             timer.Stop();
             LiveText.Clear();
             LiveText.Visibility = Visibility.Collapsed;
@@ -349,6 +348,11 @@ public partial class MainWindow : Window
             Tabs.Visibility = Visibility.Collapsed;
             LiveText.Visibility = Visibility.Visible;
             timer.Start();
+            if (ShowBar.IsChecked == true)
+            {
+                overlay = new RecordingBar(Stop, Discard);
+                overlay.Show();
+            }
         }
         catch
         {
@@ -363,7 +367,11 @@ public partial class MainWindow : Window
     private void Tick(object? sender, EventArgs e)
     {
         if (target != null && !target.StillActive()) target = null;
-        if (stage != Stage.Listening || recording == null) return;
+        if (stage != Stage.Listening || recording == null)
+        {
+            overlay?.Refresh(Clock.Text, 0, StateLabel.Text, false);
+            return;
+        }
         Meter.Value = Math.Min(1, recording.Level * 3);
         var preview = recording.Preview;
         if (preview != LiveText.Text)
@@ -372,7 +380,9 @@ public partial class MainWindow : Window
             LiveText.ScrollToEnd();
         }
         Clock.Text = time.Elapsed.ToString(@"mm\:ss");
-        if (recording.ShouldStop || time.Elapsed.TotalMinutes >= 30 || (holding && Target.GetAsyncKeyState(0x78) >= 0)) Stop();
+        overlay?.Refresh(Clock.Text, Meter.Value,
+            Reveal.IsChecked == true && preview.Length > 0 ? preview : "录音中  ·  " + Badge.Text, true);
+        if (recording.ShouldStop || time.Elapsed.TotalMinutes >= 30 || (holding && Target.GetAsyncKeyState(holdVirtualKey) >= 0)) Stop();
     }
 
     private void Stop()
