@@ -249,6 +249,12 @@
               <Button Content="应用" Click="ApplyKeys" Margin="8,0" />
               <Button Content="恢复默认" Click="ResetKeys" />
             </WrapPanel>
+            <CheckBox x:Name="AutoCheck" Content="启动时访问 GitHub 检查新版本（含预览版，仅提示）" Click="AutoChanged" />
+            <WrapPanel Margin="0,6,0,12">
+              <Button Content="检查更新" Click="CheckUpdates" />
+              <Button Content="打开 GitHub 发布页" Click="ReleaseNotes" Margin="8,0" />
+              <TextBlock x:Name="UpdateLabel" Text="当前版本 0.3.0" VerticalAlignment="Center" />
+            </WrapPanel>
             <CheckBox x:Name="Gpu" Margin="0,0,0,10" Content="尝试 GPU 加速（需支持 GPU 的构建，下一次录音生效）" />
             <CheckBox x:Name="Warm" IsChecked="True" Click="ToggleWarm" Margin="0,0,0,12"
                 Content="保留模型权重，加快下次听写（占用更多内存）" />

@@ -44,6 +44,10 @@ public partial class MainWindow : Window
             Message.Text = "模型清单无法读取，请直接选择本地模型。";
         }
         LoadSettings();
+        Loaded += (sender, e) =>
+        {
+            if (AutoCheck.IsChecked == true) CheckUpdates(sender, e);
+        };
         Editor.LostKeyboardFocus += (_, _) => LearnCorrection();
         timer.Tick += Tick;
         Engine.SelectionChanged += (_, _) => UpdateEngine();
@@ -66,6 +70,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             closed = cancelled = true;
+            releaseCheck?.Cancel();
             activeRequest?.Cancel();
             Bearer.Clear();
             ClearSync();
@@ -82,7 +87,7 @@ public partial class MainWindow : Window
                     ModePicker.SelectedIndex, Preset.SelectedIndex + 1,
                     Native.IsSpeech(model) ? model : "",
                     Native.IsLocal(writer, ".gguf") ? writer : "",
-                    EngineChoice == Editing.Gguf, Warm.IsChecked == true, Gpu.IsChecked == true, shortcuts));
+                    EngineChoice == Editing.Gguf, Warm.IsChecked == true, Gpu.IsChecked == true, shortcuts, AutoCheck.IsChecked == true));
             }
             catch { MessageBox.Show("本次偏好未能保存，请检查本机应用数据目录。", "LocalScribe"); }
         };
@@ -114,6 +119,7 @@ public partial class MainWindow : Window
                 Warm.IsChecked = prefs.KeepWarm;
                 Gpu.IsChecked = prefs.Gpu;
                 shortcuts = prefs.Shortcuts ?? Defaults;
+                AutoCheck.IsChecked = prefs.CheckReleases;
             }
         }
         catch { Message.Text = "无法读取偏好，已使用默认选择。"; }
