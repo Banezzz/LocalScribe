@@ -1,0 +1,110 @@
+#include "detail.h"
+#include "whisper.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <filesystem>
+#include <stdexcept>
+#include <thread>
+
+namespace ls {
+std::mutex &engineLock() {
+    static std::mutex guard;
+    return guard;
+}
+static std::unique_ptr<whisper_context, decltype(&whisper_free)> model(nullptr, whisper_free);
+static std::string current;
+static std::filesystem::file_time_type modified;
+void dropSpeech() {
+    model.reset();
+    current.clear();
+}
+
+int output(const std::string &value, char **result) {
+    if (value.empty()) return LS_SILENT;
+    *result = static_cast<char *>(std::malloc(value.size() + 1));
+    if (!*result) return LS_INFERENCE;
+    std::memcpy(*result, value.c_str(), value.size() + 1);
+    return LS_OK;
+}
+
+static int load(const char *file) {
+    if (!file || !*file) return LS_INVALID;
+    std::error_code error;
+    auto stamp = std::filesystem::last_write_time(std::filesystem::u8path(file), error);
+    if (error) return LS_MODEL;
+    if (model && current == file && stamp == modified) return LS_OK;
+    dropSpeech();
+    whisper_log_set([](ggml_log_level, const char *, void *) {}, nullptr);
+    auto options = whisper_context_default_params();
+    options.use_gpu = false;
+    model.reset(whisper_init_from_file_with_params_no_state(file, options));
+    if (!model) return LS_MODEL;
+    current = file;
+    modified = stamp;
+    return LS_OK;
+}
+}
+
+extern "C" int ls_prepare(const char *file) try {
+    std::lock_guard<std::mutex> guard(ls::engineLock());
+    return ls::load(file);
+} catch (...) { return LS_MODEL; }
+
+extern "C" void ls_free(char *result) { std::free(result); }
+
+extern "C" void ls_unload() {
+    std::lock_guard<std::mutex> guard(ls::engineLock());
+    ls::dropSpeech();
+}
+
+extern "C" int ls_transcribe(const char *file, const float *audio, int n,
+                              const char *language, int mode, const char *dictionary, char **result) try {
+    if (!result) return LS_INVALID;
+    *result = nullptr;
+    if (!audio || !language || !*language || n <= 0 || n > 16000 * 120 ||
+        mode < LS_VERBATIM || mode > LS_ENGLISH) return LS_INVALID;
+
+    // Reject digital silence and invalid buffers before doing any model work.
+    double energy = 0;
+    for (int i = 0; i < n; ++i) {
+        if (!std::isfinite(audio[i]) || std::abs(audio[i]) > 1.01f) return LS_INVALID;
+        energy += audio[i]*audio[i];
+    }
+    if (n < 3200 || energy/n < 1e-8) return LS_SILENT;
+    ls::Dictionary words(dictionary ? dictionary : "");
+    std::lock_guard<std::mutex> guard(ls::engineLock());
+    if (int status = ls::load(file)) return status;
+
+    auto *model = ls::model.get();
+    const bool automatic = std::strcmp(language, "auto") == 0;
+    if (!automatic && whisper_lang_id(language) < 0) return LS_LANGUAGE;
+    if (!whisper_is_multilingual(model)) {
+        if (mode == LS_ENGLISH || (!automatic && std::strcmp(language,"en") != 0)) return LS_LANGUAGE;
+        language = "en";
+    }
+
+    // Only weights survive a call. Never carry audio, decoder state or prompts to the next request.
+    std::unique_ptr<whisper_state, decltype(&whisper_free_state)> state(whisper_init_state(model), whisper_free_state);
+    if (!state) return LS_INFERENCE;
+    auto params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
+    params.language = language;
+    params.n_threads = static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 4u));
+    params.translate = (mode == LS_ENGLISH);
+    params.no_context = true;
+    params.no_timestamps = true;
+    params.print_progress = params.print_special = params.print_realtime = params.print_timestamps = false;
+    params.temperature_inc = 0;
+    params.greedy.best_of = 1;
+    params.suppress_nst = true;
+    if (mode != LS_VERBATIM && !words.prompt.empty()) params.initial_prompt = words.prompt.c_str();
+    if (whisper_full_with_state(model, state.get(), params, audio, n)) return LS_INFERENCE;
+    std::string raw;
+    for (int i = 0; i < whisper_full_n_segments_from_state(state.get()); ++i) {
+        if (auto *segment = whisper_full_get_segment_text_from_state(state.get(),i)) raw += segment;
+    }
+    return ls::output(ls::edit(raw, mode, words), result);
+} catch (const std::invalid_argument &) { return LS_INVALID; }
+  catch (...) { return LS_INFERENCE; }
