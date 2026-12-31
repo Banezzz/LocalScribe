@@ -37,13 +37,15 @@ public partial class MainWindow : Window
         {
             var entries = ModelCatalog.Read();
             CatalogPicker.ItemsSource = entries;
-            CatalogPicker.SelectedItem = entries.FirstOrDefault(x => x.Id == "small-q5_1") ?? entries.First();
+            starter = entries.FirstOrDefault(x => x.Id == "base-q5_1" && x.Kind == "speech");
+            CatalogPicker.SelectedItem = starter ?? entries.First();
         }
         catch
         {
             InstallButton.IsEnabled = false;
             Message.Text = "模型清单无法读取，请直接选择本地模型。";
         }
+        StarterButton.IsEnabled = starter != null;
         LoadSettings();
         SpeechPicker.SelectionChanged += (_, _) => RefreshSpeech();
         LanguagePicker.SelectionChanged += (_, _) => RefreshSpeech();
@@ -281,6 +283,7 @@ public partial class MainWindow : Window
                 Engine.SelectedIndex = (int)Editing.Gguf;
             }
             SetStage(Stage.Ready, "已校验并启用", entry.Label);
+            if (entry.Kind == "speech") ReadyToDictate();
         }
         catch (OperationCanceledException)
         {
@@ -340,7 +343,21 @@ public partial class MainWindow : Window
         if (stage != Stage.Ready) return;
         SpeechInput input;
         try { input = SelectedInput(); }
-        catch (InvalidDataException ex) { Message.Text = ex.Message; return; }
+        catch (InvalidDataException ex)
+        {
+            RefreshSpeech();
+            Message.Text = ex.Message;
+            if (!global)
+            {
+                if (Welcome.IsVisible && StarterButton.IsEnabled && Profile == SpeechProfile.Classic)
+                    StarterButton.Focus();
+                else if (speech.Preview.Length != 0 && Profile != SpeechProfile.Classic &&
+                    (LanguagePicker.SelectedIndex > 2 || ModePicker.SelectedIndex == 3))
+                    (LanguagePicker.SelectedIndex > 2 ? LanguagePicker : ModePicker).Focus();
+                else ModelsTab.IsSelected = true;
+            }
+            return;
+        }
         LearnCorrection();
         effectivePreset = Preset.SelectedIndex + 1;
         bool route = global && RulesEnabled.IsChecked == true && EngineChoice != Editing.None;

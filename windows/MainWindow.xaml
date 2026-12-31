@@ -104,7 +104,21 @@
         AutomationProperties.Name="本机实时预览" />
     <TabControl x:Name="Tabs" BorderBrush="#CDDAD9" Padding="12">
       <TabItem Header="听写">
-        <DockPanel>
+        <Grid>
+        <ScrollViewer x:Name="Welcome" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="10,8">
+            <TextBlock Text="先选一个本机语音模型" FontSize="20" FontWeight="SemiBold" />
+            <TextBlock Text="低配置电脑推荐 Whisper Base Q5。约 60 MB，支持中英文，下载后即可离线听写。" TextWrapping="Wrap" Margin="0,6,0,12" />
+            <WrapPanel>
+              <Button Content="下载并启用 Base Q5" x:Name="StarterButton" Click="InstallStarter" Background="{StaticResource Teal}" Foreground="White" />
+              <Button Content="导入已有文件" Click="ImportSpeech" Margin="8,0" />
+              <Button Content="查看硬件建议 ↗" Click="OpenHardware" />
+            </WrapPanel>
+            <TextBlock Text="点击下载会连接 Hugging Face。已有模型可直接导入 .bin 或 .lsasr 文件。" TextWrapping="Wrap"
+                Foreground="{StaticResource Muted}" Margin="0,12,0,0" />
+          </StackPanel>
+        </ScrollViewer>
+        <DockPanel x:Name="DraftPane">
           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" x:Name="SpeechOptions" Visibility="Collapsed">
             <Button x:Name="UseFinal" Content="选校对稿" Click="SelectSpeech" DockPanel.Dock="Right" Padding="10,4" Margin="6,0,0,0" />
             <Button x:Name="UseInitial" Content="选原稿" Click="SelectSpeech" DockPanel.Dock="Right" Padding="10,4" />
@@ -138,23 +152,16 @@
             </DockPanel>
           </Grid>
         </DockPanel>
+        </Grid>
       </TabItem>
-      <TabItem Header="模型中心">
+      <TabItem Header="模型中心" x:Name="ModelsTab">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Margin="0,0,8,0">
-            <TextBlock Text="本机听写模型" FontWeight="SemiBold" Margin="0,0,0,6" />
-            <TextBlock x:Name="SlotsLabel" TextWrapping="Wrap" Margin="0,0,0,8" />
-            <TextBlock TextWrapping="Wrap" Margin="0,0,0,6"
-                Text="极速只用 X-ASR。均衡、精准在停止后分别用 Qwen3-ASR 0.6B、1.7B 校对。两档权重约 1 GB、2.4 GB，运行需要额外内存。X-ASR 支持自动识别、中英文，不支持直接译英。" />
-            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,4"
-                Text="在项目根目录运行下列命令，导入生成的 .lsasr 文件（可多选）。X-ASR 默认示例为 160 ms，改用 480 ms 时只替换 X 模型。文字编辑模型单独配置。" />
-            <TextBox IsReadOnly="True" Margin="0,0,0,10" FontFamily="Consolas"
-                Text="python3 models/download.py x-asr-160 qwen3-asr-0.6b qwen3-asr-1.7b&#10;python3 models/download.py x-asr-480" />
-            <TextBlock Text="经典听写与 GGUF 文字编辑" FontWeight="SemiBold" Margin="0,0,0,6" />
-            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,4"
-                Text="SenseVoice 和 Paraformer 可用以下命令下载打包，在「导入语音模型」中打开 .lsasr，按文件内容识别。" />
-            <TextBox IsReadOnly="True" Margin="0,0,0,10" FontFamily="Consolas"
-                Text="python3 models/download.py sensevoice-int8&#10;python3 models/download.py paraformer-int8" />
+            <DockPanel Margin="0,0,0,6">
+              <Button Content="查看硬件建议 ↗" DockPanel.Dock="Right" Click="OpenHardware" Padding="10,5" />
+              <TextBlock Text="本机听写模型" VerticalAlignment="Center" FontWeight="SemiBold" />
+            </DockPanel>
+            <TextBlock Text="低配置电脑可先试 Whisper Base Q5（约 60 MB）。" TextWrapping="Wrap" Margin="0,0,0,8" />
             <ComboBox x:Name="CatalogPicker" DisplayMemberPath="Label" MaxDropDownHeight="320"
                 AutomationProperties.Name="可用模型" Margin="0,0,0,10" />
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,10"
@@ -163,6 +170,19 @@
                 Click="InstallModel" Background="{StaticResource Teal}" Foreground="White" />
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,10,0,0"
                 Text="保存到 %LOCALAPPDATA%&#92;LocalScribe&#92;Models。重启后可在此离线重新启用，也可以直接从磁盘选择模型。" />
+            <Separator Margin="0,12" />
+            <TextBlock x:Name="SlotsLabel" TextWrapping="Wrap" Margin="0,0,0,8" />
+            <TextBlock TextWrapping="Wrap" Margin="0,0,0,6"
+                Text="建议可用内存：极速 0.8 GB，均衡 3 GB，精准 4.5 GB。极速只用 X-ASR，均衡和精准分别用 Qwen3-ASR 0.6B 和 1.7B 校对。三档均支持自动识别、中英文，不支持直接译英。" />
+            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,4"
+                Text="在项目根目录运行下列命令，导入生成的 .lsasr 文件（可多选）。X-ASR 默认示例为 160 ms，改用 480 ms 时只替换 X 模型。文字编辑模型单独配置。" />
+            <TextBox IsReadOnly="True" Margin="0,0,0,10" FontFamily="Consolas"
+                Text="python3 models/download.py x-asr-160 qwen3-asr-0.6b qwen3-asr-1.7b&#10;python3 models/download.py x-asr-480" />
+            <TextBlock Text="其他经典听写模型" FontWeight="SemiBold" Margin="0,0,0,6" />
+            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,4"
+                Text="SenseVoice 和 Paraformer 可用以下命令下载打包，在「导入语音模型」中打开 .lsasr，按文件内容识别。" />
+            <TextBox IsReadOnly="True" Margin="0,0,0,10" FontFamily="Consolas"
+                Text="python3 models/download.py sensevoice-int8&#10;python3 models/download.py paraformer-int8" />
           </StackPanel>
         </ScrollViewer>
       </TabItem>
