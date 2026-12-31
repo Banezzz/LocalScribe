@@ -3,7 +3,7 @@
     <uses-feature android:name="android.hardware.microphone" android:required="true"/>
     <application android:allowBackup="false" android:usesCleartextTraffic="false"
         android:label="LocalScribe" android:icon="@drawable/icon"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@style/LocalScribeTheme">
         <activity android:name=".Studio" android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
