@@ -14,7 +14,9 @@
 
 namespace {
 constexpr int kSampleRate = 16000;
-constexpr int kSplitLimit = 4 * kSampleRate;
+constexpr int kWindowLimit = 4 * kSampleRate;
+constexpr int kScoreColumns = 7;
+enum class Task { Separate, Segment };
 
 bool readPath(JNIEnv* env, jbyteArray bytes, std::string& path) {
     if (!bytes) return false;
@@ -96,7 +98,7 @@ struct OrtOwner {
 
 void ORT_API_CALL quiet(void*, OrtLoggingLevel, const char*, const char*, const char*, const char*) {}
 
-class Separator {
+class AudioModel {
     const OrtApi& api;
     OrtOwner<OrtEnv> runtime;
     OrtOwner<OrtMemoryInfo> memory;
@@ -109,25 +111,29 @@ class Separator {
     }
 
     // Reject mismatched tensor types or shapes before interpreting a data pointer.
-    bool channel(OrtValue* value, int length, const float*& samples, int& count) const {
+    bool output(OrtValue* value, int length, Task task, const float*& samples, int& count) const {
         OrtOwner<OrtTensorTypeAndShapeInfo> info(api.ReleaseTensorTypeAndShapeInfo);
         ONNXTensorElementDataType type{};
         size_t rank = 0;
-        int64_t dims[2]{};
+        const bool scores = task == Task::Segment;
+        int64_t dims[3]{};
         void* data = nullptr;
         if (!value || !ok(api.GetTensorTypeAndShape(value, &info.value)) || !info.value ||
             !ok(api.GetTensorElementType(info.value, &type)) || type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
-            !ok(api.GetDimensionsCount(info.value, &rank)) || rank != 2 ||
-            !ok(api.GetDimensions(info.value, dims, 2)) || dims[0] != 1 || dims[1] <= 0 || dims[1] > length ||
+            !ok(api.GetDimensionsCount(info.value, &rank)) || rank != (scores ? 3u : 2u) ||
+            !ok(api.GetDimensions(info.value, dims, rank)) || dims[0] != 1 || dims[1] <= 0 || dims[1] > length ||
+            (scores && dims[2] != kScoreColumns) ||
             !ok(api.GetTensorMutableData(value, &data)) || !data) return false;
         samples = static_cast<const float*>(data);
-        count = static_cast<int>(dims[1]);
+        // A frame cannot be shorter than one sample. The four-second input
+        // bound also guarantees this flattened count fits in a Java array.
+        count = static_cast<int>(dims[1]) * (scores ? kScoreColumns : 1);
         for (int i = 0; i < count; ++i) if (!std::isfinite(samples[i])) return false;
         return true;
     }
 
 public:
-    explicit Separator(const OrtApi& library)
+    explicit AudioModel(const OrtApi& library)
         : api(library), runtime(api.ReleaseEnv), memory(api.ReleaseMemoryInfo), session(api.ReleaseSession) {}
 
     bool load(const std::string& path) {
@@ -146,52 +152,67 @@ public:
             && ok(api.CreateSession(runtime.value, path.c_str(), options.value, &session.value));
     }
 
-    jfloatArray split(JNIEnv* env, std::vector<float>& audio) {
+    jfloatArray run(JNIEnv* env, std::vector<float>& audio, Task task) {
+        const bool scores = task == Task::Segment;
         const int length = static_cast<int>(audio.size());
-        const int64_t shape[] = {1, length};
+        // pyannote takes [batch, channel, time]; MossFormer takes [batch, time].
+        const int64_t shape[] = {1, 1, length};
         OrtOwner<OrtValue> input(api.ReleaseValue);
         if (!ok(api.CreateTensorWithDataAsOrtValue(memory.value, audio.data(), audio.size() * sizeof(float),
-                shape, 2, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &input.value))) return nullptr;
+                scores ? shape : shape + 1, scores ? 3 : 2,
+                ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &input.value))) return nullptr;
 
-        const char* names[] = {"inputs"};
+        const char* names[] = {scores ? "x" : "inputs"};
         const OrtValue* inputs[] = {input.value};
-        const char* outputs[] = {"spk0", "spk1"};
+        const char* outputs[] = {scores ? "y" : "spk0", "spk1"};
         OrtValue* values[2]{};
-        const bool ran = ok(api.Run(session.value, nullptr, names, inputs, 1, outputs, 2, values));
+        const bool ran = ok(api.Run(session.value, nullptr, names, inputs, 1, outputs, scores ? 1 : 2, values));
         std::unique_ptr<OrtValue, decltype(api.ReleaseValue)> first(values[0], api.ReleaseValue);
         std::unique_ptr<OrtValue, decltype(api.ReleaseValue)> second(values[1], api.ReleaseValue);
         const float *left = nullptr, *right = nullptr;
         int n0 = 0, n1 = 0;
-        if (!ran || !channel(first.get(), length, left, n0) || !channel(second.get(), length, right, n1))
+        if (!ran || !output(first.get(), length, task, left, n0) ||
+            (!scores && !output(second.get(), length, task, right, n1)))
             return nullptr;
 
-        // JNI arrays start at zero. Keep a fixed stride even when the decoder
-        // drops a few tail samples on a non-aligned input.
-        jfloatArray result = env->NewFloatArray(2 * length);
+        // Scores are raw frame-major rows. Only the two waveforms use a fixed
+        // stride and JNI's zero-filled tail when a decoder drops a few samples.
+        jfloatArray result = env->NewFloatArray(scores ? n0 : 2 * length);
         if (!result) return nullptr;
         env->SetFloatArrayRegion(result, 0, n0, left);
         if (env->ExceptionCheck()) return nullptr;
-        env->SetFloatArrayRegion(result, length, n1, right);
+        if (!scores) env->SetFloatArrayRegion(result, length, n1, right);
         return env->ExceptionCheck() ? nullptr : result;
+    }
+};
+
+struct LazyModel {
+    const Task task;
+    std::string path;
+    std::unique_ptr<AudioModel> model;
+
+    explicit LazyModel(Task task) : task(task) {}
+
+    jfloatArray infer(JNIEnv* env, jfloatArray samples) {
+        Scratch pcm;
+        if (path.empty() || !pcm.read(env, samples, kWindowLimit)) return nullptr;
+        if (!model) {
+            if (!regularFile(path)) return nullptr;
+            const OrtApiBase* base = OrtGetApiBase();
+            const OrtApi* api = base ? base->GetApi(ORT_API_VERSION) : nullptr;
+            if (!api) return nullptr;
+            auto loaded = std::make_unique<AudioModel>(*api);
+            if (!loaded->load(path)) return nullptr;
+            model = std::move(loaded);
+        }
+        return model->run(env, pcm.values, task);
     }
 };
 
 struct Voice {
     Speaker speaker{nullptr, SherpaOnnxDestroySpeakerEmbeddingExtractor};
-    std::string path;
-    std::unique_ptr<Separator> separator;
-
-    bool loadSeparator() {
-        if (separator) return true;
-        if (!regularFile(path)) return false;
-        const OrtApiBase* base = OrtGetApiBase();
-        const OrtApi* api = base ? base->GetApi(ORT_API_VERSION) : nullptr;
-        if (!api) return false;
-        auto model = std::make_unique<Separator>(*api);
-        if (!model->load(path)) return false;
-        separator = std::move(model);
-        return true;
-    }
+    LazyModel separator{Task::Separate};
+    LazyModel segmenter{Task::Segment};
 };
 
 // Java serializes each engine. Opaque IDs avoid returning process addresses
@@ -208,11 +229,13 @@ std::shared_ptr<Voice> findVoice(jlong handle) {
 }  // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_org_localscribe_VoiceEngine_open(JNIEnv* env, jclass, jbyteArray speakerPath, jbyteArray separatorPath) try {
+Java_org_localscribe_VoiceEngine_open(JNIEnv* env, jclass, jbyteArray speakerPath,
+                                    jbyteArray separatorPath, jbyteArray segmentPath) try {
     auto voice = std::make_shared<Voice>();
     std::string speaker;
     if (!readPath(env, speakerPath, speaker) || !regularFile(speaker) ||
-        !readPath(env, separatorPath, voice->path)) return 0;
+        !readPath(env, separatorPath, voice->separator.path) ||
+        !readPath(env, segmentPath, voice->segmenter.path)) return 0;
     SherpaOnnxSpeakerEmbeddingExtractorConfig config{};
     config.model = speaker.c_str();
     config.num_threads = 2;
@@ -238,10 +261,13 @@ Java_org_localscribe_VoiceEngine_embed(JNIEnv* env, jclass, jlong handle, jfloat
 extern "C" JNIEXPORT jfloatArray JNICALL
 Java_org_localscribe_VoiceEngine_split(JNIEnv* env, jclass, jlong handle, jfloatArray samples) try {
     auto voice = findVoice(handle);
-    Scratch pcm;
-    if (!voice || voice->path.empty() || !pcm.read(env, samples, kSplitLimit) || !voice->loadSeparator())
-        return nullptr;
-    return voice->separator->split(env, pcm.values);
+    return voice ? voice->separator.infer(env, samples) : nullptr;
+} catch (...) { return nullptr; }
+
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_org_localscribe_VoiceEngine_segments(JNIEnv* env, jclass, jlong handle, jfloatArray samples) try {
+    auto voice = findVoice(handle);
+    return voice ? voice->segmenter.infer(env, samples) : nullptr;
 } catch (...) { return nullptr; }
 
 extern "C" JNIEXPORT void JNICALL
