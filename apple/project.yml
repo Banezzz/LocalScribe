@@ -5,8 +5,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.2.0"
-    CURRENT_PROJECT_VERSION: 2
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: 3
     LS_BUNDLE: org.localscribe.mobile
     LS_GROUP: group.$(LS_BUNDLE)
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -21,6 +21,9 @@ targets:
       - App
       - Host
       - Shared
+      - path: build/Release.xcassets
+        optional: true
+        buildPhase: resources
       - path: ../models/catalog.json
         buildPhase: resources
       - path: ../licenses
@@ -31,13 +34,15 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(LS_BUNDLE)
+        ASSETCATALOG_COMPILER_APPICON_NAME: $(LS_APP_ICON)
         SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/AppBridge.h
         LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/build/$(PLATFORM_NAME)"
-        OTHER_LDFLAGS: "$(inherited) -lLocalScribeKit -lc++ -framework Accelerate"
+        OTHER_LDFLAGS: "$(inherited) -lLocalScribeKit -lc++ -ObjC -framework Accelerate -framework Metal -framework MetalKit -framework CoreML -framework Security -framework CoreVideo -framework CoreGraphics -framework Foundation"
     info:
       path: build/Info.plist
       properties:
         CFBundleDisplayName: LocalScribe
+        LSReleaseVersion: "0.3.0-preview.1"
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LocalScribeGroup: $(LS_GROUP)
@@ -63,6 +68,7 @@ targets:
       path: build/Keyboard.plist
       properties:
         CFBundleDisplayName: LocalScribe
+        LSReleaseVersion: "0.3.0-preview.1"
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LocalScribeGroup: $(LS_GROUP)

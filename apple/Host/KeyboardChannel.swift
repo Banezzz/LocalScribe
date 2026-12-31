@@ -49,11 +49,18 @@ final class KeyboardChannel {
         reset()
     }
 
+    func preview(_ text: String) {
+        guard phase == .listening, let current, liveCommand()?.action == .start else { return }
+        response = try? KeyboardBridge.seal(.preview(String(text.suffix(28))), for: current)
+        publish()
+    }
+
     // The owner discards results from any job that received onCancel.
     func finish(_ delivery: KeyboardBridge.Delivery?) {
         guard phase == .listening || phase == .processing, let current else { return }
         guard liveCommand() != nil else { reset(); return }
         responseLifetime = 2
+        response = nil
         if let delivery {
             if case .review = delivery { responseLifetime = 30 }
             response = try? KeyboardBridge.seal(delivery, for: current)
@@ -101,6 +108,7 @@ final class KeyboardChannel {
             guard let command = liveCommand() else { reset(); return }
             if phase == .listening && command.action == .stop {
                 phase = .processing
+                response = nil
                 publish()
                 if phase == .processing { onStop() }
             }

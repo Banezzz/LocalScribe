@@ -9,6 +9,7 @@ struct KeyboardBridge {
     enum Phase: String, Codable { case idle, listening, processing, finished, failed }
 
     enum Delivery: Codable, Equatable {
+        case preview(String)
         case insert(String)
         case review(source: String, candidate: String?, reason: String)
     }

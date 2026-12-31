@@ -279,6 +279,9 @@ final class KeyboardViewController: UIInputViewController {
         if status.phase == .finished && compare.isHidden {
             guard let reply = delivery(active) else { endJob("结果已失效，请重新听写"); return }
             switch reply {
+            case .preview:
+                endJob("预览已失效")
+                return
             case .insert(let text):
                 insert(text, into: active)
                 return
@@ -339,7 +342,13 @@ final class KeyboardViewController: UIInputViewController {
         } else if let active = job, listening {
             let seconds = Int(Date().timeIntervalSince(active.started))
             let label = status?.menu.labels[active.preset] ?? "本机录音"
-            titleLabel.text = label + "  ·  正在录音  ·  \(seconds) 秒"
+            if let envelope = status?.response,
+               case let .preview(text)? = try? KeyboardBridge.decrypt(envelope, key: active.key,
+                    request: active.request, ticket: active.ticket) {
+                titleLabel.text = "\(seconds) 秒  ·  " + text
+            } else {
+                titleLabel.text = label + "  ·  正在录音  ·  \(seconds) 秒"
+            }
         } else if waiting {
             titleLabel.text = job?.action == .stop ? "正在本机转录" : "正在连接主 App"
         } else {

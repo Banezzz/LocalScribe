@@ -40,6 +40,44 @@ final class Studio: ObservableObject {
     @Published var perApp = false
     @Published var phase = Phase.idle
     @Published var text = ""
+    @Published var learn = false { didSet { if !learn { correctionBase = nil } } }
+    @Published private(set) var learned = ""
+    private var correctionBase: String?
+
+    // Called only by the editable draft binding. Programmatic restores,
+    // history and keyboard transcripts are never considered corrections.
+    func edited(_ value: String) {
+        if learn && correctionBase == nil && !original.isEmpty { correctionBase = text }
+        text = value
+    }
+
+    func learnEdit() {
+        defer { correctionBase = nil }
+        guard learn, let before = correctionBase, before != text else { return }
+        var result: UnsafeMutablePointer<CChar>?
+        defer { ls_free(result) }
+        guard ls_correction(before, text, &result) == 0, let result,
+              let rule = String(validatingUTF8: result), !rule.isEmpty,
+              !recipe.dictionary.components(separatedBy: "\n").contains(rule) else { return }
+        if !recipe.dictionary.isEmpty && !recipe.dictionary.hasSuffix("\n") { recipe.dictionary += "\n" }
+        recipe.dictionary += rule
+        learned = rule
+    }
+
+    func undoLearning() {
+        guard !learned.isEmpty else { return }
+        var lines = recipe.dictionary.components(separatedBy: "\n")
+        if let n = lines.lastIndex(of: learned) { lines.remove(at: n) }
+        recipe.dictionary = lines.joined(separator: "\n")
+        learned = ""
+    }
+
+    func applyPreferences(dictionary: String, style: String) {
+        correctionBase = nil
+        learned = ""
+        recipe.dictionary = dictionary
+        recipe.style = style
+    }
     @Published var original = ""
     @Published var suggestion = ""
     @Published var reviewReason = ""
@@ -48,6 +86,15 @@ final class Studio: ObservableObject {
     @Published var message = ""
     @Published var level = 0.0
     @Published var elapsed = 0.0
+    @Published var paused = false
+    @Published var preview = ""
+    @Published var accelerated = false {
+        didSet {
+            #if !LS_RENDER
+            UserDefaults.standard.set(accelerated, forKey: "speech.metal")
+            #endif
+        }
+    }
     @Published var remaining = 0
     @Published var autoInsert = false
     @Published var speechName = ""
@@ -60,7 +107,8 @@ final class Studio: ObservableObject {
     private var pending: Task<Void, Never>?
     private var timer: Timer?
     private var sessionEnd: TimeInterval = 0
-    private var start: TimeInterval = 0
+    private var stream: DictationStream?
+    private var previewTask: Task<Void, Never>?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
     var busy: Bool { phase != .idle }
     var session: Bool { remaining > 0 }
@@ -79,6 +127,22 @@ final class Studio: ObservableObject {
         onCancel: { [weak self] in self?.cancel() })
     #else
     private var shortcuts: HotKeys?
+    @Published var chords = Chord.defaults
+    @Published var proposed = Chord.defaults
+    @Published var showFloatingPreview = false
+
+    func applyKeys() {
+        guard !busy, let shortcuts else { return }
+        guard shortcuts.replace(proposed, previous: chords) else {
+            proposed = chords
+            message = shortcuts.ready ? "快捷键重复或被占用，已恢复原组合" : "原组合也被占用，请另选快捷键"
+            return
+        }
+        chords = proposed
+        if let data = try? JSONEncoder().encode(chords) { UserDefaults.standard.set(data, forKey: "keys") }
+        message = "快捷键已更新"
+    }
+
     private let indicator = Indicator()
     #if !LS_RENDER
     private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical])
@@ -95,11 +159,12 @@ final class Studio: ObservableObject {
             editorName = defaults.string(forKey: ModelKind.editor.key) ?? "GGUF"
         }
         recipe.restore(defaults, installed: !editorName.isEmpty)
+        accelerated = defaults.bool(forKey: "speech.metal")
         warm = defaults.object(forKey: "cache.enabled") as? Bool ?? ModelCache.initial
         ModelCache.configure(warm)
         do {
             if let rules = try PersonalRules.read() {
-                recipe.dictionary = rules.dictionary
+                applyPreferences(dictionary: rules.dictionary, style: rules.style ?? "")
                 mappings = rules.apps.filter { (1...6).contains($0.value) }
             }
         } catch { rulesMessage = "无法读取已保存的规则" }
@@ -107,7 +172,10 @@ final class Studio: ObservableObject {
         pressure.setEventHandler { ModelCache.release() }
         pressure.activate()
         guard installHotKeys else { return }
-        shortcuts = HotKeys { [weak self] action in self?.handle(action) }
+        indicator.owner = self
+        chords = Chord.load()
+        proposed = chords
+        shortcuts = HotKeys(chords) { [weak self] action in self?.handle(action) }
         if shortcuts?.ready == false { message = "部分快捷键已被占用，请使用窗口按钮" }
         #endif
         #endif
@@ -118,12 +186,13 @@ final class Studio: ObservableObject {
         do {
             if clear {
                 try PersonalRules.remove()
-                recipe.dictionary = ""
+                applyPreferences(dictionary: "", style: "")
                 mappings.removeAll()
                 perApp = false
                 rulesMessage = "已清空"
             } else {
-                try PersonalRules(dictionary: recipe.dictionary, apps: mappings).save()
+                guard recipe.style.utf8.count <= 512 else { rulesMessage = "风格超过长度限制"; return }
+                try PersonalRules(dictionary: recipe.dictionary, apps: mappings, style: recipe.style).save()
                 rulesMessage = "已保存到本机"
             }
         } catch { rulesMessage = "无法更新本机规则，请检查存储权限" }
@@ -153,22 +222,24 @@ final class Studio: ObservableObject {
         if downloading { pending?.cancel() }
     }
 
-    func install(_ kind: ModelKind, _ url: URL) {
+    func install(_ kind: ModelKind, _ url: URL, paired: Bool = false) {
         guard !busy && !session else { return }
         phase = .installing
         message = ""
         Task {
             do {
-                try await Task.detached(priority: .userInitiated) { try kind.install(from: url) }.value
+                try await Task.detached(priority: .userInitiated) { try kind.install(from: url, paired: paired) }.value
                 if kind == .speech { speechName = url.lastPathComponent }
                 else { editorName = url.lastPathComponent; recipe.engine = .device }
-                message = kind == .speech ? "语音模型已导入" : "已启用本机文本优化"
+                message = paired ? "已导入语音模型和 Core ML 编码器" :
+                    (kind == .speech ? "语音模型已导入" : "已启用本机文本优化")
             } catch { message = (error as? Failure)?.message ?? "模型导入失败，请检查可用空间和文件权限" }
             phase = .idle
         }
     }
 
     func resolve(useSuggestion: Bool) {
+        correctionBase = nil
         text = useSuggestion ? suggestion : original
         reviewReason = ""
         suggestion = ""
@@ -176,6 +247,7 @@ final class Studio: ObservableObject {
     }
 
     func clear() {
+        correctionBase = nil
         text = ""; original = ""; suggestion = ""; reviewReason = ""
         history.removeAll(); latency = nil; message = ""
     }
@@ -227,7 +299,8 @@ final class Studio: ObservableObject {
     #endif
 
     private func prepare(_ destination: Destination?) {
-        guard !speechName.isEmpty else { message = "请先导入 Whisper 语音模型"; return }
+        learnEdit()
+        guard !speechName.isEmpty else { message = "请先导入语音模型"; return }
         // Resolve once, before permission UI can change the frontmost app.
         var preset: Int?
         #if os(macOS)
@@ -246,7 +319,12 @@ final class Studio: ObservableObject {
             guard allowed else { phase = .idle; message = "请在系统设置中允许麦克风访问"; return }
             do {
                 if destination == nil && warm {
-                    let status = await Task.detached { ls_prepare(ModelKind.speech.file.path) }.value
+                    let status = await withCheckedContinuation { resume in
+                        ModelCache.queue.async {
+                            ls_set_acceleration(0)
+                            resume.resume(returning: ls_prepare(ModelKind.speech.file.path))
+                        }
+                    }
                     guard current == id else { return }
                     guard status == 0 else { throw Failure("语音模型无法预热") }
                 }
@@ -279,7 +357,9 @@ final class Studio: ObservableObject {
         requestPreset = preset
         target = destination
         phase = .recording
-        start = now
+        stream = DictationStream(recipe, accelerated: accelerated && !session)
+        preview = ""
+        paused = false
         elapsed = 0
         level = 0
         latency = nil
@@ -308,8 +388,51 @@ final class Studio: ObservableObject {
         }
         if phase == .recording {
             guard mic.isRunning else { shutDown(); message = "麦克风连接已中断"; return }
-            (elapsed, level) = mic.meter()
-            if now - start >= 120 || elapsed >= 120 { stop() }
+            let meter = mic.meter()
+            elapsed = meter.elapsed
+            level = meter.level
+            #if os(macOS)
+            if case .external = target { indicator.update("正在录音") }
+            if case .selection = target { indicator.update("口述编辑") }
+            #endif
+            if meter.saturated && !paused {
+                if session { stop(); return }
+                paused = true
+                message = "处理速度较慢，录音已暂停。可稍后继续。"
+            }
+            if elapsed >= (session ? 120 : 1800) { stop(); return }
+            if meter.buffered >= 28_000 && previewTask == nil { updatePreview() }
+        }
+    }
+
+    func togglePause() {
+        guard phase == .recording && !session else { return }
+        if paused && mic.meter().buffered >= 30 * 16000 { return }
+        paused.toggle()
+        mic.pause(paused)
+        message = paused ? "录音已暂停，麦克风仍占用。暂停期间不处理输入。" : ""
+    }
+
+    private func updatePreview() {
+        guard let stream else { return }
+        let chunk = mic.drain()
+        let id = current
+        previewTask = Task {
+            defer { if current == id { previewTask = nil } }
+            do {
+                try Task.checkCancellation()
+                let result = try await stream.feed(chunk, final: false)
+                guard current == id, phase == .recording, let result else { return }
+                #if os(iOS)
+                if session { channel.preview(result); return }
+                #endif
+                preview = result
+            } catch {
+                guard current == id && phase == .recording else { return }
+                _ = mic.end()
+                releaseAudio()
+                fail(error, id)
+            }
         }
     }
 
@@ -323,6 +446,12 @@ final class Studio: ObservableObject {
         current = UUID()
         pending?.cancel()
         pending = nil
+        previewTask?.cancel()
+        previewTask = nil
+        stream?.cancel()
+        stream = nil
+        preview = ""
+        paused = false
         _ = mic.end()
         releaseAudio()
         target = .draft
@@ -344,7 +473,10 @@ final class Studio: ObservableObject {
     }
 
     func stop() {
-        guard phase == .recording else { return }
+        guard phase == .recording, let stream else { return }
+        elapsed = mic.meter().elapsed
+        let lastPreview = previewTask
+        paused = false
         let audio = mic.end()
         releaseAudio()
         let id = current
@@ -361,9 +493,14 @@ final class Studio: ObservableObject {
         #endif
         pending = Task {
             do {
-                guard audio.count >= 3200 else { throw Failure("录音太短") }
-                let raw = try await Task.detached(priority: .userInitiated) { try config.recognize(audio) }.value
+                await lastPreview?.value
+                try Task.checkCancellation()
+                guard elapsed >= 0.2 else { stream.cancel(); throw Failure("录音太短") }
+                guard let raw = try await stream.feed(audio, final: true), !raw.isEmpty else {
+                    throw Failure("没有可用转录")
+                }
                 guard id == current else { return }
+                preview = ""
                 var instructions = config
                 var source = raw
                 var expand = false
@@ -390,6 +527,7 @@ final class Studio: ObservableObject {
 
     func revise() {
         guard !busy && !session && !text.isEmpty && recipe.engine != .plain else { return }
+        learnEdit()
         current = UUID()
         let id = current
         target = .draft
@@ -488,6 +626,9 @@ final class Studio: ObservableObject {
     }
 
     private func finish() {
+        stream = nil
+        preview = ""
+        paused = false
         #if os(macOS)
         indicator.hide()
         #endif

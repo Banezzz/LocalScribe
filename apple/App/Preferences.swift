@@ -25,6 +25,7 @@ extension Recipe {
 struct PersonalRules: Codable {
     let dictionary: String
     let apps: [String: Int]
+    var style: String?
 
     private static var file: URL {
         ModelKind.speech.file.deletingLastPathComponent().appendingPathComponent("rules.json")
@@ -50,7 +51,7 @@ struct PersonalRules: Codable {
 }
 
 enum ModelCache {
-    private static let queue = DispatchQueue(label: "org.localscribe.cache", qos: .utility)
+    static let queue = DispatchQueue(label: "org.localscribe.speech", qos: .userInitiated)
     #if os(macOS)
     static let initial = true
     #else
@@ -58,7 +59,16 @@ enum ModelCache {
     #endif
 
     static func configure(_ enabled: Bool) {
-        queue.async { ls_set_warm(enabled ? 1 : 0) }
+        queue.async {
+            let manager = FileManager.default
+            let root = manager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("org.localscribe.speech", isDirectory: true)
+            if (try? manager.createDirectory(at: root, withIntermediateDirectories: true,
+                                             attributes: [.posixPermissions: 0o700])) != nil {
+                _ = ls_cache_directory(root.path)
+            }
+            ls_set_warm(enabled ? 1 : 0)
+        }
     }
 
     static func release() {
