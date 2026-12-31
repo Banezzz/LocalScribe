@@ -194,6 +194,15 @@
                 Text="每行写一个进程名（不带 .exe）和预设编号，如 OUTLOOK=&gt;3 或 Teams=&gt;2。只在本机匹配，未匹配时用当前预设，不改变编辑引擎。" />
             <TextBlock TextWrapping="Wrap" Margin="0,0,0,6"
                 Text="1 自然整理　2 精简　3 工作邮件　4 行动清单　5 译英　6 译简中　7 自定义" />
+            <WrapPanel Margin="0,0,0,8">
+              <ComboBox x:Name="RulePreset" SelectedIndex="0" Width="140" AutomationProperties.Name="目标预设">
+                <ComboBoxItem>自然整理</ComboBoxItem><ComboBoxItem>精简表达</ComboBoxItem>
+                <ComboBoxItem>工作邮件</ComboBoxItem><ComboBoxItem>行动清单</ComboBoxItem>
+                <ComboBoxItem>译成英语</ComboBoxItem><ComboBoxItem>译成简体中文</ComboBoxItem>
+                <ComboBoxItem>自定义指令</ComboBoxItem>
+              </ComboBox>
+              <Button Content="选择程序并应用预设…" Click="ChooseApplication" Margin="8,0,0,0"/>
+            </WrapPanel>
             <TextBox x:Name="Rules" AcceptsReturn="True" Height="82" AutomationProperties.Name="按进程名选择预设"
                 ToolTip="OUTLOOK=&gt;3&#10;Teams=&gt;2" />
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,10,0,8"

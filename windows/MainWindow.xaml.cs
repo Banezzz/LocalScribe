@@ -127,6 +127,20 @@ public partial class MainWindow : Window
         ApplyWarm();
     }
 
+    private void ChooseApplication(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Filter = "应用程序 (*.exe)|*.exe", CheckFileExists = true,
+            Title = "选择要匹配的程序", Multiselect = false, AddToRecent = false };
+        if (dialog.ShowDialog(this) != true) return;
+        var name = Path.GetFileNameWithoutExtension(dialog.SafeFileName);
+        if (string.IsNullOrWhiteSpace(name) || name.Contains("=>") || name.Any(char.IsControl)) return;
+        var lines = Rules.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(line => !line.Split("=>", StringSplitOptions.TrimEntries)[0]
+                .Equals(name, StringComparison.OrdinalIgnoreCase));
+        Rules.Text = string.Join(Environment.NewLine, lines.Append($"{name}=>{RulePreset.SelectedIndex + 1}"));
+        Message.Text = "已更新规则。开启按应用选择后生效，点击保存可供下次使用。";
+    }
+
     private void SaveVocabulary(object sender, RoutedEventArgs e)
     {
         try
@@ -440,7 +454,7 @@ public partial class MainWindow : Window
             string result = expansion ?? await Edit(transcript);
             await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
             if (cancelled) { SetStage(Stage.Ready, "已取消", ""); return; }
-            string? review = Native.Review(transcript, result);
+            string? review = expansion == null ? Native.Review(transcript, result) : null;
             Display(transcript, result);
             if (Keep.IsChecked == true)
             {

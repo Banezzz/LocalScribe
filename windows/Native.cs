@@ -112,7 +112,7 @@ internal static class Native
         if (flags == 0) return null;
         List<string> reasons = [];
         if ((flags & 1) != 0) reasons.Add("数字、时间或金额");
-        if ((flags & 2) != 0) reasons.Add("否定语义");
+        if ((flags & 2) != 0) reasons.Add("否定或方向词");
         if ((flags & 4) != 0) reasons.Add("链接或邮箱");
         if ((flags & 8) != 0) reasons.Add("空内容");
         if ((flags & ~15) != 0) reasons.Add("其他变化");

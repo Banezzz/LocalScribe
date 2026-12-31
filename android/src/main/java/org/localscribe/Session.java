@@ -306,7 +306,7 @@ final class Session {
         }
         java.util.List<String> reasons = new java.util.ArrayList<>();
         if ((flags & 1) != 0) reasons.add("数字、时间或金额");
-        if ((flags & 2) != 0) reasons.add("否定语义");
+        if ((flags & 2) != 0) reasons.add("否定或方向词");
         if ((flags & 4) != 0) reasons.add("链接或邮箱");
         boolean empty = (flags & 8) != 0 || candidate.trim().isEmpty();
         hold(task, source, empty ? "" : candidate, empty ? "优化结果为空" :

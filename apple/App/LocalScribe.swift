@@ -438,6 +438,25 @@ struct Workspace: View {
     }
 
     #if os(macOS)
+    private func pickApplication() {
+        let picker = NSOpenPanel()
+        picker.title = "选择使用独立预设的应用"
+        picker.prompt = "使用所选应用"
+        picker.allowedContentTypes = [.applicationBundle]
+        picker.canChooseFiles = true
+        picker.canChooseDirectories = false
+        picker.treatsFilePackagesAsDirectories = false
+        picker.allowsMultipleSelection = false
+        picker.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        guard let id = Bundle(url: url)?.bundleIdentifier, !id.isEmpty else {
+            studio.rulesMessage = "未找到应用标识"
+            return
+        }
+        ui.bundleID = id
+        ui.appPreset = studio.mappings[id.lowercased()] ?? ui.appPreset
+    }
+
     private var appRules: some View {
         VStack(alignment: .leading, spacing: 10) {
             Toggle("本次运行按应用选用预设", isOn: $studio.perApp).toggleStyle(.switch)
@@ -446,6 +465,9 @@ struct Workspace: View {
             HStack {
                 TextField("如 com.apple.mail", text: $ui.bundleID)
                     .textFieldStyle(.roundedBorder).autocorrectionDisabled()
+                Button("选择应用…") { pickApplication() }
+            }
+            HStack {
                 Picker("预设", selection: $ui.appPreset) {
                     ForEach(1...6, id: \.self) { n in Text(Recipe.presets[n - 1]).tag(n) }
                 }.labelsHidden().frame(width: 140)
