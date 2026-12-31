@@ -34,14 +34,29 @@ private struct MenuCommands: View {
     @ObservedObject var studio: Studio
     @Environment(\.openWindow) var openWindow
     var body: some View {
-        Button(studio.reviewReason.isEmpty ? "打开 LocalScribe" : "检查本次改写") {
+        Button(studio.reviewReason.isEmpty ? "打开 LocalScribe" : "核对待确认的结果") {
             openWindow(id: "studio")
             NSApp.activate(ignoringOtherApps: true)
         }
         Button(studio.phase == .recording ? "停止听写" : "开始听写") {
             studio.toggle(.external(studio.autoInsert ? Focus.capture() : nil))
         }.disabled(!studio.canRecord)
-        Button("取消") { studio.cancel() }.disabled(!studio.busy)
+        if studio.phase == .recording {
+            Button(studio.paused ? "继续录音" : "暂停录音") { studio.togglePause() }
+        }
+        Button("取消") { studio.downloading ? studio.cancelDownload() : studio.cancel() }
+            .disabled(!studio.busy || (studio.phase == .installing && !studio.downloading))
+        if !studio.installedProfiles.isEmpty {
+            Divider()
+            Menu("识别模式 · " + studio.recipe.speech.title) {
+                ForEach(studio.installedProfiles, id: \.self) { item in
+                    Button { studio.select(item) } label: {
+                        if studio.recipe.speech == item { Label(item.title, systemImage: "checkmark") }
+                        else { Text(item.title) }
+                    }
+                }
+            }.disabled(studio.busy)
+        }
         Divider()
         Button("退出") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
     }
@@ -97,6 +112,8 @@ struct Workspace: View {
                     Spacer()
                     Label(remote ? "自托管改写" : "本机处理", systemImage: remote ? "network" : "lock.fill")
                         .font(.caption.bold()).foregroundStyle(remote ? Color.orange : teal)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background((remote ? Color.orange : teal).opacity(0.09), in: Capsule())
                 }
                 Picker("栏目", selection: $ui.page) {
                     Text("听写").tag(0)
@@ -104,6 +121,7 @@ struct Workspace: View {
                     Text("偏好").tag(2)
                 }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 430)
             }.padding(.horizontal, 22).padding(.vertical, 16)
+            ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
                     if !studio.message.isEmpty || studio.phase == .installing {
@@ -114,17 +132,36 @@ struct Workspace: View {
                             Spacer()
                             if studio.downloading {
                                 Button("取消") { studio.cancelDownload() }
+                            } else if let item = studio.retryDownload {
+                                Button("重试") { ui.selected = item }
+                            } else if studio.permissionDenied {
+                                permissionLink
                             }
                         }
                     }
                     switch ui.page {
                     case 1: models
                     case 2: preferences
-                    default: recorder; editor
+                    default:
+                        if !studio.reviewReason.isEmpty && !studio.busy && !studio.session {
+                            editor
+                        } else {
+                            recorder
+                            editor
+                        }
                     }
                 }
                 .frame(maxWidth: 780)
                 .padding(.horizontal, 22).padding(.bottom, 24)
+                .id("top")
+            }
+            .onChange(of: ui.page) { _, _ in reader.scrollTo("top", anchor: .top) }
+            .onChange(of: studio.reviewReason) { _, value in
+                if !value.isEmpty { reader.scrollTo("top", anchor: .top) }
+            }
+            .onChange(of: studio.phase) { _, value in
+                if value == .recording && !studio.session { ui.page = 0; reader.scrollTo("top", anchor: .top) }
+            }
             }
         }
         .background(colorScheme == .dark ? Color(red: 0.07, green: 0.10, blue: 0.11) : Color(red: 0.945, green: 0.967, blue: 0.962))
@@ -136,12 +173,13 @@ struct Workspace: View {
             defer { ui.picker = nil; ui.paired = false }
             if let kind = ui.picker, case .success(let url) = result { studio.install(kind, url, paired: ui.paired) }
         }
-        .alert("下载并替换所选模型？", isPresented: Binding(get: { ui.selected != nil }, set: { if !$0 { ui.selected = nil } }),
+        .alert(ui.selected?.type.installed == true ? "下载并替换所选模型？" : "下载到本机？",
+               isPresented: Binding(get: { ui.selected != nil }, set: { if !$0 { ui.selected = nil } }),
                presenting: ui.selected) { item in
             Button("下载 " + item.size) { studio.download(item) }
             Button("取消", role: .cancel) {}
         } message: { item in
-            Text("从 Hugging Face 下载 " + item.name + "。校验通过后替换同类模型。需要下载及导入空间。")
+            Text("从 Hugging Face 下载 " + item.name + "，校验通过后安装。下载过程不发送录音或草稿。")
         }
         .onChange(of: studio.level) { _, value in
             if recording { ui.samples.removeFirst(); ui.samples.append(max(0.04, value)) }
@@ -177,108 +215,224 @@ struct Workspace: View {
         #endif
     }
 
+    @ViewBuilder private var permissionLink: some View {
+        #if os(macOS)
+        Link("打开设置", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+        #else
+        Link("打开设置", destination: URL(string: UIApplication.openSettingsURLString)!)
+        #endif
+    }
+
+    private var hardware: some View {
+        Link(destination: URL(string: "https://github.com/Banezzz/LocalScribe/blob/main/docs/hardware.md")!) {
+            Label("查看设备选型指南", systemImage: "arrow.up.right.square")
+        }.font(.callout)
+    }
+
+    private var profilePicker: some View {
+        Picker("语音识别模式", selection: Binding(get: { studio.recipe.speech }, set: studio.select)) {
+            ForEach(SpeechProfile.allCases, id: \.self) { item in Text(item.title).tag(item) }
+        }.pickerStyle(.segmented).labelsHidden().disabled(studio.busy || studio.session)
+    }
+
     private var recorder: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Label(studio.phase == .idle ? "语音听写" : studio.phase.rawValue, systemImage: "waveform")
-                    .font(.headline)
-                Spacer()
-                Text(String(format: "%02d:%02d", Int(studio.elapsed) / 60, Int(studio.elapsed) % 60))
-                    .monospacedDigit().foregroundStyle(.secondary)
-            }
-            HStack(spacing: 3) {
-                ForEach(ui.samples.indices, id: \.self) { i in
-                    Capsule().fill(recording ? Color.mint : Color.secondary.opacity(0.4))
-                        .frame(maxWidth: .infinity).frame(height: 3 + 50 * ui.samples[i])
-                }
-            }.frame(height: 55).accessibilityHidden(true)
-            if recording || studio.phase == .recognizing || studio.phase == .verifying {
-                Text(studio.preview.isEmpty ? "正在聆听，文字仅在本机预览…" : String(studio.preview.suffix(300)))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .lineLimit(4).truncationMode(.head).font(.body)
-                    .accessibilityLabel("实时转录预览")
-            }
-            speechControls
+        VStack(alignment: .leading, spacing: 13) {
             if let slot = studio.missingSpeech {
-                Button { ui.page = 1 } label: {
-                    Label("选择" + slot.label, systemImage: "arrow.down.circle.fill")
-                        .font(.headline).foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .background(teal, in: RoundedRectangle(cornerRadius: 13))
-                }.buttonStyle(.plain)
-                Text(slot == .speech ? "可下载轻量模型，或从本机导入 .bin 和 .lsasr 文件。" : "请在模型页导入对应的 .lsasr 单文件。")
-                    .font(.callout).foregroundStyle(.secondary)
+                welcome(slot)
             } else {
-                Text(studio.activeSpeech + (studio.recipe.engine == .plain ? "" : "  →  " + studio.activeModel))
-                    .font(.caption).lineLimit(1).foregroundStyle(.secondary)
-                HStack {
-                    Button { studio.toggle() } label: {
-                        Label(recording ? (studio.recipe.speech.verifier == nil ? "停止并转录" : "停止并校对") :
-                                (studio.busy ? studio.phase.rawValue : "开始听写"),
-                              systemImage: recording ? "stop.fill" : "mic.fill")
-                        .font(.headline).foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .background(studio.canRecord ? (recording ? Color.red : teal) : Color.secondary,
-                                    in: RoundedRectangle(cornerRadius: 13))
-                    }
-                    .buttonStyle(.plain).disabled(!studio.canRecord)
-                    if recording && !studio.session {
-                        Button(studio.paused ? "继续" : "暂停") { studio.togglePause() }
-                    }
-                    if studio.busy && !studio.session && studio.phase != .installing {
-                        Button("取消") { studio.cancel() }.controlSize(.large)
-                    }
+                if !studio.session { recorderControls }
+                #if os(iOS)
+                keyboardSession
+                #endif
+                if !studio.session && !studio.busy {
+                    Divider()
+                    profilePicker
+                    issue
+                    writingControls
                 }
-            }
-            #if os(iOS)
-            Button { studio.toggleSession() } label: {
-                Label(studio.session ? "结束键盘会话 · 剩余 \(studio.remaining) 秒" : "开启 3 分钟键盘会话",
-                      systemImage: "keyboard")
-                    .frame(maxWidth: .infinity, minHeight: 30)
-            }.buttonStyle(.bordered).disabled(!studio.session && (studio.busy || !studio.canRecord))
-            Text("键盘沿用当前识别模式，可独立切换文字预设。会话期间占用麦克风，未录音时丢弃输入。发现重要改动时请核对后选择。")
-                .font(.caption).foregroundStyle(.secondary)
-            #else
-            Text("\(studio.chords[0].name) 切换听写    ·    \(studio.chords[1].name) 按住说话    ·    \(studio.chords[2].name) 取消")
-                .font(.callout).foregroundStyle(.secondary)
-            #endif
-            Divider()
-            VStack(spacing: 10) {
-                Picker("语音", selection: $studio.recipe.language) {
-                    ForEach(Recipe.languages, id: \.0) { item in Text(item.1).tag(item.0) }
-                }
-                Picker("文字处理", selection: $studio.recipe.engine) {
-                    ForEach(Engine.allCases, id: \.rawValue) { engine in Text(engine.title).tag(engine) }
-                }
-                if studio.recipe.engine != .plain { presets }
-            }.pickerStyle(.menu).disabled(studio.busy || studio.session)
-            if remote {
-                Text("将发送本次文字、指令及风格偏好到所选服务。录音留在本机。")
-                    .font(.caption).foregroundStyle(.orange)
-                Button("配置服务") { ui.page = 2 }
             }
         }.surface()
     }
 
-    private var speechControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("语音识别模式", selection: $studio.recipe.speech) {
-                ForEach(SpeechProfile.allCases, id: \.self) { item in Text(item.title).tag(item) }
-            }.pickerStyle(.segmented).labelsHidden()
-            Text(studio.recipe.speech.detail).font(.callout).foregroundStyle(.secondary)
-            if let issue = studio.speechIssue {
-                Text(issue).font(.caption).foregroundStyle(.orange)
-                Button("改用自动识别和轻度清理") {
-                    studio.recipe.language = "auto"
-                    studio.recipe.mode = 1
+    private func welcome(_ slot: ModelKind) -> some View {
+        let classic = slot == .speech
+        let recommended = CatalogItem.all.first { $0.id == "base-q5_1" }
+        return VStack(alignment: .leading, spacing: 14) {
+            Text(classic ? "先选一个语音模型" : "准备" + studio.recipe.speech.title + "模式")
+                .font(.title2.bold())
+            profilePicker
+            if classic, let model = recommended {
+                HStack(spacing: 12) {
+                    Image(systemName: "waveform.circle.fill").font(.largeTitle).foregroundStyle(teal)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.name).font(.headline)
+                        Text("多语言  ·  约 60 MB  ·  低内存设备推荐").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Text("下载一次即可离线听写。首次录音时再授权麦克风。")
+                    .font(.callout).foregroundStyle(.secondary)
+                Button { ui.selected = model } label: {
+                    Label("下载 " + model.name, systemImage: "arrow.down.circle")
+                        .font(.headline).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(teal, in: RoundedRectangle(cornerRadius: 13))
+                }.buttonStyle(.plain)
+            } else {
+                Text(studio.recipe.speech.detail).font(.callout)
+                ForEach(studio.recipe.speech.requirements) { item in
+                    let installed = !studio.name(item).isEmpty
+                    Label(item.label + (installed ? " · 已安装" : " · 待导入"),
+                          systemImage: installed ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(installed ? teal : Color.primary)
+                }
+                Text(classic ? "请选择 .bin 或 .lsasr 模型文件。" : "在电脑上按选型指南准备 .lsasr 文件，再逐个导入。")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            HStack {
+                Button(classic ? "导入本机文件" : "导入" + slot.label) {
+                    ui.paired = false
+                    ui.picker = slot
+                    ui.importing = true
+                }.buttonStyle(.bordered)
+                Spacer()
+                Button("其他模型") { ui.page = 1 }
+            }
+            hardware
+        }.disabled(studio.busy)
+    }
+
+    private var recorderControls: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                let state = studio.paused ? "已暂停" : studio.phase.rawValue
+                Circle().fill(recording ? (studio.paused ? Color.orange : .red) : teal)
+                    .frame(width: 8, height: 8)
+                Text(state + "  ·  " + studio.recipe.speech.title).font(.headline)
+                Spacer()
+                if studio.busy && !recording { ProgressView().controlSize(.small) }
+                Text(String(format: "%02d:%02d", Int(studio.elapsed) / 60, Int(studio.elapsed) % 60))
+                    .font(.system(.title3, design: .monospaced).weight(.medium))
+                    .foregroundStyle(recording ? Color.red : Color.secondary)
+            }
+            if recording {
+                HStack(spacing: 3) {
+                    ForEach(ui.samples.indices, id: \.self) { i in
+                        Capsule().fill(studio.paused ? Color.orange : .red)
+                            .frame(maxWidth: .infinity).frame(height: 3 + 42 * ui.samples[i])
+                    }
+                }.frame(height: 46).accessibilityHidden(true)
+            }
+            if recording || studio.phase == .recognizing || studio.phase == .verifying {
+                Text(studio.preview.isEmpty ? "本机转录预览" : String(studio.preview.suffix(300)))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(4).truncationMode(.head).font(.body)
+                    .accessibilityLabel("实时转录预览")
+            }
+            Text(studio.activeSpeech + (studio.recipe.engine == .plain ? "" : "  →  " + studio.activeModel))
+                .font(.callout).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Button { studio.toggle() } label: {
+                    Label(recording ? (studio.recipe.speech.verifier == nil ? "停止并转录" : "停止并校对") :
+                            (studio.busy ? studio.phase.rawValue : "开始听写"),
+                          systemImage: recording ? "stop.fill" : "mic.fill")
+                        .font(.headline).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.75)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(studio.canRecord ? (recording ? Color.red : teal) : Color.secondary,
+                                    in: RoundedRectangle(cornerRadius: 13))
+                }.buttonStyle(.plain).disabled(!studio.canRecord)
+                if recording {
+                    Button(studio.paused ? "继续" : "暂停") { studio.togglePause() }
+                        .buttonStyle(.bordered).controlSize(.large)
+                }
+                if studio.busy && studio.phase != .installing {
+                    Button("取消") { studio.cancel() }.buttonStyle(.bordered).controlSize(.large)
                 }
             }
-            #if os(iOS)
-            if studio.recipe.speech != .classic {
-                Text("极速、均衡、精准分别要求当前应用可用内存至少 0.8、3、4.5 GB。实际占用随设备变化。")
-                    .font(.caption).foregroundStyle(.secondary)
+            #if os(macOS)
+            if !studio.busy {
+                Text("\(studio.chords[0].name) 切换听写    ·    \(studio.chords[1].name) 按住说话    ·    \(studio.chords[2].name) 取消")
+                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
             }
             #endif
+        }
+    }
+
+    #if os(iOS)
+    private var keyboardSession: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if studio.session {
+                HStack {
+                    Label("键盘会话 · " + studio.recipe.speech.title, systemImage: "keyboard")
+                    Spacer()
+                    Text(String(format: "%02d:%02d", studio.remaining / 60, studio.remaining % 60))
+                        .monospacedDigit().foregroundStyle(studio.remaining <= 20 ? Color.orange : teal)
+                }.font(.headline)
+                ProgressView(value: Double(studio.remaining), total: 180)
+                Text(studio.busy ? studio.phase.rawValue : "切回目标应用，按住地球键切换到 LocalScribe。点一次开始，再点一次停止。")
+                Text("麦克风已启用，未录音时会丢弃输入。结束会话会取消正在进行的任务。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("结束键盘会话", role: .destructive) { studio.toggleSession() }.buttonStyle(.bordered)
+            } else if !studio.busy {
+                Button { studio.toggleSession() } label: {
+                    Label("开启 3 分钟键盘会话", systemImage: "keyboard")
+                        .frame(maxWidth: .infinity, minHeight: 30)
+                }.buttonStyle(.bordered).disabled(!studio.canRecord)
+                Text("会话期间占用麦克风，未录音时丢弃输入。").font(.caption).foregroundStyle(.secondary)
+                DisclosureGroup("首次添加跨应用键盘") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("1. 打开设置 → 通用 → 键盘 → 键盘 → 添加新键盘，选择 LocalScribe。")
+                        Text("2. 打开 LocalScribe 键盘，允许完全访问，以便和主 App 通信。")
+                        Text("3. 回到这里开启会话，切回输入框，按住地球键选择 LocalScribe。")
+                        permissionLink
+                    }.font(.callout).padding(.top, 6)
+                }
+            }
+        }
+    }
+    #endif
+
+    private var writingControls: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            ViewThatFits(in: .horizontal) {
+                HStack { selectors }
+                VStack(alignment: .leading) { selectors }
+            }
+            if studio.recipe.engine != .plain { presets }
+            if remote {
+                Text("改写会将文字、指令与风格偏好发送到自托管服务。录音留在本机。")
+                    .font(.caption).foregroundStyle(.orange)
+                Button("配置服务") { ui.page = 2 }
+            } else if studio.recipe.engine == .device && studio.editorName.isEmpty {
+                Button("选择改写模型，或切换为仅转录") { ui.page = 1 }
+            }
+        }.pickerStyle(.menu)
+    }
+
+    @ViewBuilder private var selectors: some View {
+        Picker("语音", selection: $studio.recipe.language) {
+            ForEach(Recipe.languages, id: \.0) { item in Text(item.1).tag(item.0) }
+        }
+        Picker("文字处理", selection: $studio.recipe.engine) {
+            ForEach(Engine.allCases, id: \.rawValue) { engine in Text(engine.title).tag(engine) }
+        }
+    }
+
+    @ViewBuilder private var issue: some View {
+        if let text = studio.speechIssue {
+            Text(text).font(.caption).foregroundStyle(.orange)
+            Button("改用自动识别和轻度清理") {
+                studio.recipe.language = "auto"
+                studio.recipe.mode = 1
+            }
+        }
+    }
+
+    private var speechControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            profilePicker
+            Text(studio.recipe.speech.detail).font(.callout).foregroundStyle(.secondary)
+            issue
+            hardware
         }.disabled(studio.busy || studio.session)
     }
 
@@ -366,7 +520,7 @@ struct Workspace: View {
                     if studio.learn { Button("关闭学习") { studio.learn = false } }
                 }
             }
-            if !studio.history.isEmpty {
+            if studio.reviewReason.isEmpty && !studio.history.isEmpty {
                 DisclosureGroup("本次会话记录") {
                     ForEach(studio.history.indices, id: \.self) { index in
                         Button {
