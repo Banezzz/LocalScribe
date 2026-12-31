@@ -3,6 +3,9 @@ import Foundation
 // Only these scalar controls can be remembered automatically.
 extension Recipe {
     mutating func restore(_ defaults: UserDefaults, installed: Bool) {
+        if let saved = defaults.string(forKey: "speech.profile"), let value = SpeechProfile(rawValue: saved) {
+            speech = value
+        }
         if let saved = defaults.string(forKey: "speech.language"), Self.languages.contains(where: { $0.0 == saved }) {
             language = saved
         }
@@ -14,6 +17,7 @@ extension Recipe {
     }
 
     func remember(changesFrom old: Recipe, defaults: UserDefaults) {
+        if speech != old.speech { defaults.set(speech.rawValue, forKey: "speech.profile") }
         if language != old.language { defaults.set(language, forKey: "speech.language") }
         if mode != old.mode { defaults.set(mode, forKey: "speech.mode") }
         if preset != old.preset { defaults.set(preset, forKey: "editor.preset") }
