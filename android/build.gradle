@@ -1,7 +1,12 @@
+import java.security.MessageDigest
+import groovy.json.JsonSlurper
+
 plugins {
     id 'com.android.application' version '8.9.2'
 }
 
+// Optional, explicitly requested test APK. Normal builds ship no weights.
+def withStarter = providers.gradleProperty('withStarter').orNull == 'true'
 def releaseStore = System.getenv('LS_ANDROID_KEYSTORE')
 def releaseStorePass = System.getenv('LS_ANDROID_STORE_PASSWORD')
 def releaseAlias = System.getenv('LS_ANDROID_ALIAS')
@@ -19,6 +24,12 @@ android {
     flavorDimensions += 'privacy'
     productFlavors {
         offline { dimension 'privacy' }
+        if (withStarter) {
+            trial {
+                dimension 'privacy'
+                applicationIdSuffix '.trial'
+            }
+        }
         connected {
             dimension 'privacy'
             applicationIdSuffix '.connected'
@@ -41,8 +52,8 @@ android {
         applicationId 'org.localscribe'
         minSdk 26
         targetSdk 35
-        versionCode 4
-        versionName '0.4.0-preview.1'
+        versionCode 5
+        versionName '0.5.0-preview.1'
         ndk { abiFilters 'arm64-v8a' }
         externalNativeBuild {
             cmake {
@@ -66,10 +77,48 @@ android {
     }
 }
 
-// Stage only the catalog, never weights or the desktop download helper.
+dependencies {
+    implementation 'org.apache.commons:commons-compress:1.27.1'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}
+
+if (withStarter) {
+    def starter = file('../server/models/ggml-base-q5_1.bin')
+    def catalog = file('../models/catalog.json')
+    def starterDir = layout.buildDirectory.dir('generated/starterAssets')
+    def stageStarter = tasks.register('stageStarter', Sync) {
+        inputs.file(catalog)
+        inputs.file(starter)
+        from(starter)
+        into(starterDir)
+        doFirst {
+            def model = new JsonSlurper().parse(catalog).find { it.id == 'base-q5_1' }
+            if (!starter.isFile() || starter.name != model.filename || starter.length() != model.bytes)
+                throw new GradleException('Prepare the trial weight with python3 models/download.py base-q5_1')
+            def sha = MessageDigest.getInstance('SHA-256')
+            starter.withInputStream { input ->
+                byte[] buf = new byte[262144]
+                int n
+                while ((n = input.read(buf)) != -1) sha.update(buf, 0, n)
+            }
+            if (sha.digest().encodeHex().toString() != model.sha256)
+                throw new GradleException('Trial model SHA-256 mismatch')
+        }
+    }
+    android.sourceSets.trial.java.srcDir('src/offline/java')
+    android.sourceSets.trial.assets.srcDir(starterDir)
+    tasks.configureEach {
+        if (name.startsWith('mergeTrial') && name.endsWith('Assets')) dependsOn stageStarter
+    }
+}
+
+// Common assets contain public manifests and license notices only.
 def catalogDir = layout.buildDirectory.dir('generated/modelCatalog')
 def stageCatalog = tasks.register('stageModelCatalog', Sync) {
     from file('../models/catalog.json')
+    from file('../models/onnx.json')
+    from file('../models/dual.json')
     from file('../models/professional.txt')
     from file('../LICENSE')
     from('../licenses') { into 'licenses' }
