@@ -97,7 +97,12 @@ struct Workspace: View {
         self.studio = studio
         _ui = StateObject(wrappedValue: Presentation(page: page))
     }
-    private let teal = Color(red: 0.03, green: 0.48, blue: 0.43)
+    private let teal = Color(red: 0.02, green: 0.43, blue: 0.38)
+    private let stopColor = Color(red: 0.78, green: 0.13, blue: 0.20)
+    private var accent: Color { colorScheme == .dark ? .mint : teal }
+    private var locationColor: Color {
+        remote ? (colorScheme == .dark ? .orange : Color(red: 0.58, green: 0.29, blue: 0.03)) : accent
+    }
     private var recording: Bool { studio.phase == .recording }
     private var remote: Bool { studio.recipe.engine == .server }
 
@@ -111,9 +116,9 @@ struct Workspace: View {
                     Text("LocalScribe").font(.system(.title2, design: .rounded).bold())
                     Spacer()
                     Label(remote ? "自托管改写" : "本机处理", systemImage: remote ? "network" : "lock.fill")
-                        .font(.caption.bold()).foregroundStyle(remote ? Color.orange : teal)
+                        .font(.caption.bold()).foregroundStyle(locationColor)
                         .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background((remote ? Color.orange : teal).opacity(0.09), in: Capsule())
+                        .background((locationColor).opacity(0.09), in: Capsule())
                 }
                 Picker("栏目", selection: $ui.page) {
                     Text("听写").tag(0)
@@ -124,29 +129,17 @@ struct Workspace: View {
             ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
-                    if !studio.message.isEmpty || studio.phase == .installing {
-                        HStack {
-                            if studio.phase == .installing { ProgressView().controlSize(.small) }
-                            Text(studio.message.isEmpty ? studio.phase.rawValue : studio.message)
-                                .font(.callout).foregroundStyle(.secondary)
-                            Spacer()
-                            if studio.downloading {
-                                Button("取消") { studio.cancelDownload() }
-                            } else if let item = studio.retryDownload {
-                                Button("重试") { ui.selected = item }
-                            } else if studio.permissionDenied {
-                                permissionLink
-                            }
-                        }
-                    }
+                    if ui.page != 0 { notice }
                     switch ui.page {
                     case 1: models
                     case 2: preferences
                     default:
                         if !studio.reviewReason.isEmpty && !studio.busy && !studio.session {
                             editor
+                            notice
                         } else {
                             recorder
+                            notice
                             editor
                         }
                     }
@@ -165,7 +158,7 @@ struct Workspace: View {
             }
         }
         .background(colorScheme == .dark ? Color(red: 0.07, green: 0.10, blue: 0.11) : Color(red: 0.945, green: 0.967, blue: 0.962))
-        .tint(teal)
+        .tint(accent)
         #if !LS_RENDER
         .task { if automatic { releases.check() } }
         #endif
@@ -213,6 +206,24 @@ struct Workspace: View {
             if scene != .active { Color(uiColor: .systemBackground).ignoresSafeArea().overlay(Text("LocalScribe").bold()) }
         }
         #endif
+    }
+
+    @ViewBuilder private var notice: some View {
+        if !studio.message.isEmpty || studio.phase == .installing {
+            HStack {
+                if studio.phase == .installing { ProgressView().controlSize(.small) }
+                Text(studio.message.isEmpty ? studio.phase.rawValue : studio.message)
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                if studio.downloading {
+                    Button("取消") { studio.cancelDownload() }
+                } else if let item = studio.retryDownload {
+                    Button("重试") { ui.selected = item }
+                } else if studio.permissionDenied {
+                    permissionLink
+                }
+            }
+        }
     }
 
     @ViewBuilder private var permissionLink: some View {
@@ -263,7 +274,7 @@ struct Workspace: View {
             profilePicker
             if classic, let model = recommended {
                 HStack(spacing: 12) {
-                    Image(systemName: "waveform.circle.fill").font(.largeTitle).foregroundStyle(teal)
+                    Image(systemName: "waveform.circle.fill").font(.largeTitle).foregroundStyle(accent)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(model.name).font(.headline)
                         Text("多语言  ·  约 60 MB  ·  低内存设备推荐").font(.caption).foregroundStyle(.secondary)
@@ -283,7 +294,7 @@ struct Workspace: View {
                     let installed = !studio.name(item).isEmpty
                     Label(item.label + (installed ? " · 已安装" : " · 待导入"),
                           systemImage: installed ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(installed ? teal : Color.primary)
+                        .foregroundStyle(installed ? accent : Color.primary)
                 }
                 Text(classic ? "请选择 .bin 或 .lsasr 模型文件。" : "在电脑上按选型指南准备 .lsasr 文件，再逐个导入。")
                     .font(.callout).foregroundStyle(.secondary)
@@ -305,7 +316,7 @@ struct Workspace: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 let state = studio.paused ? "已暂停" : studio.phase.rawValue
-                Circle().fill(recording ? (studio.paused ? Color.orange : .red) : teal)
+                Circle().fill(recording ? (studio.paused ? Color.orange : .red) : accent)
                     .frame(width: 8, height: 8)
                 Text(state + "  ·  " + studio.recipe.speech.title).font(.headline)
                 Spacer()
@@ -314,6 +325,17 @@ struct Workspace: View {
                     .font(.system(.title3, design: .monospaced).weight(.medium))
                     .foregroundStyle(recording ? Color.red : Color.secondary)
             }
+            Text(studio.activeSpeech + (studio.recipe.engine == .plain ? "" : "  →  " + studio.activeModel))
+                .font(.callout).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+            Button { studio.toggle() } label: {
+                Label(recording ? (studio.recipe.speech.verifier == nil ? "停止并转录" : "停止并校对") :
+                        (studio.busy ? studio.phase.rawValue : "开始听写"),
+                      systemImage: recording ? "stop.fill" : "mic.fill")
+                    .font(.headline).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.75)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(studio.canRecord ? (recording ? stopColor : teal) : Color.secondary,
+                                in: RoundedRectangle(cornerRadius: 13))
+            }.buttonStyle(.plain).disabled(!studio.canRecord)
             if recording {
                 HStack(spacing: 3) {
                     ForEach(ui.samples.indices, id: \.self) { i in
@@ -328,23 +350,13 @@ struct Workspace: View {
                     .lineLimit(4).truncationMode(.head).font(.body)
                     .accessibilityLabel("实时转录预览")
             }
-            Text(studio.activeSpeech + (studio.recipe.engine == .plain ? "" : "  →  " + studio.activeModel))
-                .font(.callout).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-            HStack(spacing: 10) {
-                Button { studio.toggle() } label: {
-                    Label(recording ? (studio.recipe.speech.verifier == nil ? "停止并转录" : "停止并校对") :
-                            (studio.busy ? studio.phase.rawValue : "开始听写"),
-                          systemImage: recording ? "stop.fill" : "mic.fill")
-                        .font(.headline).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.75)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(studio.canRecord ? (recording ? Color.red : teal) : Color.secondary,
-                                    in: RoundedRectangle(cornerRadius: 13))
-                }.buttonStyle(.plain).disabled(!studio.canRecord)
-                if recording {
-                    Button(studio.paused ? "继续" : "暂停") { studio.togglePause() }
-                        .buttonStyle(.bordered).controlSize(.large)
-                }
-                if studio.busy && studio.phase != .installing {
+            if studio.busy && studio.phase != .installing {
+                HStack(spacing: 12) {
+                    Spacer()
+                    if recording {
+                        Button(studio.paused ? "继续" : "暂停") { studio.togglePause() }
+                            .buttonStyle(.bordered).controlSize(.large)
+                    }
                     Button("取消") { studio.cancel() }.buttonStyle(.bordered).controlSize(.large)
                 }
             }
@@ -553,7 +565,10 @@ struct Workspace: View {
             DisclosureGroup("准备 X-ASR 和 Qwen3-ASR") {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("在电脑上的项目目录执行，按需选择模型。每个 .lsasr 文件单独导入对应位置。")
-                    Text("python3 models/download.py x-asr-160 qwen3-asr-0.6b qwen3-asr-1.7b")
+                    Text("python3 models/download.py x-asr-160")
+                        .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    Text("需要均衡或精准时，再下载对应的校对包。")
+                    Text("python3 models/download.py qwen3-asr-0.6b\npython3 models/download.py qwen3-asr-1.7b")
                         .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                     Text("选择 480 ms 版本时，把 x-asr-160 换成 x-asr-480。")
                     Text("极速只需 X-ASR。均衡和精准还需要对应的校对模型，权重约 1 GB 和 2.4 GB。")
@@ -594,7 +609,7 @@ struct Workspace: View {
                     Spacer()
                     Button { ui.selected = item } label: {
                         Image(systemName: "arrow.down.circle").font(.title2).frame(width: 38,height: 38)
-                    }.buttonStyle(.plain).foregroundStyle(teal).accessibilityLabel("下载 " + item.name)
+                    }.buttonStyle(.plain).foregroundStyle(accent).accessibilityLabel("下载 " + item.name)
                 }
             }
         }.surface().disabled(studio.busy || studio.session)
