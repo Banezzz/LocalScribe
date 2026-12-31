@@ -96,7 +96,7 @@ struct Recipe {
     func edit(_ text: String) async throws -> String {
         try Task.checkCancellation()
         if engine == .plain { return text }
-        let instruction = try Self.native { ls_instruction(Int32(preset), custom, $0) }
+        let instruction = try Self.native { ls_instruction(Int32(preset), preset == 7 ? custom : text, $0) }
         let edited: String
         if engine == .device {
             edited = try Self.native { ls_rewrite(ModelKind.editor.file.path, text, instruction, $0) }

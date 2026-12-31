@@ -184,7 +184,7 @@ final class Session {
         try {
             if (!ready.get(3, TimeUnit.SECONDS) || generation != task)
                 throw new IOException();
-            byte[] command = instruction(preset, custom.getBytes(UTF_8));
+            byte[] command = instruction(preset, (preset == 7 ? custom : text).getBytes(UTF_8));
             if (command[0] != 0) throw new IOException();
             String prompt = decode(command);
             String edited;

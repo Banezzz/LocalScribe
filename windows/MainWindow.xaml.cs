@@ -206,7 +206,7 @@ public partial class MainWindow : Window
                 HostedWriter.Validate(Endpoint.Text.Trim(), HostedModel.Text.Trim());
             if (Preset.SelectedIndex == 6 && string.IsNullOrWhiteSpace(Instruction.Text))
                 throw new InvalidDataException("请在「本地写作」填写自定义指令。");
-            automaticInstruction = Native.Instruction(Preset.SelectedIndex + 1, Instruction.Text.Trim());
+            automaticInstruction = Instruction.Text.Trim();
             return true;
         }
         catch (Exception ex) { Fail(ex); return false; }
@@ -326,6 +326,9 @@ public partial class MainWindow : Window
             await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
             if (cancelled) { SetStage(Stage.Ready, "已取消", ""); return; }
 
+            if (EngineChoice != Editing.None)
+                automaticInstruction = Native.Instruction(Preset.SelectedIndex + 1,
+                    Preset.SelectedIndex == 6 ? automaticInstruction : transcript);
             string result = transcript;
             if (EngineChoice == Editing.Gguf)
             {

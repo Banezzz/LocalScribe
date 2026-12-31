@@ -24,7 +24,8 @@ LS_API int ls_transcribe(const char *model, const float *samples, int count,
                          const char *language, int mode, const char *dictionary, char **result);
 LS_API int ls_rewrite(const char *gguf, const char *text, const char *instruction, char **result);
 // Presets 1..7: natural, concise, email, actions, English, Simplified Chinese, custom.
-LS_API int ls_instruction(int preset, const char *custom, char **result);
+// Pass the source for language hints (1..6), or the user's instruction (7).
+LS_API int ls_instruction(int preset, const char *context, char **result);
 LS_API int ls_simplify(const char *text, char **result);
 LS_API int ls_prepare(const char *model);
 LS_API void ls_unload(void);

@@ -88,7 +88,7 @@ internal static class Native
 
     public static string Instruction(int preset, string custom)
     {
-        var code = ls_instruction(preset, preset == 7 ? custom : "", out var output);
+        var code = ls_instruction(preset, custom, out var output);
         return Check(code, output);
     }
 
