@@ -236,12 +236,12 @@ final class Session {
                 boolean showPreview = prefs.getBoolean("preview", true);
                 AudioStream stream = new AudioStream(() -> generation == task, () -> recording,
                         seconds, verifier, new AudioStream.Events() {
-                    public void meter(int peak, int elapsed) {
+                    public void meter(int peak, int elapsed, boolean loading) {
                         MAIN.post(() -> {
                             if (generation == task && recording) {
                                 String clock = String.format(java.util.Locale.ROOT,
                                         "●  %02d:%02d  /  %02d:00", elapsed / 60, elapsed % 60, seconds / 60);
-                                ui.meter(clock, peak);
+                                ui.meter(clock + (loading ? "  正在录音，模型加载中" : "  录音中"), peak);
                             }
                         });
                     }

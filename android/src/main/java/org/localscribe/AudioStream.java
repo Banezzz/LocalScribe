@@ -18,7 +18,7 @@ final class AudioStream {
     private static native void close(long state);
 
     interface Events {
-        void meter(int peak, int seconds);
+        void meter(int peak, int seconds, boolean loading);
         void partial(String text);
         void stopped();
     }
@@ -32,7 +32,7 @@ final class AudioStream {
     private final BooleanSupplier active, recording;
     private final int limit;
     private final Events events;
-    private volatile boolean closed, done;
+    private volatile boolean closed, done, loading = true;
     private volatile String failure;
 
     AudioStream(BooleanSupplier active, BooleanSupplier recording, int seconds, byte[] verifier,
@@ -62,16 +62,27 @@ final class AudioStream {
             mic.startRecording();
             if (mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
                 throw new IllegalStateException();
-            int filled = 0, count = 0;
+            events.meter(0, 0, loading);
+            int filled = 0, count = 0, peak = 0, measured = 0;
             while (!closed && active.getAsBoolean() && recording.getAsBoolean() && count < limit) {
-                int read = mic.read(frame, filled, Math.min(readSize, Math.min(limit - count, chunk - filled)));
-                if (read <= 0) throw new IllegalStateException();
-                int peak = 0;
+                int read = mic.read(frame, filled, Math.min(readSize, Math.min(limit - count, chunk - filled)),
+                        AudioRecord.READ_NON_BLOCKING);
+                if (read < 0 || mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
+                    throw new IllegalStateException();
+                if (read == 0) {
+                    // A silent or unavailable device must not pin the mic after cancellation.
+                    java.util.concurrent.locks.LockSupport.parkNanos(8_000_000L);
+                    continue;
+                }
                 for (int i = filled; i < filled + read; ++i)
                     peak = Math.max(peak, Math.abs((int) frame[i]));
                 count += read;
                 filled += read;
-                events.meter(Math.min(100, peak / 120), count / RATE);
+                if (count - measured >= readSize) {
+                    events.meter(Math.min(100, peak / 120), count / RATE, loading);
+                    measured = count;
+                    peak = 0;
+                }
                 if (filled == chunk) {
                     if (!queue.offer(frame)) {
                         failure = "识别跟不上录音，已停止。请选用更小的语音模型";
@@ -95,6 +106,7 @@ final class AudioStream {
                 if (mic != null) mic.release();
             } finally {
                 Arrays.fill(frame, (short) 0);
+                if (!active.getAsBoolean() || failure != null || closed) clearQueue();
                 done = true;
                 events.stopped();
             }
@@ -106,15 +118,23 @@ final class AudioStream {
         Thread reader = new Thread(this::capture, "microphone");
         // Classic models can coalesce a backlog. X-ASR always gets incremental 160 ms frames.
         float[] batch = new float[verifier == null ? BACKLOG : chunk];
-        long state = open(cache, model, verifier, language, mode, terms);
-        if (state == 0) return new byte[]{2};
+        long state = 0;
         try {
+            // Capture the first syllable while native weights load. The producer never
+            // touches the stream handle or waits for the decoder.
+            if (!active.getAsBoolean() || !recording.getAsBoolean()) return new byte[]{3};
             reader.start();
+            state = open(cache, model, verifier, language, mode, terms);
+            if (state == 0) return new byte[]{2};
+            loading = false;
             while (active.getAsBoolean() && failure == null) {
                 short[] frame = queue.poll(100, TimeUnit.MILLISECONDS);
                 if (frame == null && !done) continue;
                 if (frame == null) frame = queue.poll();
-                if (failure != null) break;
+                if (failure != null || !active.getAsBoolean()) {
+                    if (frame != null) Arrays.fill(frame, (short) 0);
+                    break;
+                }
                 // After a stop that lands on a chunk boundary, finish once with n == 0.
                 int n = 0;
                 while (frame != null) {
@@ -142,12 +162,19 @@ final class AudioStream {
             return new byte[]{5};
         } finally {
             closed = true;
-            close(state);
-            Arrays.fill(batch, 0f);
-            reader.join();
-            short[] frame;
-            while ((frame = queue.poll()) != null) Arrays.fill(frame, (short) 0);
+            try {
+                reader.join();
+            } finally {
+                clearQueue();
+                Arrays.fill(batch, 0f);
+                if (state != 0) close(state);
+            }
         }
+    }
+
+    private void clearQueue() {
+        short[] frame;
+        while ((frame = queue.poll()) != null) Arrays.fill(frame, (short) 0);
     }
 
     int reviewFlags() { return reviewFlags; }
