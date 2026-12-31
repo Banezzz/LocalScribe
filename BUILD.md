@@ -14,10 +14,10 @@ bash apple/build-mac.sh
 
 ## Windows x64
 
-使用 Visual Studio 2022 或更高版本的 C++ 桌面工具、Windows SDK 和 .NET 8 SDK。在 Developer PowerShell 中执行。
+使用 Visual Studio 2022 或更高版本的 C++ 桌面工具及 ClangCL 支持、Windows SDK 和 .NET 8 SDK。在 Developer PowerShell 中执行。
 
 ```powershell
-cmake -S . -B build -A x64 -DLS_TESTS=ON
+cmake -S . -B build -A x64 -T ClangCL -DLS_TESTS=ON
 cmake --build build --config Release --target contract
 ctest --test-dir build -C Release --output-on-failure
 $project = "windows/LocalScribe.Windows.csproj"

@@ -50,7 +50,7 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 8.0.x
-      - run: cmake -S . -B build -A x64 -DLS_TESTS=ON
+      - run: cmake -S . -B build -A x64 -T ClangCL -DLS_TESTS=ON
       - run: cmake --build build --target contract --config Release --parallel 3
       - run: ctest --test-dir build -C Release --output-on-failure
       - run: dotnet publish windows/LocalScribe.Windows.csproj -c Release -r win-x64 --self-contained true -o build/windows
