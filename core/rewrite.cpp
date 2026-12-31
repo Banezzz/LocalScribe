@@ -1,4 +1,5 @@
 #include "detail.h"
+#include "weights.h"
 #ifdef LS_REWRITE
 #include "llama.h"
 #include <algorithm>
@@ -7,24 +8,30 @@
 #include <thread>
 
 namespace {
+using Writer = ls::Weights<llama_model, llama_model_free>;
+Writer cached;
+
 int generate(const char *file, const char *text, const char *instruction, char **result) {
     if (!file || !*file || !text || !instruction || !*instruction ||
         std::strlen(text) > 24576 || std::strlen(instruction) > 2048) return LS_INVALID;
     std::lock_guard<std::mutex> guard(ls::engineLock());
-    ls::dropSpeech();
+    if (!ls::keepWarm()) ls::dropSpeech();
     static std::once_flag setup;
     std::call_once(setup, [] {
         llama_log_set([](ggml_log_level, const char *, void *) {}, nullptr);
         llama_backend_init();
     });
 
-    auto options = llama_model_default_params();
-    options.n_gpu_layers = 0;
-    std::unique_ptr<llama_model, decltype(&llama_model_free)> model(
-        llama_model_load_from_file(file, options), llama_model_free);
-    if (!model || llama_model_has_encoder(model.get())) return LS_MODEL;
-    auto *vocab = llama_model_get_vocab(model.get());
-    auto *chat = llama_model_chat_template(model.get(), nullptr);
+    Writer singleUse;
+    auto &slot = ls::keepWarm() ? cached : singleUse;
+    auto *model = slot.acquire(file, [](const char *name) {
+        auto options = llama_model_default_params();
+        options.n_gpu_layers = 0;
+        return llama_model_load_from_file(name, options);
+    });
+    if (!model || llama_model_has_encoder(model)) return LS_MODEL;
+    auto *vocab = llama_model_get_vocab(model);
+    auto *chat = llama_model_chat_template(model, nullptr);
     if (!vocab || !chat) return LS_MODEL;
 
     llama_chat_message messages[] = {{"system", instruction}, {"user", text}};
@@ -41,7 +48,7 @@ int generate(const char *file, const char *text, const char *instruction, char *
     params.n_batch = count;
     params.n_threads = params.n_threads_batch = static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 4u));
     std::unique_ptr<llama_context, decltype(&llama_free)> ctx(
-        llama_init_from_model(model.get(), params), llama_free);
+        llama_init_from_model(model, params), llama_free);
     if (!ctx) return LS_INFERENCE;
     std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(
         llama_sampler_init_greedy(), llama_sampler_free);
@@ -79,6 +86,12 @@ int generate(const char *file, const char *text, const char *instruction, char *
 }
 }
 #endif
+
+void ls::dropWriter() {
+#ifdef LS_REWRITE
+    cached.clear();
+#endif
+}
 
 extern "C" int ls_rewrite(const char *file, const char *text, const char *command, char **result) try {
     if (!result) return LS_INVALID;
