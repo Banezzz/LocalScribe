@@ -59,9 +59,9 @@ enum Recognition {
         ActivityManager manager = app.getSystemService(ActivityManager.class);
         ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
         manager.getMemoryInfo(info);
-        long minimum = this == PRECISE ? 2_400_000_000L : this == BALANCED ? 1_000_000_000L : 0L;
-        long budget = info.threshold + first + Math.max(second, minimum)
-                + (verifier == null ? 384L : 768L) * 1024 * 1024;
+        // A 1 GB verifier file consumed over 2 GB at load with the first-pass engine.
+        long minimum = this == PRECISE ? 4_500_000_000L : this == BALANCED ? 3_000_000_000L : 800_000_000L;
+        long budget = info.threshold + Math.max(minimum, first + second + (384L << 20));
         if (info.lowMemory || info.availMem < budget)
             return "内存不足，可用 " + gigabytes(info.availMem) + "，预计需要 " + gigabytes(budget) + "。" + advice;
         if (verifier != null && manager.isLowRamDevice()) return "低内存设备不启用校对，请改用极速";

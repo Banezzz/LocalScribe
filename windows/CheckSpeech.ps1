@@ -39,7 +39,7 @@ public static class CheckSpeech
         Expect(balanced.Model == "x480" && balanced.Verifier == "small", "Small verifier");
         Expect(accurate.Model == "x480" && accurate.Verifier == "large", "Large verifier");
 
-        foreach (int risk in new[] { 1, 2, 4, 8, 16, 5, 32 })
+        foreach (int risk in new[] { 1, 2, 4, 8, 16, 5, 32, 64 })
             Expect(new SpeechResult("final", "first", risk).NeedsReview, "Review bypass");
         var failed = new SpeechResult("fallback", "", 16);
         Expect(failed.PreviewText == "fallback" && failed.VerifiedText == "", "Verifier unavailable");

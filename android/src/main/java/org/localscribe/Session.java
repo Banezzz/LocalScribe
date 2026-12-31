@@ -376,6 +376,8 @@ final class Session {
         if ((flags & 2) != 0) reasons.add("否定或方向词");
         if ((flags & 4) != 0) reasons.add("链接或邮箱");
         if ((flags & 8) != 0) reasons.add("一份结果为空");
+        if ((flags & 32) != 0) reasons.add("英文缩写");
+        if ((flags & 64) != 0) reasons.add("语段长度");
         return String.join("、", reasons);
     }
 

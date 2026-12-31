@@ -274,8 +274,8 @@ struct Workspace: View {
                 }
             }
             #if os(iOS)
-            if studio.recipe.speech.verifier != nil {
-                Text("均衡和精准模式预计分别需要 1.6 GB、3.2 GB 可用内存。内存不足时请改用极速。")
+            if studio.recipe.speech != .classic {
+                Text("极速、均衡、精准分别要求当前应用可用内存至少 0.8、3、4.5 GB。实际占用随设备变化。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             #endif

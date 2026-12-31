@@ -175,6 +175,8 @@ struct Recipe {
         if flags & 1 != 0 { changes.append("数字、时间或金额") }
         if flags & 2 != 0 { changes.append("否定或方向词") }
         if flags & 4 != 0 { changes.append("链接或邮箱") }
+        if flags & 32 != 0 { changes.append("英文缩写") }
+        if flags & 64 != 0 { changes.append("语段长度") }
         if flags & 8 != 0 { return speech ? "两次识别中有空结果，请核对" : "改写结果为空" }
         return changes.isEmpty ? "请核对改写结果" : changes.joined(separator: " / ") + "有变化"
     }

@@ -59,8 +59,8 @@ extern "C" JNIEXPORT jbyteArray JNICALL
 Java_org_localscribe_AudioStream_review(JNIEnv* env, jclass, jlong state) {
     char* original = nullptr;
     int flags = ls_stream_review(reinterpret_cast<void*>(state), &original);
-    // All five result bits fit in the status byte. Unknown flags must fail closed.
-    if (flags < 0 || flags > 31) flags = LS_REFINEMENT_FAILED;
+    // All seven result bits fit in the status byte. Unknown flags must fail closed.
+    if (flags < 0 || flags > 127) flags = LS_REFINEMENT_FAILED;
     return response(env, flags, original);
 }
 

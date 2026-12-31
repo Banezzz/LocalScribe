@@ -256,7 +256,9 @@ internal static class Native
         if ((flags & 4) != 0) reasons.Add("链接或邮箱");
         if ((flags & 8) != 0) reasons.Add("空内容");
         if ((flags & 16) != 0) reasons.Add("校对未完成，已保留 X-ASR 原稿");
-        if ((flags & ~31) != 0) reasons.Add("其他变化");
+        if ((flags & 32) != 0) reasons.Add("英文缩写");
+        if ((flags & 64) != 0) reasons.Add("语段长度");
+        if ((flags & ~127) != 0) reasons.Add("其他变化");
         return string.Join(" / ", reasons);
     }
 

@@ -50,12 +50,13 @@ enum SpeechProfile: String, CaseIterable {
         // not total physical RAM. Revisit these estimates after device profiling.
         let minimum: UInt64
         switch self {
-        case .balanced: minimum = 1_600_000_000
-        case .accurate: minimum = 3_200_000_000
+        case .fast: minimum = 800_000_000
+        case .balanced: minimum = 3_000_000_000
+        case .accurate: minimum = 4_500_000_000
         default: return nil
         }
         guard available < minimum else { return nil }
-        return title + "模式可用内存不足，建议切换到极速"
+        return title + "模式可用内存不足，" + (self == .fast ? "请释放内存或选择经典小模型" : "请切换到极速")
     }
 
     var memoryIssue: String? {
