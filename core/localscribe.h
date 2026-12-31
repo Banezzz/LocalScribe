@@ -35,6 +35,26 @@ LS_API int ls_snippet(const char *dictionary, const char *transcript, char **res
 enum LSChange { LS_NUMBER = 1, LS_NEGATION = 2, LS_LINK = 4, LS_EMPTY = 8 };
 LS_API int ls_review(const char *source, const char *candidate);
 
+// A stream belongs to one recording and one serial worker. Pass new samples only,
+// at most 30 s at once, and finish once (a zero-length final feed is allowed).
+// Each non-null result replaces the entire preview. Only final text is for delivery.
+LS_API int ls_stream_open(const char *model, const char *language, int mode,
+                          const char *dictionary, void **state);
+LS_API int ls_stream_feed(void *state, const float *samples, int count, int final, char **result);
+LS_API void ls_stream_close(void *state);
+LS_API void ls_set_acceleration(int enabled);
+LS_API int ls_cache_directory(const char *path);
+
+// Generate a single conservative dictionary correction from a user-edited draft.
+// LS_OK and a null result indicate there is no suitable replacement.
+LS_API int ls_correction(const char *before, const char *after, char **result);
+LS_API int ls_style(const char *instruction, const char *style, char **result);
+
+// Encrypt only dictionary and style. Unlock returns two individually owned strings.
+// The passphrase stays on device. Never serialize it or reuse it for transport auth.
+LS_API int ls_seal(const char *passphrase, const char *dictionary, const char *style, char **sealed);
+LS_API int ls_unseal(const char *passphrase, const char *sealed, char **dictionary, char **style);
+
 // Desktop defaults to retaining weights, mobile to memory-saving mode. No decoder state is reused.
 LS_API void ls_set_warm(int enabled);
 LS_API int ls_prepare(const char *model);
