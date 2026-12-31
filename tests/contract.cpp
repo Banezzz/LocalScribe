@@ -85,6 +85,18 @@ int main() {
     CHECK(ls_review("明天下午三点半", "明天下午3点半") == 0);
     CHECK(ls_review("周三交付", "周五交付") & LS_NUMBER);
     CHECK(ls_review("预算三万五", "预算三万六") & LS_NUMBER);
+    CHECK(ls_correction("请检查 Git Hub 日志", "请检查 GitHub 日志", &result) == LS_OK && result);
+    CHECK(std::string(result) == "Git Hub=>GitHub");
+    ls_free(result);
+    CHECK(ls_correction("现在查看比特必行情", "现在查看比特币行情", &result) == LS_OK && result);
+    CHECK(std::string(result) == "比特必=>比特币");
+    ls_free(result);
+    CHECK(ls_correction("下午3点", "下午4点", &result) == LS_OK && !result);
+    CHECK(ls_correction("foo@example.com", "bar@example.com", &result) == LS_OK && !result);
+    CHECK(ls_correction("hello", "world", &result) == LS_OK && !result);
+    CHECK(ls_style("Edit", "简短直接", &result) == LS_OK && std::string(result).find("简短直接") != std::string::npos);
+    ls_free(result);
+    CHECK(ls_style("Edit", std::string(513,'a').c_str(), &result) == LS_INVALID && !result);
     ls_unload();
     ls_free(nullptr);
 }
