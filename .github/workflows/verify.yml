@@ -37,6 +37,9 @@ jobs:
       - run: |
           python3 -B -m unittest discover -s server -p 'test_*.py'
           docker compose -f server/compose.yaml config --quiet
+          docker compose -f server/sync.yaml config --quiet
+          docker build -f server/Dockerfile.sync -t localscribe-sync-test .
+          docker run --rm --network none --read-only --tmpfs /tmp:size=16m -v "$PWD/server/test_profile.py:/app/test_profile.py:ro" --entrypoint python localscribe-sync-test -B -m unittest test_profile
           docker build -f server/Dockerfile -t localscribe-test .
           docker run --rm --network none --read-only localscribe-test --help
   windows:
@@ -51,6 +54,7 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 8.0.x
+      - run: pwsh -File windows/CheckVersions.ps1
       - run: cmake -S . -B build -A x64 -T ClangCL -DLS_TESTS=ON
       - run: cmake --build build --target contract --config Release --parallel 3
       - run: ctest --test-dir build -C Release --output-on-failure
@@ -92,6 +96,7 @@ jobs:
             apk=(android/build/outputs/apk/$type/debug/*.apk)
             test -f "$apk"
             unzip -p "$apk" assets/catalog.json | cmp - models/catalog.json
+            unzip -p "$apk" assets/professional.txt | cmp - models/professional.txt
             for lib in liblocalscribe libsherpa-onnx-c-api libonnxruntime; do
               unzip -tq "$apk" "lib/arm64-v8a/$lib.so"
             done
@@ -117,8 +122,7 @@ jobs:
       - run: |
           test "$(uname -m)" = arm64
           bash apple/build-mac.sh
-          swiftc -parse-as-library -swift-version 5 -import-objc-header apple/KeyboardBridge.h apple/Shared/*.swift apple/Host/*.swift tests/keyboard.swift -o build/keyboard-check
-          build/keyboard-check "$RUNNER_TEMP"
+          bash tests/check-apple.sh
           ditto -c -k --keepParent build/mac/LocalScribe.app LocalScribe-macOS-arm64.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -142,3 +146,4 @@ jobs:
           test -x "$app/LocalScribe"
           test -x "$app/PlugIns/ScribeKeyboard.appex/ScribeKeyboard"
           cmp models/catalog.json "$app/catalog.json"
+          cmp models/professional.txt "$app/professional.txt"
