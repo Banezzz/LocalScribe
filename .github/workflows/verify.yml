@@ -142,7 +142,7 @@ jobs:
           done
           if grep -q android.permission.INTERNET "$RUNNER_TEMP/offline" "$RUNNER_TEMP/trial"; then exit 1; fi
           grep -q android.permission.INTERNET "$RUNNER_TEMP/connected"
-          grep -Fq "name='org.localscribe.voice'" "$RUNNER_TEMP/trial.badge"
+          grep -Fq "name='org.localscribe.keyboard'" "$RUNNER_TEMP/trial.badge"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Android-arm64-preview
@@ -177,11 +177,13 @@ jobs:
         with:
           persist-credentials: false
       - run: brew install xcodegen
+      - run: bash tests/keyboard.sh
       - run: bash apple/build-ios.sh iphoneos
       - run: |
           xcodebuild -project apple/LocalScribe.xcodeproj -scheme LocalScribe -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO build
           app=build/ios/Build/Products/Release-iphoneos/LocalScribe.app
           test -x "$app/LocalScribe"
           test -x "$app/PlugIns/ScribeKeyboard.appex/ScribeKeyboard"
+          cmp keyboard/mobile.lex "$app/PlugIns/ScribeKeyboard.appex/mobile.lex"
           cmp models/catalog.json "$app/catalog.json"
           cmp models/professional.txt "$app/professional.txt"
