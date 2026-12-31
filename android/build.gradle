@@ -7,6 +7,7 @@ plugins {
 
 // Optional, explicitly requested test APK. Normal builds ship no weights.
 def withStarter = providers.gradleProperty('withStarter').orNull == 'true'
+def withVoice = providers.gradleProperty('withVoice').orNull == 'true'
 def releaseStore = System.getenv('LS_ANDROID_KEYSTORE')
 def releaseStorePass = System.getenv('LS_ANDROID_STORE_PASSWORD')
 def releaseAlias = System.getenv('LS_ANDROID_ALIAS')
@@ -22,7 +23,7 @@ android {
     ndkVersion '27.2.12479018'
 
     androidResources {
-        noCompress += ['bin', 'lsasr']
+        noCompress += ['bin', 'lsasr', 'onnx']
     }
 
     flavorDimensions += 'privacy'
@@ -31,7 +32,7 @@ android {
         if (withStarter) {
             trial {
                 dimension 'privacy'
-                applicationIdSuffix '.trial'
+                applicationIdSuffix '.voice'
             }
         }
         connected {
@@ -68,8 +69,8 @@ android {
         applicationId 'org.localscribe'
         minSdk 26
         targetSdk 35
-        versionCode 5
-        versionName '0.5.0-preview.1'
+        versionCode 6
+        versionName '0.6.0-preview.1'
         ndk { abiFilters 'arm64-v8a' }
         externalNativeBuild {
             cmake {
@@ -134,12 +135,46 @@ if (withStarter) {
     }
 }
 
+if (withVoice) {
+    def voiceCatalog = file('../models/voice.json')
+    def names = ['speaker.onnx', 'separate.onnx']
+    def files = names.collect { file('../server/models/' + it) }
+    def voiceDir = layout.buildDirectory.dir('generated/voiceModels')
+    def stageVoice = tasks.register('stageVoice', Sync) {
+        inputs.file(voiceCatalog)
+        inputs.files(files)
+        from(files)
+        into(voiceDir)
+        doFirst {
+            def records = new JsonSlurper().parse(voiceCatalog)
+            files.each { weight ->
+                def record = records.find { it.file == weight.name }
+                if (!weight.isFile() || weight.length() != record.bytes)
+                    throw new GradleException('Prepare the voice models with python3 models/voice.py')
+                def sha = MessageDigest.getInstance('SHA-256')
+                weight.withInputStream { input ->
+                    byte[] buf = new byte[262144]
+                    int n
+                    while ((n = input.read(buf)) != -1) sha.update(buf, 0, n)
+                }
+                if (sha.digest().encodeHex().toString() != record.sha256)
+                    throw new GradleException('Voice asset checksum mismatch')
+            }
+        }
+    }
+    android.sourceSets.main.assets.srcDir(voiceDir)
+    tasks.configureEach {
+        if (name == 'preBuild') dependsOn stageVoice
+    }
+}
+
 // Common assets contain public manifests and license notices only.
 def catalogDir = layout.buildDirectory.dir('generated/modelCatalog')
 def stageCatalog = tasks.register('stageModelCatalog', Sync) {
     from file('../models/catalog.json')
     from file('../models/onnx.json')
     from file('../models/dual.json')
+    from file('../models/voice.json')
     from file('../models/professional.txt')
     from file('../LICENSE')
     from('../licenses') { into 'licenses' }

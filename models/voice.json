@@ -1,0 +1,18 @@
+[
+  {
+    "role": "speaker",
+    "name": "ERes2Net Base",
+    "file": "speaker.onnx",
+    "url": "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx",
+    "bytes": 39593762,
+    "sha256": "f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498"
+  },
+  {
+    "role": "separator",
+    "name": "MossFormer2 SS 16K INT8",
+    "file": "separate.onnx",
+    "url": "https://huggingface.co/ipsilondev/MossFormer2-SS-16K-ONNX/resolve/abd8b1268dfded6b0e972ddae4c2dd6a3faf4f8a/model.int8.onnx",
+    "bytes": 90943046,
+    "sha256": "1776c854784a2400feb7582ac4e9f922073cd706cb4fd216c98abad937d642b1"
+  }
+]

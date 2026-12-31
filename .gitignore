@@ -26,5 +26,7 @@ local.properties
 *.p12
 *.mobileprovision
 *.lsasr
+*.onnx
+*.onnx.data
 *.lssync
 *.pfx
