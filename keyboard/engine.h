@@ -14,6 +14,9 @@ void ls_keys_close(void* handle);
 // 0: pinyin, 1: keypad, 2: English, 3: Chinese continuations.
 // 4: Wubi 86, 1-4 lowercase letters. Reading is the matched code.
 // 5: English glide, 3-64 lowercase QWERTY visits after collapsing repeats.
+// 6: ordered handwriting, 1-40 nonempty strokes separated by '/', each a
+// sequence of xy pairs (a-z, left to right and top to bottom), <=1024 bytes.
+// Modes 4-6 consume all input. For 5 and 6 reading equals the candidate.
 // Gestures return choices only. Never commit a trace on fallback or reset.
 // Rows are "consumed ASCII bytes<TAB>text<TAB>reading", separated by LF.
 // The handle owns the result until the next call or close. Empty on no match.

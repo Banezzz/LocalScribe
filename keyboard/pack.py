@@ -156,7 +156,9 @@ def pack(source, output, cache=None):
         for code, rank in pairs:
             output.write(struct.pack("<4sI", code, rank))
         print("Wubi codes:", len(pairs))
+        import strokes
         ink_start = output.tell()
+        output.write(strokes.pack(cache / "graphics.txt"))
         output.write(PAIR.pack(wubi_start, ink_start))
     size = output.tell()
     output.seek(0)

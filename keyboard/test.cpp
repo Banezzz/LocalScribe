@@ -33,6 +33,7 @@ std::vector<Choice> query(void* db, std::string raw, int mode, int limit = 96) {
                 "incorrect consumption");
         if (mode == 2 || mode == 5) require(c.reading == c.word && c.consumed == static_cast<int>(raw.size()), "English contract");
         if (mode >= 4) require(c.consumed == static_cast<int>(raw.size()), "partial gesture or code");
+        if (mode == 6) require(c.word.size() == 3 && c.reading == c.word, "one character per trace");
         if (mode == 4) require(c.reading.size() <= 4 && c.reading.find(raw) == 0, "wrong Wubi code");
         choices.push_back(std::move(c));
     }
@@ -83,13 +84,67 @@ void region(const char* path, bool real = false) {
             !ls_keys_open_region(fd, LLONG_MAX, length) && !ls_keys_open_region(fd, offset, LLONG_MAX) &&
             !ls_keys_open_region(fd, offset, length + 2) && !ls_keys_open_region(fd, offset, length - 1) &&
             !ls_keys_open_region(fd, offset - 1, length), "reject invalid slice");
+    if (real) {
+        // Corrupt the section offsets and the final stroke group end in turn.
+        for (auto tail : {4, 8, 12}) {
+            long long pos = offset + length - tail;
+            require(pwrite(fd, "\xff\xff\xff\xff", 4, pos) == 4 &&
+                    !ls_keys_open_region(fd, offset, length), "out-of-range section");
+            require(pwrite(fd, data.data() + length - tail, 4, pos) == 4, "restore asset");
+        }
+    }
     auto* mapped = ls_keys_open_region(fd, offset, length);
     require(mapped && !std::fclose(container), "caller retains file descriptor");
-    if (real) first(mapped, "khlg", 4, "中国");
-    else require(query(mapped, "khlg", 4).empty(), "no Wubi section in legacy data");
+    if (real) {
+        first(mapped, "khlg", 4, "中国");
+        first(mapped, "amzm/mamz", 6, "十");
+    } else {
+        require(query(mapped, "khlg", 4).empty() && query(mapped, "amzm", 6).empty(),
+                "no extra sections in legacy data");
+    }
     first(mapped, "nihao", 0, "你好");
     first(mapped, "hgfedfgjklo", 5, "hello");
     ls_keys_close(mapped);
+}
+
+void handwriting(void* db) {
+    // Hand-drawn, independent of the template builder. Same endpoints,
+    // distinct interior shapes. Include a tap and repeated touch samples.
+    first(db, "mm", 6, "丶");
+    first(db, "afuf", 6, "一");
+    first(db, "afufaxtxuxuf", 6, "乙");
+    first(db, "mamz", 6, "丨");
+    first(db, "amzm/mamz", 6, "十");
+    first(db, "bhbhmqxl/nbndndmw", 6, "十");
+    first(db, "maaz/mkzz", 6, "人");
+    first(db, "eivh/byyy", 6, "二");
+    first(db, "edeu/eduduu/euuu", 6, "口");
+    first(db, "clwl/mamkaz/mlzx", 6, "大");
+    first(db, "clwl/mamz/mlax/mlzx", 6, "木");
+    first(db, "mamzjx/cilifrby/wilo/mnzx", 6, "水");
+    first(db, "dbwb/emum/mdmy/byyy", 6, "王");
+    first(db, "od/bkwl/lobw/rnxw", 6, "六");
+    first(db, "dady/davavy/dmvm/dyvy", 6, "日");
+    first(db, "cbcy/cbwbwy/cmwm/mbmy/cywy", 6, "田");
+    first(db, "ehfr/ehvhvr/frvr/mamz", 6, "中");
+    first(db, "eieu/eiwixu/euxu/nanw", 6, "中");
+    first(db, "hbam/ekez/obhl/nfyfwl/rfrzox/mohv/voyv", 6, "你");
+    first(db, "gacqqw/nbklfyaz/bmoo/rbzbuk/ukulvyrw/pmyk", 6, "好");
+    first(db, "bbby/bbyyyy/fhuh/mhmv/goup/esvs/poru/byyy", 6, "国");
+    for (auto q : {"", "/", "a", "a/aa", "/aa", "aa/", "aa//zz", "aa/zzz",
+                   "ab/cD", "01", "am zm", "aa/aa", "一", "aa\tzz", "AA"})
+        require(query(db, q, 6).empty(), "malformed handwriting");
+    std::string dense;
+    for (int i = 0; i < 511; ++i) dense += "am";
+    dense += "zm";
+    first(db, dense, 6, "一");
+    require(query(db, dense + "zm", 6).empty(), "handwriting byte bound");
+    std::string many = "aa";
+    for (int i = 0; i < 40; ++i) many += "/zz";
+    require(query(db, many, 6).empty(), "handwriting stroke bound");
+    require(!*ls_keys_lookup(db, nullptr, 6, 1) && !*ls_keys_lookup(db, "afuf", 6, 0) &&
+            !*ls_keys_lookup(db, "afuf", 6, 97) && !*ls_keys_lookup(db, "afuf", 7, 1),
+            "invalid lookup should clear prior candidates");
 }
 
 void production(void* db) {
@@ -118,6 +173,7 @@ void production(void* db) {
             shortCode[1].reading == "wqvb", "Wubi prefix completion");
     for (auto q : {"", "wqiyy", "WQ", "w q", "w1", "a'", "z", "你"})
         require(query(db, q, 4).empty(), "invalid or unrelated Wubi code");
+    handwriting(db);
     first(db, "helo", 2, "hello");
     for (auto q : {"helo", "heeelllo", "hgtfrertyhjklo", "hgfedfgjklo"})
         first(db, q, 5, "hello");
