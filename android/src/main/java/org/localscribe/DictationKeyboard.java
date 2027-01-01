@@ -295,7 +295,8 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         boolean message = idle && !notice.isEmpty();
         boolean normal = idle && !message;
         boolean showLayout = !direct && (normal || follow);
-        boolean small = getResources().getConfiguration().screenWidthDp < 340;
+        boolean small = getResources().getConfiguration().screenWidthDp < 340
+                || getResources().getConfiguration().fontScale > 1.12f;
         position(previous, normal, direct ? 44 : 0, direct ? 0 : 1);
         position(menu, showLayout || layouts, layouts ? 72 : follow ? 44 : 0,
                 follow || layouts ? 0 : small ? 1 : 1.25f);
@@ -325,7 +326,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         }
         if (record.getVisibility() == View.VISIBLE) {
             boolean enable = allowed(shown);
-            record.setText(follow ? "" : !enable ? "仅手输" : setupNeeded && !layouts ? "启用听写" : "听写");
+            record.setText(follow ? "" : !enable ? "仅手输" : setupNeeded && !layouts ? "启用" : "听写");
             record.symbol(enable ? Icon.MIC : Icon.LOCK, follow ? 20 : 18);
         }
     }
@@ -343,7 +344,8 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         secondary.symbol(expanded ? Icon.BACK : Icon.CLOSE, 18);
         heading.setClickable(false);
         heading.setText(review ? "核对后输入" : expanded ? "模式与预设" : live ? "听写中" : "听写");
-        record.setText(action);
+        boolean large = getResources().getConfiguration().fontScale > 1.12f;
+        record.setText(live && large ? "停止" : setupNeeded ? "启用" : action);
         record.symbol(live ? Icon.STOP : busy ? null : Icon.MIC, 18);
     }
 
