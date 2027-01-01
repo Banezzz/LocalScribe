@@ -12,11 +12,21 @@ import java.util.List;
 import java.util.Locale;
 import org.localscribe.KeyboardLexicon.Candidate;
 
-// One controller per input view. The only persisted choice is the Chinese layout.
+// One controller per input view. Learning is opt-in and limited to explicit candidate picks.
 // No text is ever requested from the editor, including for correction or deletion.
 final class TypingSession {
+    enum Layout {
+        PINYIN("全拼", 0), NINE("九键", 1), WUBI("五笔", KeyboardLexicon.WUBI),
+        HAND("手写", KeyboardLexicon.INK);
+
+        final String label;
+        final int mode;
+        Layout(String label, int mode) { this.label = label; this.mode = mode; }
+    }
+
     interface Host {
         boolean accepts(EditorInfo editor, InputConnection connection);
+        void clearTouches();
         void drawChoices();
         void drawKeys();
         void explainPreedit();
@@ -24,22 +34,29 @@ final class TypingSession {
 
     private final Host host;
     private final KeyboardLexicon lexicon;
+    private final TypingPreferences preferences;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayDeque<Integer> pendingSelections = new ArrayDeque<>();
     private final ArrayDeque<Runnable> afterLookup = new ArrayDeque<>();
     private final Runnable expire = this::abort;
     private EditorInfo editor;
     private InputConnection field;
+    // Only typed spelling belongs in raw. Gesture data can never become literal input.
     private String raw = "";
-    private int caret, revision, boundInputType;
+    final TypingInk ink = new TypingInk();
+    private int gestureLength;
+    private int caret, revision, boundInputType, queryMode;
+    private boolean eligible;
     private boolean selected, awaiting, composing;
     private List<Candidate> choices = Collections.emptyList();
-    boolean english, nine, direct, numeric, phone, address, email, password;
+    Layout layout = Layout.PINYIN;
+    boolean english, direct, numeric, phone, address, email, password;
     int shift;
 
-    TypingSession(Host host, KeyboardLexicon lexicon) {
+    TypingSession(Host host, KeyboardLexicon lexicon, TypingPreferences preferences) {
         this.host = host;
         this.lexicon = lexicon;
+        this.preferences = preferences;
     }
 
     void bind(EditorInfo e, InputConnection connection, boolean t9) {
@@ -47,6 +64,7 @@ final class TypingSession {
         if (e == null) return;
         editor = e;
         boundInputType = e.inputType;
+        eligible = TypingPreferences.eligible(e);
         field = connection;
         caret = Math.min(e.initialSelStart, e.initialSelEnd);
         selected = e.initialSelStart != e.initialSelEnd;
@@ -62,13 +80,24 @@ final class TypingSession {
         address = email || kind == InputType.TYPE_CLASS_TEXT && variation == InputType.TYPE_TEXT_VARIATION_URI;
         direct = numeric || password || address || kind != InputType.TYPE_CLASS_TEXT;
         english = direct;
-        nine = t9;
+        layout = t9 ? Layout.NINE : Layout.PINYIN;
         shift = 0;
     }
 
     boolean active() {
         return editor != null && editor.inputType == boundInputType
+                && eligible == TypingPreferences.eligible(editor)
                 && field != null && host.accepts(editor, field);
+    }
+
+    boolean canLearn() { return eligible && !direct && active(); }
+    boolean learning() { return canLearn() && preferences.current() != null; }
+
+    void resetLearning(boolean enabled) {
+        if (!canLearn()) return;
+        abort();
+        preferences.reset(enabled);
+        host.drawKeys();
     }
 
     String buffer() { return raw; }
@@ -76,13 +105,16 @@ final class TypingSession {
     int revision() { return revision; }
     boolean multiline() { return DictationKeyboard.multiline(editor); }
     boolean waiting() { return awaiting; }
-    boolean hasPinyin() { return !english && !raw.isEmpty(); }
+    boolean hasCode() { return !english && !raw.isEmpty(); }
+
+    boolean gesture() { return gestureLength > 0 || ink.size() != 0; }
 
     void detach() {
         reset(false);
         pendingSelections.clear();
         field = null;
         editor = null;
+        eligible = false;
         shift = 0;
     }
 
@@ -96,6 +128,9 @@ final class TypingSession {
         boolean finish = composing && active();
         composing = false;
         raw = "";
+        gestureLength = 0;
+        ink.clear();
+        host.clearTouches();
         afterLookup.clear();
         invalidate();
         if (finish) field.finishComposingText();
@@ -117,7 +152,8 @@ final class TypingSession {
         if (!awaiting) return;
         int request = revision;
         main.postDelayed(expire, 45000);
-        lexicon.lookup(input, mode, found -> {
+        queryMode = mode;
+        lexicon.lookup(input, mode, canLearn() ? preferences.current() : null, found -> {
             if (request != revision || !active()) return;
             choices = found;
             awaiting = false;
@@ -175,8 +211,41 @@ final class TypingSession {
         return true;
     }
 
+    TypingInk.Stroke beginStroke(float x, float y) {
+        if (!active() || direct || english || layout != Layout.HAND) return null;
+        TypingInk.Stroke stroke = ink.begin(x, y);
+        if (stroke == null) { host.explainPreedit(); return null; }
+        invalidate();
+        gestureLength = 0;
+        main.postDelayed(expire, 45000);
+        host.drawChoices();
+        return stroke;
+    }
+
+    void readInk() {
+        if (!active() || direct || english || layout != Layout.HAND) return;
+        String input = ink.input();
+        gestureLength = input.length();
+        query(input, KeyboardLexicon.INK);
+    }
+
+    void undoStroke() {
+        if (!active() || ink.size() == 0) return;
+        host.clearTouches();
+        ink.undo();
+        readInk();
+    }
+
+    void glide(String input) {
+        if (!active() || direct || !english || input.length() < 3 || input.length() > 64) return;
+        reset(false);
+        gestureLength = input.length();
+        query(input, KeyboardLexicon.GLIDE);
+    }
+
     void letter(String key) {
-        if (!active()) return;
+        if (!active() || (!english && layout == Layout.HAND)) return;
+        if (gesture()) reset(false);
         if (!afterLookup.isEmpty()) {
             if (afterLookup.size() < 64) afterLookup.addLast(() -> letter(key));
             return;
@@ -184,8 +253,8 @@ final class TypingSession {
         if (direct) {
             write(key, false);
         } else {
-            if (raw.length() == 64) {
-                if (hasPinyin()) { host.explainPreedit(); return; }
+            if (raw.length() == (!english && layout == Layout.WUBI ? 4 : 64)) {
+                if (hasCode()) { host.explainPreedit(); return; }
                 if (!keepRaw()) return;
             }
             String word = raw + key;
@@ -194,7 +263,7 @@ final class TypingSession {
                 write(key, false);
             } else {
                 raw = word;
-                query(raw, english ? 2 : nine ? 1 : 0);
+                query(raw, english ? 2 : layout.mode);
             }
         }
         if (shift == 1) {
@@ -205,7 +274,7 @@ final class TypingSession {
 
     // Chinese preedit may be inserted literally only by an explicit raw-text choice.
     boolean keepRaw() {
-        if (!active()) return false;
+        if (!active() || gesture()) return false;
         if (!english && !raw.isEmpty() && !write(raw, false)) return false;
         reset(true);
         return true;
@@ -213,28 +282,49 @@ final class TypingSession {
 
     String display(Candidate candidate) {
         String text = candidate.text;
-        if (!english || raw.isEmpty() || text.isEmpty() || !Character.isUpperCase(raw.charAt(0)))
-            return text;
-        if (raw.length() > 1 && raw.equals(raw.toUpperCase(Locale.ROOT)))
+        if (!english || text.isEmpty()) return text;
+        if (gesture() ? shift == 0 : raw.isEmpty() || !Character.isUpperCase(raw.charAt(0))) return text;
+        if (gesture() ? shift == 2 : raw.length() > 1 && raw.equals(raw.toUpperCase(Locale.ROOT)))
             return text.toUpperCase(Locale.ROOT);
         return Character.toUpperCase(text.charAt(0)) + text.substring(1);
     }
 
     void choose(int request, Candidate candidate) {
-        if (request != revision || !active() || direct) return;
+        accept(request, candidate, true);
+    }
+
+    private void accept(int request, Candidate candidate, boolean tapped) {
+        if (request != revision || !active() || direct || !choices.contains(candidate)) return;
         int used = candidate.consumed;
-        if (used < 0 || used > raw.length() || (used == 0) != raw.isEmpty()) return;
+        if (gesture()) {
+            if (!tapped || gestureLength == 0 || used != gestureLength) return;
+        } else if (used < 0 || used > raw.length() || (used == 0) != raw.isEmpty()) return;
         String chosen = display(candidate);
         if (chosen.isEmpty() || !write(chosen, false)) return;
+        if (request != revision || !active()) return;
+        if (tapped && canLearn()) preferences.record(queryMode, candidate);
+        if (gesture()) {
+            reset(true);
+            if (shift == 1) {
+                shift = 0;
+                host.drawKeys();
+            }
+            return;
+        }
         raw = raw.substring(used);
         while (raw.startsWith("'")) raw = raw.substring(1);
         if (english) query("", 2);
-        else if (!raw.isEmpty()) query(raw, nine ? 1 : 0);
+        else if (!raw.isEmpty()) query(raw, layout.mode);
         else query(chosen, 3);
     }
 
     void backspace() {
         if (!active()) return;
+        if (gesture()) {
+            if (ink.size() != 0) undoStroke();
+            else reset(true);
+            return;
+        }
         if (!afterLookup.isEmpty()) {
             afterLookup.removeLast();
             return;
@@ -246,7 +336,7 @@ final class TypingSession {
                 return;
             }
             raw = shortened;
-            query(raw, english ? 2 : nine ? 1 : 0);
+            query(raw, english ? 2 : layout.mode);
             return;
         }
         reset(true);
@@ -259,6 +349,7 @@ final class TypingSession {
 
     void literal(String value) {
         if (!active()) return;
+        if (gesture()) { host.explainPreedit(); return; }
         if (direct) {
             write(value, false);
             return;
@@ -267,7 +358,7 @@ final class TypingSession {
             if (afterLookup.size() < 64) afterLookup.addLast(() -> literal(value));
             return;
         }
-        if (hasPinyin()) {
+        if (hasCode()) {
             if (choices.isEmpty()) {
                 host.explainPreedit();
                 return;
@@ -278,7 +369,7 @@ final class TypingSession {
                 host.explainPreedit();
                 return;
             }
-            choose(revision, candidate);
+            accept(revision, candidate, false);
             if (space || !raw.isEmpty()) return;
         }
         if (keepRaw()) write(value, false);
@@ -290,7 +381,7 @@ final class TypingSession {
     }
 
     void move(boolean right) {
-        if (hasPinyin()) { host.explainPreedit(); return; }
+        if (hasCode() || gesture()) { host.explainPreedit(); return; }
         if (keepRaw()) keyEvent(right ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT);
     }
 
@@ -301,7 +392,8 @@ final class TypingSession {
     }
 
     String enterLabel() {
-        if (!english && !raw.isEmpty()) return "原文";
+        if (gesture()) return "取消";
+        if (hasCode()) return "原文";
         switch (action()) {
             case EditorInfo.IME_ACTION_GO: return "前往";
             case EditorInfo.IME_ACTION_SEARCH: return "搜索";
@@ -313,11 +405,12 @@ final class TypingSession {
         }
     }
 
-    // This is the only editor action path. A Pinyin preedit tap only accepts raw input.
+    // This is the only editor action path. A Chinese preedit tap only accepts raw input.
     void enter() {
         if (!active()) return;
-        boolean pinyin = !english && !raw.isEmpty();
-        if (!keepRaw() || pinyin) return;
+        if (gesture()) { abort(); return; }
+        boolean code = hasCode();
+        if (!keepRaw() || code) return;
         int action = action();
         if (action > EditorInfo.IME_ACTION_NONE) field.performEditorAction(action);
         else if (multiline()) write("\n", false);

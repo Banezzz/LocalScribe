@@ -2,6 +2,10 @@ package org.localscribe;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -15,16 +19,19 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewConfiguration;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.*;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import org.localscribe.KeyboardLexicon.Candidate;
+import org.localscribe.TypingSession.Layout;
 import static org.localscribe.Design.*;
 
 final class TypingPanel extends LinearLayout implements TypingSession.Host {
-    private enum Page { LETTERS, NUMBERS, SYMBOLS, EXTRA, EMOJI }
+    private enum Page { LETTERS, NUMBERS, SYMBOLS, EXTRA, EMOJI, LAYOUTS }
     private static final String[] GROUPS = {"笑脸", "手势", "日常", "心情"};
     private static final String[] EMOJI = {
             "😀 😃 😄 😁 😆 😅 😂 🤣 😊 🙂 😉 😍 🤔 😭 😎 🥹",
@@ -38,6 +45,12 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     private final LinearLayout strip, keys;
     private final boolean compact;
     private Button enter, repeat;
+    private TypingPad pad;
+    private final List<Button> glideKeys = new ArrayList<>(26);
+    private TypingGlide glide;
+    private int trailPoints;
+    private final Path trail = new Path();
+    private final Paint trailPen = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Page page = Page.LETTERS;
     private int group, keyGeneration;
     private long lastShift, lastTip;
@@ -49,7 +62,13 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         super(ime);
         this.ime = ime;
         this.compact = compact;
-        typing = new TypingSession(this, lexicon);
+        trailPen.setColor(tone(ime, JADE));
+        trailPen.setAlpha(150);
+        trailPen.setStyle(Paint.Style.STROKE);
+        trailPen.setStrokeWidth(dp(4));
+        trailPen.setStrokeCap(Paint.Cap.ROUND);
+        trailPen.setStrokeJoin(Paint.Join.ROUND);
+        typing = new TypingSession(this, lexicon, new TypingPreferences(ime));
         setOrientation(VERTICAL);
         setSaveFromParentEnabled(false);
         setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -81,6 +100,8 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         stopRepeat();
         typing.detach();
         editor = null;
+        pad = null;
+        glideKeys.clear();
         strip.removeAllViews();
         keys.removeAllViews();
         keyGeneration++;
@@ -99,17 +120,22 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         return editor == e && ime.acceptsTyping(e, field);
     }
 
+    @Override public void clearTouches() {
+        if (pad != null) pad.resetTouch();
+        clearGlide();
+    }
+
     @Override public void explainPreedit() {
         long now = SystemClock.elapsedRealtime();
         if (now - lastTip < 1600) return;
         lastTip = now;
-        String note = "请先选词、点「原文」确认拼音，或退格清除";
+        String note = typing.gesture() ? "请点选候选或取消" : "请先选词、点「原文」确认编码，或退格清除";
         Toast.makeText(ime, note, Toast.LENGTH_SHORT).show();
         strip.announceForAccessibility(note);
     }
 
     boolean prepareSwitch() {
-        if (typing.hasPinyin()) {
+        if (typing.hasCode()) {
             explainPreedit();
             return false;
         }
@@ -118,17 +144,51 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     }
 
     boolean canSwitch() { return !typing.direct; }
-    boolean nine() { return typing.nine; }
+    boolean nine() { return typing.layout == Layout.NINE; }
     boolean canEmoji() { return !typing.numeric && !typing.password; }
 
     void switchLayout() {
+        select(nine() ? Layout.PINYIN : Layout.NINE);
+    }
+
+    private void select(Layout layout) {
         if (!canSwitch() || !prepareSwitch()) return;
-        typing.english = false;
-        typing.nine = !typing.nine;
+        typing.english = layout == null;
+        if (layout != null) typing.layout = layout;
         typing.shift = 0;
-        ime.getSharedPreferences("preferences", Context.MODE_PRIVATE)
-                .edit().putBoolean("nineKeys", typing.nine).apply();
+        if (layout == Layout.PINYIN || layout == Layout.NINE)
+            ime.getSharedPreferences("preferences", Context.MODE_PRIVATE)
+                    .edit().putBoolean("nineKeys", nine()).apply();
+        ime.layoutLabel();
         open(Page.LETTERS);
+    }
+
+    private void layouts() {
+        LinearLayout top = row();
+        for (Layout layout : Layout.values()) {
+            key(top, layout.label, "选择" + layout.label, 1,
+                    !typing.english && typing.layout == layout ? JADE : FOAM, () -> select(layout));
+        }
+        utility(row(), "英文 · 点按或滑行", "选择英文滑行", 1, () -> select(null));
+        if (typing.canLearn()) {
+            boolean enabled = typing.learning();
+            LinearLayout controls = row();
+            key(controls, enabled ? "本机选词 · 已开" : "本机选词 · 关",
+                    enabled ? "停用并清除本机选词" : "开启本机选词", 1, enabled ? JADE : FOAM,
+                    () -> typing.resetLearning(!enabled));
+            if (enabled) utility(controls, "清除记录", "清除本机选词", 1, () -> {
+                typing.resetLearning(true);
+                Toast.makeText(ime, "已清除本机选词", Toast.LENGTH_SHORT).show();
+            });
+            TextView note = new TextView(ime);
+            note.setText("仅存点选词项标识和次数，最多 256 项，关闭即清除");
+            note.setGravity(Gravity.CENTER);
+            note.setSingleLine(true);
+            note.setTextColor(tone(ime, MUTE));
+            note.setAutoSizeTextTypeUniformWithConfiguration(9, 13, 1, TypedValue.COMPLEX_UNIT_DIP);
+            keys.addView(note, new LayoutParams(-1, 0, .75f));
+        }
+        utility(row(), "返回", "返回键盘", 1, () -> open(Page.LETTERS));
     }
 
     void emoji() {
@@ -162,6 +222,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         else typing.shift = typing.shift == 1 && now - lastShift <= 450 ? 2 : 0;
         lastShift = now;
         drawKeys();
+        if (typing.gesture()) drawChoices();
     }
 
     private LinearLayout row() {
@@ -252,7 +313,8 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         b.setOnClickListener(v -> {
             if (generation == keyGeneration && b.isAttachedToWindow() && typing.active()) tap.run();
         });
-        LayoutParams params = new LayoutParams(0, -1, weight);
+        LayoutParams params = row.getOrientation() == VERTICAL
+                ? new LayoutParams(-1, 0, weight) : new LayoutParams(0, -1, weight);
         int gap = dp(compact ? 1 : 2);
         params.setMargins(gap, gap, gap, gap);
         row.addView(b, params);
@@ -275,8 +337,79 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         for (String token : letters.split("")) {
             if (token.isEmpty()) continue;
             String value = typing.shift == 0 ? token : token.toUpperCase(Locale.ROOT);
-            key(row, value, value, 1, -1, () -> typing.letter(value));
+            Button letter = key(row, value, value, 1, -1, () -> typing.letter(value));
+            if (typing.english && !typing.direct) glideKeys.add(letter);
         }
+    }
+
+    private void clearGlide() {
+        if (glide == null) return;
+        glide = null;
+        trail.rewind();
+        invalidate();
+    }
+
+    private void startGlide(float x, float y) {
+        clearGlide();
+        if (glideKeys.isEmpty() || !typing.active()) return;
+        TypingGlide next = new TypingGlide();
+        Rect bounds = new Rect();
+        for (Button key : glideKeys) {
+            key.getDrawingRect(bounds);
+            offsetDescendantRectToMyCoords(key, bounds);
+            next.key(Character.toLowerCase(key.getText().charAt(0)),
+                    bounds.left, bounds.top, bounds.right, bounds.bottom);
+        }
+        if (next.start(x, y, ViewConfiguration.get(ime).getScaledTouchSlop())) {
+            glide = next;
+            trailPoints = 0;
+            trail.moveTo(x, y);
+        }
+    }
+
+    @Override protected void dispatchDraw(Canvas canvas) {
+        super.dispatchDraw(canvas);
+        if (glide != null && glide.claimed()) canvas.drawPath(trail, trailPen);
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            startGlide(event.getX(), event.getY());
+        } else if (glide != null) {
+            if (action == MotionEvent.ACTION_CANCEL || event.getPointerCount() != 1 || !typing.active()) {
+                clearGlide();
+            } else if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
+                boolean claimed = glide.claimed();
+                for (int i = 0; i < event.getHistorySize(); i++) {
+                    float x = event.getHistoricalX(i), y = event.getHistoricalY(i);
+                    glide.move(x, y);
+                    if (trailPoints++ < 1024) trail.lineTo(x, y);
+                }
+                glide.move(event.getX(), event.getY());
+                if (trailPoints++ < 1024) trail.lineTo(event.getX(), event.getY());
+                if (glide.claimed()) {
+                    if (!claimed) {
+                        // Cancel only the original letter tap, including fast DOWN/UP sweeps.
+                        MotionEvent cancel = MotionEvent.obtain(event);
+                        cancel.setAction(MotionEvent.ACTION_CANCEL);
+                        super.dispatchTouchEvent(cancel);
+                        cancel.recycle();
+                    }
+                    if (action == MotionEvent.ACTION_UP) {
+                        String input = glide.input();
+                        clearGlide();
+                        if (input.isEmpty()) {
+                            typing.abort();
+                            Toast.makeText(ime, "滑行过长，请重试", Toast.LENGTH_SHORT).show();
+                        } else typing.glide(input);
+                    } else invalidate();
+                    return true;
+                }
+                if (action == MotionEvent.ACTION_UP) clearGlide();
+            }
+        }
+        return super.dispatchTouchEvent(event);
     }
 
     private final Runnable repeatDelete = new Runnable() {
@@ -296,6 +429,10 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         Button b = utility(row, "⌫", "退格", weight, typing::backspace);
         b.setOnLongClickListener(v -> {
             if (!typing.active()) return false;
+            if (typing.gesture()) {
+                typing.abort();
+                return true;
+            }
             stopRepeat();
             repeat = b;
             repeatDelete.run();
@@ -340,7 +477,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
                         if (dropped || !typing.active()) return true;
                         if (Math.abs(event.getX() - x) < step) break;
                         sliding = true;
-                        if (typing.hasPinyin()) {
+                        if (typing.hasCode() || typing.gesture()) {
                             explainPreedit();
                             dropped = true;
                             break;
@@ -374,7 +511,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         else utility(row, "123", "数字与符号", 1.25f, () -> open(Page.NUMBERS));
         if (canSwitch()) utility(row, typing.english ? "中" : "英", typing.english ? "切换中文" : "切换英文", 1, this::language);
         literal(row, typing.address ? (typing.email ? "@" : "/") : typing.english ? "," : "，");
-        space(row, typing.english ? "space" : typing.nine ? "九键 · 空格" : "拼音 · 空格", 3.2f);
+        space(row, typing.english ? "space" : typing.layout.label + " · 空格", 3.2f);
         literal(row, typing.english ? "." : "。");
         action(row, 1.65f);
     }
@@ -395,8 +532,11 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
                 if (!typing.active()) return false;
                 typing.shift = 2;
                 drawKeys();
+                if (typing.gesture()) drawChoices();
                 return true;
             });
+        } else if (typing.layout == Layout.WUBI) {
+            utility(third, "清除", "清空预编辑", 1.5f, this::abort);
         } else utility(third, "分词", "拼音分隔符", 1.5f, this::separator);
         letters(third, "zxcvbnm");
         erase(third, 1.5f);
@@ -406,6 +546,27 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     private void separator() {
         if (typing.buffer().isEmpty()) typing.literal("'");
         else if (!typing.buffer().endsWith("'")) typing.letter("'");
+    }
+
+    private void handwriting() {
+        LinearLayout area = row();
+        ((LayoutParams) area.getLayoutParams()).weight = 3;
+        LinearLayout left = column(area);
+        utility(left, "撤笔", "撤销上一笔", 1, typing::undoStroke);
+        utility(left, "清空", "清空手写", 1, this::abort);
+        pad = new TypingPad(ime, typing);
+        area.addView(pad, new LayoutParams(0, -1, 3));
+        LinearLayout right = column(area);
+        erase(right, 1);
+        utility(right, "布局", "选择输入布局", 1, () -> open(Page.LAYOUTS));
+        bottom(false);
+    }
+
+    private LinearLayout column(LinearLayout area) {
+        LinearLayout column = new LinearLayout(ime);
+        column.setOrientation(VERTICAL);
+        area.addView(column, new LayoutParams(0, -1, 1));
+        return column;
     }
 
     private void t9() {
@@ -485,13 +646,18 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
 
     @Override public void drawKeys() {
         stopRepeat();
+        clearGlide();
+        glideKeys.clear();
         keys.removeAllViews();
         enter = null;
+        pad = null;
         if (editor == null) return;
         if (expanded) expandedChoices();
         else if (typing.numeric) numberPad();
+        else if (page == Page.LAYOUTS) layouts();
         else if (page == Page.LETTERS) {
-            if (!typing.english && typing.nine) t9();
+            if (!typing.english && typing.layout == Layout.HAND) handwriting();
+            else if (!typing.english && nine()) t9();
             else alphabet();
         } else if (page == Page.EMOJI) emojiBoard();
         else symbols();
@@ -570,9 +736,14 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
             enter.setText(typing.enterLabel());
             enter.setContentDescription(typing.enterLabel());
         }
-        if (raw.isEmpty() && words.isEmpty()) {
+        if (!typing.gesture() && raw.isEmpty() && words.isEmpty()) {
             TextView note = new TextView(ime);
-            note.setText(hint);
+            if (canSwitch() && page != Page.LAYOUTS)
+                utility(strip, "布局", "键盘布局", 1.4f, () -> open(Page.LAYOUTS));
+            note.setText(page == Page.LAYOUTS ? "选择键盘布局" :
+                    typing.english && !typing.direct ? "英文 · 点按或滑行选词" :
+                    !typing.english && typing.layout == Layout.HAND ? "按笔顺写单字，点选上屏" :
+                    !typing.english && typing.layout == Layout.WUBI ? "五笔 86 · 最多四码" : hint);
             note.setSingleLine(true);
             note.setTextSize(13);
             note.setTextColor(Design.tone(ime, MUTE));
@@ -583,13 +754,16 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
             utility(strip, "▶", "光标右移", 1, () -> typing.move(true));
             return;
         }
-        if (!raw.isEmpty()) {
+        if (typing.gesture()) {
+            Button cancel = utility(strip, "取消", "取消轨迹输入", 0, this::abort);
+            cancel.setLayoutParams(new LayoutParams(dp(52), -1));
+        } else if (!raw.isEmpty()) {
             int request = typing.revision();
             Button source = utility(strip, raw, "保留原文 " + raw, 1.3f, () -> {
                 if (typing.revision() == request) typing.keepRaw();
             });
             source.setLayoutParams(new LayoutParams(dp(compact ? 114 : 78), -1));
-            if (typing.nine && !typing.english && !words.isEmpty()) {
+            if (nine() && !typing.english && !words.isEmpty()) {
                 String reading = words.get(0).reading;
                 if (reading != null && !reading.isEmpty()) {
                     source.setSingleLine(false);
@@ -604,9 +778,10 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         LinearLayout list = new LinearLayout(ime);
         bar.addView(list, new FrameLayout.LayoutParams(-2, -1));
         fillStrip(bar, list, words);
-        if (!raw.isEmpty() && words.isEmpty()) {
+        if (words.isEmpty()) {
             TextView note = new TextView(ime);
-            note.setText(typing.waiting() ? "查询中…" : "点原文保留输入");
+            note.setText(typing.waiting() ? "查询中…" : !typing.gesture() ? "点原文保留输入" :
+                    typing.english ? "请重新滑行" : "请继续书写或重试");
             note.setTextColor(tone(ime, MUTE));
             note.setGravity(Gravity.CENTER);
             note.setPadding(dp(8), 0, 0, 0);
