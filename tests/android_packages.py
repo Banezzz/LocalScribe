@@ -50,6 +50,20 @@ def verify_elf(data, name):
     require(loads > 0, "No ELF load segments: " + name)
 
 
+def verify_resources(pkg):
+    lexicon = pkg.getinfo("assets/mobile.lex")
+    require(lexicon.compress_type == zipfile.ZIP_DEFLATED, "Uncompressed mobile dictionary")
+    data = pkg.read(lexicon)
+    require(data == (root / "keyboard/mobile.lex").read_bytes(), "Wrong mobile dictionary")
+    digest = hashlib.sha256(data).hexdigest().encode("ascii")
+    require(pkg.read("assets/mobile.lex.sha256") in (digest, digest + b"\n"),
+            "Wrong dictionary SHA-256")
+    for attribution in (root / "licenses").rglob("*"):
+        if attribution.is_file():
+            name = attribution.relative_to(root).as_posix()
+            require(pkg.read("assets/" + name) == attribution.read_bytes(), "Wrong attribution " + name)
+
+
 def verify_apk(apk):
     with zipfile.ZipFile(apk) as pkg:
         files = set(pkg.namelist())
@@ -57,13 +71,7 @@ def verify_apk(apk):
         for model in ("catalog.json", "onnx.json", "dual.json", "voice.json", "professional.txt"):
             require(pkg.read("assets/" + model) == (root / "models" / model).read_bytes(),
                     "Unexpected model manifest " + model)
-        lexicon = pkg.getinfo("assets/mobile.lex")
-        require(lexicon.compress_type == zipfile.ZIP_STORED, "Dictionary must support openFd")
-        require(pkg.read(lexicon) == (root / "keyboard/mobile.lex").read_bytes(),
-                "Wrong mobile dictionary")
-        for attribution in (root / "licenses").glob("*.txt"):
-            require(pkg.read("assets/licenses/" + attribution.name) == attribution.read_bytes(),
-                    "Wrong attribution " + attribution.name)
+        verify_resources(pkg)
 
         weights = {"assets/x160.tar.bz2": fast["archive"]}
         for filename in ("speaker.onnx", "segment.onnx"):
