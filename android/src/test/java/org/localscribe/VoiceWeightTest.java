@@ -83,6 +83,9 @@ public class VoiceWeightTest {
         for (byte[] bad : new byte[][] {wrong, new byte[data.length - 1], new byte[data.length + 1]})
             assertThrows(IOException.class, () -> install(bad));
         assertThrows(IOException.class, () -> weight.install(() -> null, this, p -> {}));
+        assertThrows(IOException.class, () -> weight.install(() -> new ByteArrayInputStream(data) {
+            @Override public void close() throws IOException { throw new IOException("Provider failed"); }
+        }, this, p -> {}));
         assertThrows(SecurityException.class, () -> weight.install(() -> {
             throw new SecurityException("Permission revoked");
         }, this, p -> {}));
