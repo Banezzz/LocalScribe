@@ -190,3 +190,20 @@ final class BridgePulse {
     }
     deinit { if token >= 0 { notify_cancel(token) } }
 }
+
+// Local input policy only. A touch ending before the host acknowledged
+// Start must cancel, never trigger an independent Start on a later poll.
+struct SpaceDictation {
+    enum Outcome { case wait, cancel, stop, collect }
+    let startY: CGFloat
+
+    func outcome(y: CGFloat, released: Bool, phase: KeyboardBridge.Phase) -> Outcome {
+        if startY - y >= 40 { return .cancel }
+        guard released else { return .wait }
+        switch phase {
+        case .idle, .failed: return .cancel
+        case .listening: return .stop
+        case .processing, .finished: return .collect
+        }
+    }
+}

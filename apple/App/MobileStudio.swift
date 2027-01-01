@@ -289,7 +289,7 @@ struct MobileKeyboard: View {
                         Label("结束并新开 3 分钟", systemImage: "arrow.clockwise").mobileAction()
                     }.buttonStyle(.plain)
                 } else {
-                    Text("切到 LocalScribe 键盘。点麦克风开始，再点停止。")
+                    Text("点麦克风开始，再点停止。也可在普通输入框长按空格说话，松手转录，上滑取消。横滑空格仍可移动光标。")
                 }
                 Text("剩余 \(KeyboardBridge.Menu.minimumStart) 秒时不再开始新录音。最后 \(KeyboardBridge.Menu.finishReserve) 秒留给转录和核对，过期后结果清除。")
                     .font(.caption).foregroundStyle(.secondary)

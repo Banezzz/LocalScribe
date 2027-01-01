@@ -3,6 +3,15 @@ import Foundation
 @MainActor @main
 struct KeyboardCheck {
     static func main() throws {
+        let press = SpaceDictation(startY: 100)
+        precondition(press.outcome(y: 85, released: false, phase: .listening) == .wait)
+        precondition(press.outcome(y: 60, released: false, phase: .listening) == .cancel)
+        precondition(press.outcome(y: 59, released: true, phase: .finished) == .cancel)
+        precondition(press.outcome(y: 90, released: true, phase: .idle) == .cancel)
+        precondition(press.outcome(y: 110, released: true, phase: .listening) == .stop)
+        precondition(press.outcome(y: 100, released: false, phase: .finished) == .wait)
+        precondition(press.outcome(y: 100, released: true, phase: .processing) == .collect)
+        precondition(press.outcome(y: 100, released: true, phase: .finished) == .collect)
         let session = KeyboardBridge.Menu(deadline: 200)
         precondition(session.remaining(at: 20) == 180)
         precondition(session.remaining(at: 199.8) == 1)

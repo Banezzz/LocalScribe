@@ -10,6 +10,7 @@ final class KeyboardViewController: UIInputViewController {
         let preset: Int
         let started = Date()
         var action: KeyboardBridge.Action = .start
+        var hold: SpaceDictation?
     }
 
     private let titleLabel = UILabel()
@@ -55,6 +56,7 @@ final class KeyboardViewController: UIInputViewController {
     private var document: UUID?
     private var secure = false
     private var inputEpoch = UUID()
+    private var spaceEpoch: UUID?
     private var queryID = UUID()
     private var fetching = false
     private var pendingKey: String?
@@ -237,6 +239,16 @@ final class KeyboardViewController: UIInputViewController {
 
         board.onAction = { [weak self] in self?.press($0) }
         board.moveCaret = { [weak self] in self?.move($0) }
+        board.armSpaceDictation = { [weak self] in
+            guard let self, self.canHoldSpace, self.menu?.canStart() == true else { return false }
+            self.spaceEpoch = self.inputEpoch
+            return true
+        }
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(holdSpace(_:)))
+        hold.minimumPressDuration = 0.42
+        hold.allowableMovement = 10
+        hold.delegate = board
+        view.addGestureRecognizer(hold)
         board.stopDeleting = { [weak self] in self?.stopDeleting() }
         refreshKeyboard()
         render(nil)
@@ -476,7 +488,9 @@ final class KeyboardViewController: UIInputViewController {
         more.isEnabled = !composition.choices.isEmpty
         more.setImage(UIImage(systemName: isExpanded ? "chevron.up" : "chevron.down"), for: .normal)
         more.accessibilityLabel = isExpanded ? "收起候选" : "展开候选"
-        board.isHidden = voice || isExpanded
+        // Do not remove the original hit view during a held gesture.
+        board.isHidden = (voice && job?.hold == nil) || isExpanded
+        board.accessibilityElementsHidden = voice
         expanded.isHidden = voice || !isExpanded
         layout.composing = candidateMode
         board.display(layout, ink: composition.ink)
@@ -786,7 +800,46 @@ final class KeyboardViewController: UIInputViewController {
 
     private let renewPrompt = "会话即将结束，已暂停新听写。请回到 LocalScribe 的「键盘」页开启新会话。"
 
+    private var canHoldSpace: Bool {
+        manual && eligible && layout.field == .text && layout.page == .letters
+            && !secure && !isExpanded && composition.raw.isEmpty && !board.tracing
+    }
+
+    @objc private func holdSpace(_ gesture: UILongPressGestureRecognizer) {
+        let y = gesture.location(in: view).y
+        if gesture.state == .began {
+            guard spaceEpoch == inputEpoch, canHoldSpace else { return }
+            startOrStop(hold: SpaceDictation(startY: y))
+            return
+        }
+        guard let active = job, let hold = active.hold else { return }
+        guard gesture.state == .changed || gesture.state == .ended, spaceEpoch == inputEpoch,
+              sameField, eligible, let status = bridge?.readStatus(), status.ticket == active.ticket,
+              status.menu.remaining() > 0, status.request == active.request || status.phase == .idle else {
+            endJob("已取消听写")
+            return
+        }
+        switch hold.outcome(y: y, released: gesture.state == .ended, phase: status.phase) {
+        case .wait: return
+        case .cancel:
+            endJob("已取消听写")
+        case .stop:
+            job?.hold = nil
+            job?.action = .stop
+            heartbeat = .distantPast
+            poll()
+        case .collect:
+            job?.hold = nil
+            poll()
+        }
+    }
+
     @objc private func toggle() {
+        guard job?.hold == nil else { return }
+        startOrStop(hold: nil)
+    }
+
+    private func startOrStop(hold: SpaceDictation?) {
         guard sameField, !secure, !layout.numeric else { return }
         guard composition.raw.isEmpty else {
             notice("请先选词或取消输入，再开始听写")
@@ -815,7 +868,7 @@ final class KeyboardViewController: UIInputViewController {
             preferences.unload()
             discardComposition()
             hint.isHidden = true
-            job = Job(document: textDocumentProxy.documentIdentifier, ticket: status.ticket, preset: preset)
+            job = Job(document: textDocumentProxy.documentIdentifier, ticket: status.ticket, preset: preset, hold: hold)
             messageUntil = .distantPast
         }
         heartbeat = .distantPast
@@ -903,7 +956,7 @@ final class KeyboardViewController: UIInputViewController {
             endJob(renewPrompt)
             return
         }
-        if status.phase == .finished && compare.isHidden {
+        if status.phase == .finished && compare.isHidden && active.hold == nil {
             guard let reply = delivery(active) else { endJob("结果已失效，请重新听写"); return }
             switch reply {
             case .preview:
@@ -999,11 +1052,15 @@ final class KeyboardViewController: UIInputViewController {
         record.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
         record.setTitleColor(.white, for: .normal)
         record.accessibilityLabel = nil
-        record.isEnabled = listening
+        record.isEnabled = listening && active.hold == nil
         record.backgroundColor = listening ? MobilePalette.recording : MobilePalette.action
         record.tintColor = .white
         record.setImage(UIImage(systemName: listening ? "stop.fill" : "waveform"), for: .normal)
-        record.setTitle(listening ? "  停止并转录" : "  处理中", for: .normal)
+        if active.hold != nil {
+            record.setTitle(listening ? "  松手转录 · 上滑取消" : "  松手结束", for: .normal)
+        } else {
+            record.setTitle(listening ? "  停止并转录" : "  处理中", for: .normal)
+        }
         let left = status?.menu.remaining() ?? 0
         let clock = String(format: "%02d:%02d", left / 60, left % 60)
         voiceClock.textColor = left <= KeyboardBridge.Menu.minimumStart ? MobilePalette.warning : MobilePalette.muted
