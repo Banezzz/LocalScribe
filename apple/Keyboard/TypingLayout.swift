@@ -164,7 +164,8 @@ struct GlideTrace {
     private let pitch: CGFloat
     private let tap: String
     private var previous: CGPoint
-    private var distance: CGFloat = 0
+    private var reach: CGFloat = 0
+    private var travel: CGFloat = 0
     private var letters: String
     private var invalid = false
 
@@ -178,9 +179,11 @@ struct GlideTrace {
 
     mutating func move(to point: CGPoint, keyAt: (CGPoint) -> String?) {
         guard !invalid else { return }
-        distance = max(distance, hypot(point.x - origin.x, point.y - origin.y) / pitch)
+        reach = max(reach, hypot(point.x - origin.x, point.y - origin.y) / pitch)
         let dx = point.x - previous.x, dy = point.y - previous.y
-        let steps = max(1, Int(ceil(hypot(dx, dy) * 5 / pitch)))
+        let length = hypot(dx, dy) / pitch
+        travel += length
+        let steps = max(1, Int(ceil(length * 5)))
         guard steps <= 128 else { invalid = true; return }
         for i in 1...steps {
             let t = CGFloat(i) / CGFloat(steps)
@@ -194,8 +197,10 @@ struct GlideTrace {
 
     var result: TypingLayout.Action? {
         guard !invalid else { return nil }
-        if distance < 0.72 { return .letter(tap) }
-        guard distance >= 1.2, KeyboardComposition.Mode.glide.accepts(letters) else { return nil }
+        if reach < 0.72 { return .letter(tap) }
+        // A deliberate out-and-back like "pop" can stay within one key pitch.
+        guard reach >= 1.2 || (reach >= 0.85 && travel >= 1.65),
+              KeyboardComposition.Mode.glide.accepts(letters) else { return nil }
         return .glide(letters)
     }
 }
