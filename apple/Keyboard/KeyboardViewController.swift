@@ -47,6 +47,8 @@ final class KeyboardViewController: UIInputViewController {
     private var layout = TypingLayout()
     private var composition = KeyboardComposition()
     private let lexicon = KeyboardLexicon()
+    private let preferences = LocalWordPreferences(enabled: UserDefaults.standard.bool(forKey: "manual.wordPicks"))
+    private var rankingAllowed = false
     private var document: UUID?
     private var secure = false
     private var inputEpoch = UUID()
@@ -306,9 +308,31 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    // The proxy exposes traits, not a general permission to learn. Require
+    // explicit positive prediction or correction and reject missing signals.
+    private var allowsWordPicks: Bool {
+        guard preferences.enabled else { return false }
+        let proxy = textDocumentProxy
+        guard proxy.responds(to: #selector(getter: UITextInputTraits.textContentType)),
+              proxy.responds(to: #selector(getter: UITextInputTraits.passwordRules)) else { return false }
+        let content: UITextContentType? = proxy.textContentType ?? nil
+        let rules: UITextInputPasswordRules? = proxy.passwordRules ?? nil
+        func setting<T: Equatable>(_ trait: T?, yes: T, standard: T) -> LearningField.Setting? {
+            guard let trait else { return nil }
+            return trait == yes ? .yes : (trait == standard ? .standard : .no)
+        }
+        return LearningField(ordinaryText: proxy.keyboardType == .default, secure: proxy.isSecureTextEntry,
+                             unmarked: content == nil && rules == nil,
+                             correction: setting(proxy.autocorrectionType, yes: .yes, standard: .default),
+                             spelling: setting(proxy.spellCheckingType, yes: .yes, standard: .default),
+                             prediction: setting(proxy.inlinePredictionType, yes: .yes, standard: .default))
+            .permitsRanking
+    }
+
     private var sameField: Bool {
         document == textDocumentProxy.documentIdentifier && field == layout.field
             && secure == (textDocumentProxy.isSecureTextEntry == true)
+            && rankingAllowed == allowsWordPicks
     }
 
     private func bindIfChanged() {
@@ -324,6 +348,8 @@ final class KeyboardViewController: UIInputViewController {
         board.cancelScrubbing()
         document = textDocumentProxy.documentIdentifier
         secure = textDocumentProxy.isSecureTextEntry == true
+        rankingAllowed = allowsWordPicks
+        layoutSwitch.menu = nil
         layout.field = field
         layout.english = false
         layout.returnLabel = returnTitle
@@ -333,6 +359,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func resetInput() {
         inputEpoch = UUID()
+        preferences.unload()
         layoutSwitch.menu = nil
         endJob()
         discardComposition()
@@ -347,12 +374,14 @@ final class KeyboardViewController: UIInputViewController {
         timer != nil && job == nil && viewIfLoaded?.window != nil && sameField
     }
 
-    private func write(_ text: String) {
-        guard manual, !text.isEmpty else { return }
+    @discardableResult
+    private func write(_ text: String) -> Bool {
+        guard manual, !text.isEmpty else { return false }
         isWriting = true
         textDocumentProxy.insertText(text)
         isWriting = false
         bindIfChanged()
+        return true
     }
 
     private func move(_ offset: Int) {
@@ -427,9 +456,11 @@ final class KeyboardViewController: UIInputViewController {
             guard let self, self.queryID == id, self.manual,
                   ProcessInfo.processInfo.systemUptime < self.deadline else { return }
             self.fetching = false
-            self.composition.replaceSuggestions(result.map {
-                .init(text: $0.text, reading: $0.reading, consumed: $0.consumed)
-            }, for: query)
+            let items = result.map {
+                KeyboardComposition.Choice(text: $0.text, reading: $0.reading, consumed: $0.consumed)
+            }
+            self.composition.replaceSuggestions(self.preferences.ranked(items, allowed: self.rankingAllowed),
+                                                for: query)
             self.suggestions.display(self.composition.choices, reading: query.mode == .nine) { [weak self] index in
                 self?.select(index, query: id)
             }
@@ -454,9 +485,17 @@ final class KeyboardViewController: UIInputViewController {
 
     private func select(_ index: Int, query: UUID) {
         guard query == queryID, manual, ProcessInfo.processInfo.systemUptime < deadline,
-              let text = composition.select(index) else { return }
+              composition.choices.indices.contains(index) else { return }
+        let item = composition.choices[index]
+        let epoch = inputEpoch
+        guard let text = composition.select(index) else { return }
         if board.tracing { board.cancelTouches() }
-        write(text)
+        // Only an explicit tap that survived delivery to the same field learns.
+        // Space, punctuation, literal insertion and dictation never enter here.
+        if write(text), epoch == inputEpoch, manual {
+            do { try preferences.recordTap(item, allowed: rankingAllowed) }
+            catch { notice("未能保存本次选词偏好") }
+        }
         updateCandidates()
     }
 
@@ -523,10 +562,36 @@ final class KeyboardViewController: UIInputViewController {
                 self.changedMode()
             }
         }
+        let enabled = preferences.enabled
+        let status = enabled ? (rankingAllowed ? "已开" : "此处暂停") : "已关"
+        let toggle = UIAction(title: enabled ? "停用并清除" : "开启本机选词排序") { [weak self] _ in
+            guard let self, self.inputEpoch == epoch, self.canChangeMode else { return }
+            self.changePreferences(!enabled)
+        }
+        let clear = UIAction(title: "清除选词偏好", attributes: .destructive) { [weak self] _ in
+            guard let self, self.inputEpoch == epoch, self.canChangeMode else { return }
+            self.changePreferences(nil)
+        }
+        toggle.subtitle = "只统计点选候选的标识和次数，不保存原文"
         layoutSwitch.menu = UIMenu(children: [
             UIMenu(options: .displayInline, children: chinese),
-            UIMenu(options: .displayInline, children: english)
+            UIMenu(options: .displayInline, children: english),
+            UIMenu(title: "本机选词 · " + status, children: [toggle, clear])
         ])
+    }
+
+    private func changePreferences(_ value: Bool?) {
+        discardComposition()
+        do {
+            if let value { try preferences.setEnabled(value) }
+            else { try preferences.clear() }
+            if value == true {
+                notice(allowsWordPicks ? "本机选词排序已开启" : "已开启，当前输入框不使用或记录选词偏好")
+            } else { notice(value == false ? "本机选词已停用并清除" : "已清除选词偏好") }
+        } catch { notice("清除失败，请稍后重试") }
+        UserDefaults.standard.set(preferences.enabled, forKey: "manual.wordPicks")
+        rankingAllowed = allowsWordPicks
+        configureModes()
     }
 
     private var canChangeMode: Bool {
@@ -691,6 +756,7 @@ final class KeyboardViewController: UIInputViewController {
                 return
             }
             board.cancelScrubbing()
+            preferences.unload()
             discardComposition()
             hint.isHidden = true
             job = Job(document: textDocumentProxy.documentIdentifier, ticket: status.ticket, preset: preset)
