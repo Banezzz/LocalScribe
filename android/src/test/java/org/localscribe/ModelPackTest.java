@@ -120,6 +120,12 @@ public class ModelPackTest {
         }
         byte[] data = archive("readme");
         ModelPack bundled = packaged(data);
+        byte[] corrupt = data.clone();
+        corrupt[0] ^= 1;
+        IOException failure = assertThrows(IOException.class, () ->
+            bundled.build(target(), u -> new ByteArrayInputStream(corrupt), p -> {}));
+        assertTrue(failure.getMessage().contains("SHA-256"));
+        assertEquals(0, temp.getRoot().list().length);
         for (int threshold : new int[]{1, 100}) {
             assertThrows(InterruptedIOException.class,
                 () -> bundled.build(target(), u -> new ByteArrayInputStream(data), percent -> {
@@ -157,22 +163,43 @@ public class ModelPackTest {
         return new JSONArray(new String(Files.readAllBytes(new File(root, name).toPath()), UTF_8));
     }
 
-    @Test public void bundledArchiveMustMatchCatalogBeforeDecompression() throws Exception {
+    @Test public void starterCopiesOneVerifiedAssetWithoutReplacingExistingFiles() throws Exception {
         byte[] data = archive("readme");
+        byte[] assembled = {76,83,65,50,3,2,0,0,0,0,0,0,0,65,66,3,0,0,0,0,0,0,0,67,68,69};
         JSONObject record = profile(3, 26).put("id", "x-asr-160").put("filename", "x-asr-160.lsasr")
+            .put("sha256", part("", assembled).getString("sha256"))
             .put("archive", part(GH + "sample.tar.bz2", data))
             .put("files", new JSONArray().put("encoder.onnx").put("tokenizer/vocab.json"));
         ModelPack pack = new ModelPack(record);
-        assertThrows(IOException.class, () -> pack.buildStarter(target(), url -> null, p -> {}));
-        byte[] bad = data.clone();
+        assertTrue(pack.starterSpace() < pack.requiredSpace());
+        assertThrows(IOException.class, () -> pack.copyStarter(target(), name -> null, p -> {}));
+        byte[] bad = assembled.clone();
         bad[0] ^= 1;
         IOException failure = assertThrows(IOException.class, () ->
-            pack.buildStarter(target(), url -> new ByteArrayInputStream(bad), p -> {}));
+            pack.copyStarter(target(), name -> new ByteArrayInputStream(bad), p -> {}));
         assertTrue(failure.getMessage().contains("SHA-256"));
+        for (int length : new int[]{25, 27}) {
+            assertThrows(IOException.class, () -> pack.copyStarter(target(),
+                name -> new ByteArrayInputStream(Arrays.copyOf(assembled, length)), p -> {}));
+        }
+        for (int threshold : new int[]{1, 100}) {
+            assertThrows(InterruptedIOException.class, () -> pack.copyStarter(target(),
+                name -> new ByteArrayInputStream(assembled), p -> {
+                    if (p >= threshold) throw new InterruptedIOException();
+                }));
+        }
         assertEquals(0, temp.getRoot().list().length);
-        pack.buildStarter(target(), url -> new ByteArrayInputStream(data), p -> {});
-        assertArrayEquals(new byte[]{76,83,65,50,3,2,0,0,0,0,0,0,0,65,66,3,0,0,0,0,0,0,0,67,68,69},
-            Files.readAllBytes(target().toPath()));
+        List<String> opened = new ArrayList<>();
+        pack.copyStarter(target(), name -> {
+            opened.add(name);
+            return new ByteArrayInputStream(assembled);
+        }, p -> {});
+        assertEquals(Collections.singletonList("x-asr-160.lsasr"), opened);
+        assertArrayEquals(assembled, Files.readAllBytes(target().toPath()));
+        Files.write(target().toPath(), B);
+        assertThrows(IOException.class, () -> pack.copyStarter(target(),
+            name -> new ByteArrayInputStream(assembled), p -> {}));
+        assertArrayEquals(B, Files.readAllBytes(target().toPath()));
         assertArrayEquals(new String[]{"result.lsasr"}, temp.getRoot().list());
     }
 
@@ -183,7 +210,10 @@ public class ModelPackTest {
         assertEquals("x-asr-160", pack.id);
         String output = System.getenv("LS_X160_OUTPUT");
         File file = output == null ? target() : new File(output);
-        pack.buildStarter(file, url -> new FileInputStream(archive), p -> {});
+        pack.build(file, url -> new FileInputStream(archive), p -> {});
         assertEquals(pack.bytes, file.length());
+        File copy = new File(temp.getRoot(), "starter.lsasr");
+        pack.copyStarter(copy, name -> new FileInputStream(file), p -> {});
+        assertEquals(-1, Files.mismatch(file.toPath(), copy.toPath()));
     }
 }
