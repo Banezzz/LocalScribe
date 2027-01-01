@@ -16,6 +16,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 // One client per IME service. No keystroke history, context requests, or disk writes.
 final class KeyboardLexicon {
+    static final int WUBI = 4, GLIDE = 5, INK = 6;
     static { System.loadLibrary("localscribe"); }
     private static native long mapAsset(int fd, long offset, long length);
     private static native byte[] candidates(long handle, byte[] input, int mode);
@@ -58,7 +59,9 @@ final class KeyboardLexicon {
     }
 
     private List<Candidate> query(String input, int mode) {
-        if (input.isEmpty() || input.indexOf(0) >= 0 || mode < 0 || mode > 3)
+        int max = mode == INK ? 1024 : mode == WUBI ? 4 : mode == 3 ? 256 : 64;
+        if (input.length() < (mode == GLIDE ? 3 : 1) || input.length() > max
+                || input.indexOf(0) >= 0 || mode < 0 || mode > INK)
             return Collections.emptyList();
         if (handle == 0) {
             try (AssetFileDescriptor asset = assets.openFd("mobile.lex")) {
@@ -81,7 +84,7 @@ final class KeyboardLexicon {
             try {
                 int used = Integer.parseInt(line.substring(0, tab));
                 if (mode == 3 ? used != 0 : (used <= 0 || used > input.length())) continue;
-                if (mode == 2 && used != input.length()) continue;
+                if ((mode == 2 || mode >= WUBI) && used != input.length()) continue;
                 rows.add(new Candidate(line.substring(tab+1, next), line.substring(next+1), used));
             } catch (NumberFormatException ignored) { /* Drop a malformed row, not the current edit. */ }
         }

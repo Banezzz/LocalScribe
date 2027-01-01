@@ -12,10 +12,11 @@ Java_org_localscribe_KeyboardLexicon_mapAsset(JNIEnv*, jclass, jint fd, jlong st
 
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_org_localscribe_KeyboardLexicon_candidates(JNIEnv* env, jclass, jlong token, jbyteArray input, jint mode) {
-    if (!token || !input || mode < 0 || mode > 3) return nullptr;
+    if (!token || !input || mode < 0 || mode > 6) return nullptr;
     auto length = env->GetArrayLength(input);
-    if (length <= 0 || length > (mode == 3 ? 256 : 64)) return nullptr;
-    std::array<char,257> key{};
+    const int maxBytes = mode == 6 ? 1024 : mode == 4 ? 4 : mode == 3 ? 256 : 64;
+    if (length < (mode == 5 ? 3 : 1) || length > maxBytes) return nullptr;
+    std::array<char,1025> key{};
     env->GetByteArrayRegion(input, 0, length, reinterpret_cast<jbyte*>(key.data()));
     if (env->ExceptionCheck() || std::memchr(key.data(), 0, length)) return nullptr;
     auto text = ls_keys_lookup(reinterpret_cast<void*>(token), key.data(), mode, 96);

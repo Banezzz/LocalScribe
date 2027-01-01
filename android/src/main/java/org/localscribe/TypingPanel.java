@@ -21,10 +21,11 @@ import android.widget.*;
 import java.util.List;
 import java.util.Locale;
 import org.localscribe.KeyboardLexicon.Candidate;
+import org.localscribe.TypingSession.Layout;
 import static org.localscribe.Design.*;
 
 final class TypingPanel extends LinearLayout implements TypingSession.Host {
-    private enum Page { LETTERS, NUMBERS, SYMBOLS, EXTRA, EMOJI }
+    private enum Page { LETTERS, NUMBERS, SYMBOLS, EXTRA, EMOJI, LAYOUTS }
     private static final String[] GROUPS = {"笑脸", "手势", "日常", "心情"};
     private static final String[] EMOJI = {
             "😀 😃 😄 😁 😆 😅 😂 🤣 😊 🙂 😉 😍 🤔 😭 😎 🥹",
@@ -103,13 +104,13 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         long now = SystemClock.elapsedRealtime();
         if (now - lastTip < 1600) return;
         lastTip = now;
-        String note = "请先选词、点「原文」确认拼音，或退格清除";
+        String note = "请先选词、点「原文」确认编码，或退格清除";
         Toast.makeText(ime, note, Toast.LENGTH_SHORT).show();
         strip.announceForAccessibility(note);
     }
 
     boolean prepareSwitch() {
-        if (typing.hasPinyin()) {
+        if (typing.hasCode()) {
             explainPreedit();
             return false;
         }
@@ -118,17 +119,33 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     }
 
     boolean canSwitch() { return !typing.direct; }
-    boolean nine() { return typing.nine; }
+    boolean nine() { return typing.layout == Layout.NINE; }
     boolean canEmoji() { return !typing.numeric && !typing.password; }
 
     void switchLayout() {
+        select(nine() ? Layout.PINYIN : Layout.NINE);
+    }
+
+    private void select(Layout layout) {
         if (!canSwitch() || !prepareSwitch()) return;
-        typing.english = false;
-        typing.nine = !typing.nine;
+        typing.english = layout == null;
+        if (layout != null) typing.layout = layout;
         typing.shift = 0;
-        ime.getSharedPreferences("preferences", Context.MODE_PRIVATE)
-                .edit().putBoolean("nineKeys", typing.nine).apply();
+        if (layout == Layout.PINYIN || layout == Layout.NINE)
+            ime.getSharedPreferences("preferences", Context.MODE_PRIVATE)
+                    .edit().putBoolean("nineKeys", nine()).apply();
+        ime.layoutLabel();
         open(Page.LETTERS);
+    }
+
+    private void layouts() {
+        LinearLayout top = row();
+        for (Layout layout : Layout.values()) {
+            key(top, layout.label, "选择" + layout.label, 1,
+                    !typing.english && typing.layout == layout ? JADE : FOAM, () -> select(layout));
+        }
+        utility(row(), "英文", "选择英文", 1, () -> select(null));
+        utility(row(), "返回", "返回键盘", 1, () -> open(Page.LETTERS));
     }
 
     void emoji() {
@@ -340,7 +357,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
                         if (dropped || !typing.active()) return true;
                         if (Math.abs(event.getX() - x) < step) break;
                         sliding = true;
-                        if (typing.hasPinyin()) {
+                        if (typing.hasCode()) {
                             explainPreedit();
                             dropped = true;
                             break;
@@ -374,7 +391,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         else utility(row, "123", "数字与符号", 1.25f, () -> open(Page.NUMBERS));
         if (canSwitch()) utility(row, typing.english ? "中" : "英", typing.english ? "切换中文" : "切换英文", 1, this::language);
         literal(row, typing.address ? (typing.email ? "@" : "/") : typing.english ? "," : "，");
-        space(row, typing.english ? "space" : typing.nine ? "九键 · 空格" : "拼音 · 空格", 3.2f);
+        space(row, typing.english ? "space" : typing.layout.label + " · 空格", 3.2f);
         literal(row, typing.english ? "." : "。");
         action(row, 1.65f);
     }
@@ -397,6 +414,8 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
                 drawKeys();
                 return true;
             });
+        } else if (typing.layout == Layout.WUBI) {
+            utility(third, "清除", "清空预编辑", 1.5f, this::abort);
         } else utility(third, "分词", "拼音分隔符", 1.5f, this::separator);
         letters(third, "zxcvbnm");
         erase(third, 1.5f);
@@ -490,8 +509,9 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         if (editor == null) return;
         if (expanded) expandedChoices();
         else if (typing.numeric) numberPad();
+        else if (page == Page.LAYOUTS) layouts();
         else if (page == Page.LETTERS) {
-            if (!typing.english && typing.nine) t9();
+            if (!typing.english && nine()) t9();
             else alphabet();
         } else if (page == Page.EMOJI) emojiBoard();
         else symbols();
@@ -572,7 +592,10 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         }
         if (raw.isEmpty() && words.isEmpty()) {
             TextView note = new TextView(ime);
-            note.setText(hint);
+            if (canSwitch() && page != Page.LAYOUTS)
+                utility(strip, "布局", "键盘布局", 1.4f, () -> open(Page.LAYOUTS));
+            note.setText(page == Page.LAYOUTS ? "选择键盘布局" :
+                    !typing.english && typing.layout == Layout.WUBI ? "五笔 86 · 最多四码" : hint);
             note.setSingleLine(true);
             note.setTextSize(13);
             note.setTextColor(Design.tone(ime, MUTE));
@@ -589,7 +612,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
                 if (typing.revision() == request) typing.keepRaw();
             });
             source.setLayoutParams(new LayoutParams(dp(compact ? 114 : 78), -1));
-            if (typing.nine && !typing.english && !words.isEmpty()) {
+            if (nine() && !typing.english && !words.isEmpty()) {
                 String reading = words.get(0).reading;
                 if (reading != null && !reading.isEmpty()) {
                     source.setSingleLine(false);

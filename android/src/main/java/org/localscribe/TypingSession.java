@@ -15,6 +15,14 @@ import org.localscribe.KeyboardLexicon.Candidate;
 // One controller per input view. The only persisted choice is the Chinese layout.
 // No text is ever requested from the editor, including for correction or deletion.
 final class TypingSession {
+    enum Layout {
+        PINYIN("全拼", 0), NINE("九键", 1), WUBI("五笔", KeyboardLexicon.WUBI);
+
+        final String label;
+        final int mode;
+        Layout(String label, int mode) { this.label = label; this.mode = mode; }
+    }
+
     interface Host {
         boolean accepts(EditorInfo editor, InputConnection connection);
         void drawChoices();
@@ -34,7 +42,8 @@ final class TypingSession {
     private int caret, revision, boundInputType;
     private boolean selected, awaiting, composing;
     private List<Candidate> choices = Collections.emptyList();
-    boolean english, nine, direct, numeric, phone, address, email, password;
+    Layout layout = Layout.PINYIN;
+    boolean english, direct, numeric, phone, address, email, password;
     int shift;
 
     TypingSession(Host host, KeyboardLexicon lexicon) {
@@ -62,7 +71,7 @@ final class TypingSession {
         address = email || kind == InputType.TYPE_CLASS_TEXT && variation == InputType.TYPE_TEXT_VARIATION_URI;
         direct = numeric || password || address || kind != InputType.TYPE_CLASS_TEXT;
         english = direct;
-        nine = t9;
+        layout = t9 ? Layout.NINE : Layout.PINYIN;
         shift = 0;
     }
 
@@ -76,7 +85,7 @@ final class TypingSession {
     int revision() { return revision; }
     boolean multiline() { return DictationKeyboard.multiline(editor); }
     boolean waiting() { return awaiting; }
-    boolean hasPinyin() { return !english && !raw.isEmpty(); }
+    boolean hasCode() { return !english && !raw.isEmpty(); }
 
     void detach() {
         reset(false);
@@ -184,8 +193,8 @@ final class TypingSession {
         if (direct) {
             write(key, false);
         } else {
-            if (raw.length() == 64) {
-                if (hasPinyin()) { host.explainPreedit(); return; }
+            if (raw.length() == (!english && layout == Layout.WUBI ? 4 : 64)) {
+                if (hasCode()) { host.explainPreedit(); return; }
                 if (!keepRaw()) return;
             }
             String word = raw + key;
@@ -194,7 +203,7 @@ final class TypingSession {
                 write(key, false);
             } else {
                 raw = word;
-                query(raw, english ? 2 : nine ? 1 : 0);
+                query(raw, english ? 2 : layout.mode);
             }
         }
         if (shift == 1) {
@@ -229,7 +238,7 @@ final class TypingSession {
         raw = raw.substring(used);
         while (raw.startsWith("'")) raw = raw.substring(1);
         if (english) query("", 2);
-        else if (!raw.isEmpty()) query(raw, nine ? 1 : 0);
+        else if (!raw.isEmpty()) query(raw, layout.mode);
         else query(chosen, 3);
     }
 
@@ -246,7 +255,7 @@ final class TypingSession {
                 return;
             }
             raw = shortened;
-            query(raw, english ? 2 : nine ? 1 : 0);
+            query(raw, english ? 2 : layout.mode);
             return;
         }
         reset(true);
@@ -267,7 +276,7 @@ final class TypingSession {
             if (afterLookup.size() < 64) afterLookup.addLast(() -> literal(value));
             return;
         }
-        if (hasPinyin()) {
+        if (hasCode()) {
             if (choices.isEmpty()) {
                 host.explainPreedit();
                 return;
@@ -290,7 +299,7 @@ final class TypingSession {
     }
 
     void move(boolean right) {
-        if (hasPinyin()) { host.explainPreedit(); return; }
+        if (hasCode()) { host.explainPreedit(); return; }
         if (keepRaw()) keyEvent(right ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT);
     }
 
@@ -313,7 +322,7 @@ final class TypingSession {
         }
     }
 
-    // This is the only editor action path. A Pinyin preedit tap only accepts raw input.
+    // This is the only editor action path. A Chinese preedit tap only accepts raw input.
     void enter() {
         if (!active()) return;
         boolean pinyin = !english && !raw.isEmpty();
