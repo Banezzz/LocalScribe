@@ -36,10 +36,6 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     private TextView heading, presetTitle;
     private String notice = "";
     private boolean setupNeeded;
-    private final Runnable resetNotice = () -> {
-        notice = "";
-        if (typing != null && shown != null && !locked() && !expanded) typing.drawChoices();
-    };
     private final Button[] presetButtons = new Button[Session.PRESETS.length + 1];
     private SpeechSwitch modes;
     private TextView status, route, latency, preview, seconds;
@@ -52,6 +48,10 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     private InputConnection connection;
     private final Handler timer = new Handler(Looper.getMainLooper());
     private long deadline;
+    private final Runnable resetNotice = () -> {
+        notice = "";
+        if (typing != null && shown != null && !locked() && !expanded) typing.drawChoices();
+    };
     private final Runnable expire = () -> {
         discard();
         state("等待超时，本次未插入。请重新听写", 0);
