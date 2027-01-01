@@ -378,8 +378,8 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         secondary.setEnabled(enabled || locked());
         secondary.setAlpha(secondary.isEnabled() ? 1f : .45f);
         if (!speaking) {
-            String hint = label.equals("点一次录音，再点停止") ? description : label + latency.getText();
-            typing.hint(hint);
+            boolean prompt = label.equals("点一次录音，再点停止");
+            typing.hint(prompt ? description : label + latency.getText(), prompt && !privateInput);
         }
         if (!busy && !review && target != null) {
             // Session.finish emits state before its synchronous result callback.

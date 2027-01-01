@@ -54,7 +54,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     private Page page = Page.LETTERS;
     private int group, keyGeneration;
     private long lastShift, lastTip;
-    private boolean expanded;
+    private boolean expanded, layoutHint;
     private String hint = "";
     private EditorInfo editor;
 
@@ -92,6 +92,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         group = 0;
         lastShift = 0;
         hint = "";
+        layoutHint = false;
         drawKeys();
         drawChoices();
     }
@@ -160,7 +161,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
             ime.getSharedPreferences("preferences", Context.MODE_PRIVATE)
                     .edit().putBoolean("nineKeys", nine()).apply();
         ime.layoutLabel();
-        open(Page.LETTERS);
+        showPage(Page.LETTERS);
     }
 
     private void layouts() {
@@ -195,14 +196,18 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         if (canEmoji()) open(page == Page.EMOJI ? Page.LETTERS : Page.EMOJI);
     }
 
-    void hint(String value) {
+    void hint(String value, boolean idle) {
+        layoutHint = idle && !typing.direct;
         hint = typing.password ? "密码输入 · 听写与联想已关闭" :
                 typing.numeric ? "数字输入" : typing.address ? "英文直输" : value;
         drawChoices();
     }
 
     private void open(Page next) {
-        if (!prepareSwitch()) return;
+        if (prepareSwitch()) showPage(next);
+    }
+
+    private void showPage(Page next) {
         page = next;
         expanded = false;
         drawKeys();
@@ -213,7 +218,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         if (!canSwitch() || !prepareSwitch()) return;
         typing.english = !typing.english;
         typing.shift = 0;
-        open(Page.LETTERS);
+        showPage(Page.LETTERS);
     }
 
     private void shift() {
@@ -378,7 +383,9 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
             startGlide(event.getX(), event.getY());
         } else if (glide != null) {
             if (action == MotionEvent.ACTION_CANCEL || event.getPointerCount() != 1 || !typing.active()) {
+                boolean cancel = action == MotionEvent.ACTION_CANCEL || glide.claimed();
                 clearGlide();
+                if (cancel && typing.gesture()) typing.abort();
             } else if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
                 boolean claimed = glide.claimed();
                 for (int i = 0; i < event.getHistorySize(); i++) {
@@ -724,6 +731,15 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         });
     }
 
+    private String idleHint() {
+        if (page == Page.LAYOUTS) return "选择键盘布局";
+        if (!layoutHint || page != Page.LETTERS) return hint;
+        if (typing.english) return "英文 · 点按或滑行选词";
+        if (typing.layout == Layout.HAND) return "按笔顺写单字，点选上屏";
+        if (typing.layout == Layout.WUBI) return "五笔 86 · 最多四码";
+        return hint;
+    }
+
     @Override public void drawChoices() {
         if (expanded) {
             expanded = false;
@@ -741,10 +757,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
             TextView note = new TextView(ime);
             if (canSwitch() && page != Page.LAYOUTS)
                 utility(strip, "布局", "键盘布局", 1.4f, () -> open(Page.LAYOUTS));
-            note.setText(page == Page.LAYOUTS ? "选择键盘布局" :
-                    typing.english && !typing.direct ? "英文 · 点按或滑行选词" :
-                    !typing.english && typing.layout == Layout.HAND ? "按笔顺写单字，点选上屏" :
-                    !typing.english && typing.layout == Layout.WUBI ? "五笔 86 · 最多四码" : hint);
+            note.setText(idleHint());
             note.setSingleLine(true);
             note.setTextSize(13);
             note.setTextColor(Design.tone(ime, MUTE));
@@ -772,6 +785,10 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
                     source.setText(raw + "\n" + reading);
                 }
             }
+        } else if (canSwitch()) {
+            // A continuation list can remain visible for 45 seconds after a pick.
+            Button layouts = utility(strip, "布局", "键盘布局", 0, () -> open(Page.LAYOUTS));
+            layouts.setLayoutParams(new LayoutParams(dp(52), -1));
         }
         HorizontalScrollView bar = new HorizontalScrollView(ime);
         bar.setHorizontalScrollBarEnabled(false);

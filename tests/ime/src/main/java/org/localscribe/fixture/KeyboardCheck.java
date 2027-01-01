@@ -164,10 +164,16 @@ public final class KeyboardCheck extends Instrumentation {
         fresh();
         tap("n", "i", "h", "a", "o", "展开候选");
         key("收起候选");
-        Rect grid = key("展开候选列表");
-        Rect cell = new Rect(grid.left, grid.top, grid.left + grid.width() / 3,
-                grid.top + grid.height() / 5);
-        touch(cell);
+        Rect first = new Rect();
+        await(() -> {
+            AccessibilityNodeInfo grid = find("展开候选列表");
+            if (grid == null || grid.getChildCount() == 0) return false;
+            AccessibilityNodeInfo cell = grid.getChild(0);
+            if (cell == null || !"候选 你好".equals(String.valueOf(cell.getContentDescription()))) return false;
+            cell.getBoundsInScreen(first);
+            return !first.isEmpty();
+        }, "First expanded candidate is missing");
+        touch(first);
         expect(0, "你好");
         tap("n", "i", "h", "a", "o");
         key("保留原文 nihao");
@@ -202,8 +208,10 @@ public final class KeyboardCheck extends Instrumentation {
         expect(2, "ni");
         require(find("候选 你") == null && find("保留原文 ni") == null, "Password suggestions");
         focus(0);
-        tap("键盘布局", "清除本机选词", "停用并清除本机选词", "返回键盘", "n", "i", "空格");
+        tap("键盘布局", "清除本机选词", "返回键盘", "n", "i", "空格");
         expect(0, "你泥泥你");
+        tap("n", "i", "候选 泥", "键盘布局", "停用并清除本机选词", "返回键盘", "n", "i", "空格");
+        expect(0, "你泥泥你泥你");
     }
 
     private void gestures() {
@@ -240,6 +248,11 @@ public final class KeyboardCheck extends Instrumentation {
         touch(left, right);
         tap("候选 一");
         expect(0, "wereh 一");
+        touch(left, right);
+        key("候选 一");
+        tap("模式与预设", "收起");
+        key("手写区，按笔顺书写一个汉字");
+        require(find("取消轨迹输入") == null, "Ink survived speech panel");
         touch(left, right);
         key("候选 一");
         focus(1);
