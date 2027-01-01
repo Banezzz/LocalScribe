@@ -20,7 +20,7 @@ android {
     ndkVersion '27.2.12479018'
 
     androidResources {
-        noCompress += ['bz2', 'lex']
+        noCompress += ['bz2']
     }
 
     // Compress native libraries and let Android extract them at install time.
@@ -132,6 +132,16 @@ def stageCatalog = tasks.register('stageModelCatalog', Sync) {
     from file('../LICENSE')
     from('../licenses') { into 'licenses' }
     into catalogDir
+    doLast {
+        // Hash the exact bytes staged for APK compression.
+        def sha = MessageDigest.getInstance('SHA-256')
+        new File(destinationDir, 'mobile.lex').withInputStream { input ->
+            byte[] buf = new byte[262144]
+            int n
+            while ((n = input.read(buf)) != -1) sha.update(buf, 0, n)
+        }
+        new File(destinationDir, 'mobile.lex.sha256').setText(sha.digest().encodeHex().toString() + '\n', 'US-ASCII')
+    }
 }
 android.sourceSets.main.assets.srcDir(catalogDir)
 tasks.configureEach {

@@ -2,7 +2,6 @@ package org.localscribe;
 
 import android.content.Context;
 import android.content.res.AssetFileDescriptor;
-import android.content.res.AssetManager;
 import android.os.Handler;
 import android.os.Looper;
 import java.io.IOException;
@@ -14,7 +13,7 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-// One client per IME service. No keystroke history, context requests, or disk writes.
+// One client per IME service. Only the bundled dictionary is cached on disk.
 final class KeyboardLexicon {
     static final int WUBI = 4, GLIDE = 5, INK = 6;
     static { System.loadLibrary("localscribe"); }
@@ -32,7 +31,7 @@ final class KeyboardLexicon {
         }
     }
 
-    private final AssetManager assets;
+    private final Context applicationContext;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor(
             task -> new Thread(task, "local-keyboard"));
@@ -41,7 +40,7 @@ final class KeyboardLexicon {
     private long handle; // Read and written only by worker.
 
     KeyboardLexicon(Context context) {
-        assets = context.getApplicationContext().getAssets();
+        applicationContext = context.getApplicationContext();
     }
 
     // Only the latest request may update the active field. Cancel also invalidates
@@ -65,7 +64,7 @@ final class KeyboardLexicon {
                 || input.indexOf(0) >= 0 || mode < 0 || mode > INK)
             return Collections.emptyList();
         if (handle == 0) {
-            try (AssetFileDescriptor asset = assets.openFd("mobile.lex")) {
+            try (AssetFileDescriptor asset = LexiconAsset.open(applicationContext)) {
                 handle = mapAsset(asset.getParcelFileDescriptor().getFd(), asset.getStartOffset(),
                         asset.getDeclaredLength());
             } catch (IOException e) { return Collections.emptyList(); }
