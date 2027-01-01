@@ -22,6 +22,8 @@ public final class KeyboardCheck extends Instrumentation {
     private String keyboard;
     private UiAutomation ui;
     private Fixture fixture;
+    private String phase = "launch";
+    private int touches;
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
@@ -40,13 +42,18 @@ public final class KeyboardCheck extends Instrumentation {
             ui.setServiceInfo(info);
             fixture = (Fixture) startActivitySync(new Intent(getTargetContext(), Fixture.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+            awaitKeyboard(0);
+            phase = "legacy";
             legacy();
+            phase = "privacy";
             privacy();
+            phase = "gestures";
             gestures();
             result.putString("result", "PASS keyboard");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable failure) {
-            result.putString("failure", failure.toString());
+            String reason = failure instanceof AssertionError ? failure.getMessage() : failure.getClass().getSimpleName();
+            result.putString("failure", phase + ", touch " + touches + ": " + reason);
             finish(Activity.RESULT_CANCELED, result);
         }
     }
@@ -56,7 +63,11 @@ public final class KeyboardCheck extends Instrumentation {
     }
 
     private void await(BooleanSupplier ready, String reason) {
-        long deadline = SystemClock.uptimeMillis() + 5000;
+        await(ready, reason, 5000);
+    }
+
+    private void await(BooleanSupplier ready, String reason, long timeout) {
+        long deadline = SystemClock.uptimeMillis() + timeout;
         do {
             if (ready.getAsBoolean()) return;
             try { ui.waitForIdle(25, 120); } catch (TimeoutException busy) { /* Retry fresh nodes. */ }
@@ -92,18 +103,20 @@ public final class KeyboardCheck extends Instrumentation {
             AccessibilityNodeInfo hit = find(name);
             if (hit != null) hit.getBoundsInScreen(rect);
             return !rect.isEmpty();
-        }, "Missing key " + name);
+        }, "Missing " + (name.startsWith("保留原文") ? "preedit" :
+                name.startsWith("候选 ") ? "candidate" : "key"));
         return rect;
     }
 
     private void event(long start, int action, int x, int y) {
         MotionEvent motion = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x, y, 0);
         motion.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-        try { require(ui.injectInputEvent(motion, true), "Touch injection failed"); }
+        try { require(ui.injectInputEvent(motion, true), "Touch injection failed at " + MotionEvent.actionToString(action)); }
         finally { motion.recycle(); }
     }
 
     private void touch(Rect... points) {
+        touches++;
         require(fixture.hasWindowFocus(), "Lost fixture focus");
         long start = SystemClock.uptimeMillis();
         Rect last = points[0];
@@ -119,6 +132,22 @@ public final class KeyboardCheck extends Instrumentation {
         for (String name : names) touch(key(name));
     }
 
+    private void awaitKeyboard(int index) {
+        boolean[] ready = {false};
+        String marker = index == 2 ? "仅手输" : index == 3 ? "0" : "键盘布局";
+        await(() -> {
+            runOnMainSync(() -> ready[0] = fixture.ready(index));
+            if (!ready[0]) return false;
+            // The service can bind after the editor receives focus. Require a
+            // visible key in the selected IME window before injecting any tap.
+            AccessibilityNodeInfo target = find(marker);
+            if (target == null) return false;
+            Rect bounds = new Rect();
+            target.getBoundsInScreen(bounds);
+            return !bounds.isEmpty();
+        }, "Waiting for editor focus, settled IME insets and keyboard window " + index, 20000);
+    }
+
     private void focus(int index) {
         Rect rect = new Rect();
         EditText field = fixture.fields[index];
@@ -128,8 +157,7 @@ public final class KeyboardCheck extends Instrumentation {
             rect.set(location[0], location[1], location[0] + field.getWidth(), location[1] + field.getHeight());
         });
         touch(rect);
-        await(field::hasFocus, "Cannot focus editor " + index);
-        key(index == 2 ? "仅手输" : index == 3 ? "0" : "键盘布局");
+        awaitKeyboard(index);
     }
 
     private void expect(int index, String value) {
