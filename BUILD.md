@@ -1,6 +1,6 @@
 # 构建与验证
 
-以下操作从仓库根目录执行。构建脚本会下载固定版本的原生依赖，实际听写可完全断网。除 Android 外请使用 CMake 3.22 或更高版本。默认构建产物不包含模型，Android 可单独启用试用包。先查[四端平台要求和每个语音模型的最低配置](docs/hardware.md)。[下载模型](models/README.md)或手动导入自己的权重。
+以下操作从仓库根目录执行。构建脚本会下载固定版本的原生依赖，实际听写可完全断网。除 Android 外请使用 CMake 3.22 或更高版本。Android 0.8 只构建一个离线应用，随包提供中英文听写和声纹筛选。其他平台的构建产物不含语音权重。先查[四端平台要求和每个语音模型的最低配置](docs/hardware.md)。[下载模型](models/README.md)或手动导入自己的权重。
 
 ## macOS 14+
 
@@ -45,25 +45,28 @@ Copy-Item licenses build/windows/ -Recurse
 parts=('platforms;android-35' 'build-tools;35.0.0')
 parts+=('ndk;27.2.12479018' 'cmake;3.22.1')
 sdkmanager "${parts[@]}"
+python3 -B models/voice.py --android
+python3 -B models/voice.py --android --check
 gradle -p android --no-daemon assembleDebug
 ```
 
-在 `android/build/outputs/apk/` 下选择 `offline/debug` 或 `connected/debug`。两者均为 arm64-v8a 调试包。安装后先在主应用导入模型并授权麦克风，再到系统输入法设置启用 LocalScribe。发布商店包前需要自行配置发布签名。
+调试包位于 `android/build/outputs/apk/debug/`。打字无需麦克风。第一次听写前在主应用等待模型校验并授权。模型准备脚本将经核验的构建输入放在 `android/.gradle/offline-models/`，只有 X-ASR 160 ms、声纹比对、说话人分段三份权重会进入 APK。
 
 ### Android 优化预览包
 
-以下命令使用本机测试签名构建三版 arm64 APK，原生推理使用优化配置，应用不可调试。常规 Debug 构建不适合测推理性能。第一次打包需先准备两个经校验的模型。
+准备好上述 SDK 后，以下命令构建一个不可调试的 arm64 预览包，使用测试签名和优化的原生推理代码。保留 X-ASR 原始压缩包作真实导入测试输入。
 
 ```bash
-python3 models/download.py base-q5_1 x-asr-160
-python3 models/voice.py
+python3 -B models/voice.py --android
+src="$PWD/android/.gradle/offline-models"
+export LS_X160_ARCHIVE="$src/x160.tar.bz2"
+export LS_X160_OUTPUT="$src/verified-x160.lsasr"
 build=(gradle -p android --no-daemon)
-build+=(-PwithStarter=true -PwithVoice=true)
-"${build[@]}" assemblePreview testConnectedPreviewUnitTest
-python3 tests/android_packages.py --voice
+"${build[@]}" assemblePreview testPreviewUnitTest
+python3 -B tests/android_packages.py --x160 "$LS_X160_OUTPUT"
 ```
 
-产物在 `android/build/outputs/apk/<版本>/preview/` 下，版本为 `trial`、`offline`、`connected`。`-PwithStarter=true` 增加含两款 ASR 的试用包。`-PwithVoice=true` 为各版打包本地声纹、分段与分离模型。省略两项可构建不含权重的轻量版本，轻量版本无法进行声纹绑定。安装说明见 [Android 指南](docs/android.md)。CI 还会在转换前核验真实 X-ASR 压缩包，比较 Android 和桌面模型摘要，并检查 APK 签名、16 KiB 对齐与权限。正式商店签名仍按[独立流程](android/RELEASE.md)处理。
+产物在 `android/build/outputs/apk/preview/`。CI 核验 APK 数量、体积、签名、应用 ID、无联网权限、原生库的 16 KiB 页兼容性、词库与模型校验值，并比较 Android 真实导入与预组装权重。使用见 [Android 指南](docs/android.md)，发行签名走[独立流程](android/RELEASE.md)。
 
 ## iOS 17+
 
