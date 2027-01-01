@@ -2,7 +2,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-feature android:name="android.hardware.microphone" android:required="true"/>
     <application android:allowBackup="false" android:usesCleartextTraffic="false"
-        android:label="LocalScribe" android:icon="@drawable/icon"
+        android:label="LocalScribe 输入法" android:icon="@drawable/icon"
         android:theme="@style/LocalScribeTheme">
         <activity android:name=".Studio" android:exported="true"
             android:windowSoftInputMode="adjustResize">
@@ -11,7 +11,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <service android:name=".DictationKeyboard" android:label="LocalScribe"
+        <service android:name=".DictationKeyboard" android:label="LocalScribe 输入法"
             android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD">
             <intent-filter>
                 <action android:name="android.view.InputMethod"/>

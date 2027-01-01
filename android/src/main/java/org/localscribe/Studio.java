@@ -190,7 +190,7 @@ public final class Studio extends Activity implements Session.Display {
         retry = installed.button(installed.row(), "安装内置听写模型", true, this::installStarter);
         center = page.add(new Design(this, 14, -1), 12);
         center.title("下载与导入", 19);
-        welcome = center.title("轻量推荐 Whisper Base Q5，约 60 MB。", 14);
+        welcome = center.title("经典方案可选导入 Whisper Base Q5，约 60 MB。", 14);
         buildCatalog(center);
         LinearLayout row = center.row();
         voice = center.button(row, "导入语音", false, () -> choose(1));
@@ -266,7 +266,7 @@ public final class Studio extends Activity implements Session.Display {
         terms.setText(session.prefs.getString("terms", ""));
         preference = config.field("改写风格，例如保留技术名词、使用短句", 2);
         preference.setText(session.prefs.getString("style", ""));
-        config.title("词典最多 32768 字节，风格最多 512 字节。使用自托管改写时，风格会随指令一起发送。", 13);
+        config.title("词典最多 32768 字节，风格最多 512 字节。", 13);
         learning = config.add(new CheckBox(this), 10);
         learning.setText("从主应用中的手动纠错学习单条词典规则");
         learning.setChecked(session.prefs.getBoolean("learning", false));
@@ -437,12 +437,8 @@ public final class Studio extends Activity implements Session.Display {
             }
         });
         LinearLayout row = panel.row();
-        browser = panel.button(row, ModelFetch.available() ? "下载并安装" : "1  下载", false, () -> {
+        browser = panel.button(row, "1  浏览器下载", false, () -> {
             CatalogItem item = catalog[pickModel.getSelectedItemPosition()];
-            if (ModelFetch.available()) {
-                AdvancedModels.confirm(this, item.name, "Hugging Face", () -> session.download(item));
-                return;
-            }
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, item.uri)
                         .addCategory(Intent.CATEGORY_BROWSABLE));
@@ -450,10 +446,9 @@ public final class Studio extends Activity implements Session.Display {
                 Toast.makeText(this, "未找到支持下载的浏览器", Toast.LENGTH_LONG).show();
             }
         });
-        verify = panel.button(row, ModelFetch.available() ? "校验导入" : "2  校验导入", false,
+        verify = panel.button(row, "2  校验导入", false,
                 () -> choose(CATALOG_REQUEST + pickModel.getSelectedItemPosition()));
-        panel.title(ModelFetch.available() ? "从 Hugging Face 下载并校验，或选择已下载的文件。"
-                : "浏览器将访问 Hugging Face。下载后返回校验导入。", 13);
+        panel.title("浏览器将访问 Hugging Face。下载后返回校验导入。", 13);
     }
 
     private void revokeRemote() {

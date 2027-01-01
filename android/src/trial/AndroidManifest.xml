@@ -1,7 +1,0 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
-    <application android:label="LocalScribe 输入法" tools:replace="android:label">
-        <service android:name="org.localscribe.DictationKeyboard"
-            android:label="LocalScribe 输入法" tools:replace="android:label"/>
-    </application>
-</manifest>
