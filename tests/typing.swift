@@ -51,6 +51,8 @@ struct TestTyping {
         precondition(state.append("x", as: .pinyin) && state.erase() && !state.active)
         dictionary.close()
 
+        checkTraceDelivery()
+
         var keyboard = TypingLayout()
         keyboard.nine = true
         precondition(keyboard.rows()[0][1].action == .letter("2"))
@@ -62,5 +64,45 @@ struct TestTyping {
         keyboard.page = .emoji(1)
         precondition(keyboard.rows().joined().contains { $0.action == .write("👍") })
         print("Keyboard selection, field reset, typography and completion checks passed")
+    }
+
+    static func checkTraceDelivery() {
+        typealias Mode = KeyboardComposition.Mode
+        precondition(Mode.wubi.rawValue == 4 && Mode.glide.rawValue == 5 && Mode.handwriting.rawValue == 6)
+        var state = KeyboardComposition()
+        for key in "wqiy" { precondition(state.append(String(key), as: .wubi)) }
+        precondition(!state.append("x", as: .wubi) && !state.append("'", as: .wubi))
+        state.replaceSuggestions([.init(text: "人", reading: "", consumed: 1),
+                                  .init(text: "你", reading: "", consumed: 4)], for: state.request!)
+        precondition(state.delimiter(" ") == "你")
+        precondition(!state.glide("heelo", shift: .lower) && !state.glide("ab", shift: .lower))
+        precondition(state.glide("helo", shift: .once))
+        precondition(state.request?.input == "helo")
+        state.replaceSuggestions([.init(text: "he", reading: "", consumed: 2),
+                                  .init(text: "hello", reading: "", consumed: 4)], for: state.request!)
+        precondition(state.delimiter(" ") == nil && state.delimiter(".") == nil)
+        var canceled = state
+        precondition(canceled.literal() == "" && !canceled.active)
+        precondition(state.select(0) == "Hello" && !state.active)
+        precondition(!state.addStroke([]) && !state.addStroke([CGPoint(x: -1, y: 0)]))
+        let bend = (0...100).map { CGPoint(x: Double($0) / 100, y: 0) } + [CGPoint(x: 1, y: 1)]
+        precondition(state.addStroke(bend))
+        let first = state.request!
+        precondition(first.input.hasPrefix("aa") && first.input.hasSuffix("zz") && (first.input.contains("ya") || first.input.contains("za")))
+        precondition(state.addStroke([CGPoint(x: 0, y: 0)]) && state.request!.input.hasSuffix("/aa"))
+        state.replaceSuggestions([.init(text: "旧", reading: "", consumed: first.input.count)], for: first)
+        precondition(state.choices.isEmpty && state.erase() && state.request == first)
+        precondition(state.delimiter("。") == nil)
+        canceled = state
+        precondition(canceled.literal(" ") == "" && canceled.ink.strokes.isEmpty)
+        for _ in 1..<40 { precondition(state.addStroke(bend)) }
+        let drawing = state.request!
+        precondition(!state.addStroke([CGPoint(x: 0, y: 0)]) && drawing.input.utf8.count <= 1024)
+        precondition(drawing.input.split(separator: "/").count == 40 && Mode.handwriting.accepts(drawing.input))
+        for invalid in ["a", "/aa", "aa/", "aa//zz", "a0", String(repeating: "aa/", count: 40) + "aa"] {
+            precondition(!Mode.handwriting.accepts(invalid))
+        }
+        state.replaceSuggestions([.init(text: "字", reading: "", consumed: drawing.input.count)], for: drawing)
+        precondition(state.delimiter(" ") == nil && state.select(0) == "字" && state.ink.strokes.isEmpty)
     }
 }
