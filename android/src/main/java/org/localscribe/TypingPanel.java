@@ -7,12 +7,15 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -29,8 +32,12 @@ import java.util.Locale;
 import org.localscribe.KeyboardLexicon.Candidate;
 import org.localscribe.TypingSession.Layout;
 import static org.localscribe.Design.*;
+import org.localscribe.ImeKey.Icon;
+import org.localscribe.ImeKey.Face;
 
 final class TypingPanel extends LinearLayout implements TypingSession.Host {
+    enum Bar { IDLE, LAYOUTS, PREEDIT, GESTURE, SUGGESTIONS }
+
     private enum Page { LETTERS, NUMBERS, SYMBOLS, EXTRA, EMOJI, LAYOUTS }
     private static final String[] GROUPS = {"笑脸", "手势", "日常", "心情"};
     private static final String[] EMOJI = {
@@ -44,7 +51,8 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     private final Handler timer = new Handler(Looper.getMainLooper());
     private final LinearLayout strip, keys;
     private final boolean compact;
-    private Button enter, repeat;
+    private ImeKey enter;
+    private Button repeat;
     private TypingPad pad;
     private final List<Button> glideKeys = new ArrayList<>(26);
     private TypingGlide glide;
@@ -54,11 +62,10 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     private Page page = Page.LETTERS;
     private int group, keyGeneration;
     private long lastShift, lastTip;
-    private boolean expanded, layoutHint;
-    private String hint = "";
+    private boolean expanded;
     private EditorInfo editor;
 
-    TypingPanel(DictationKeyboard ime, KeyboardLexicon lexicon, boolean compact) {
+    TypingPanel(DictationKeyboard ime, KeyboardLexicon lexicon, boolean compact, LinearLayout strip) {
         super(ime);
         this.ime = ime;
         this.compact = compact;
@@ -72,9 +79,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         setOrientation(VERTICAL);
         setSaveFromParentEnabled(false);
         setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        strip = new LinearLayout(ime);
-        strip.setGravity(Gravity.CENTER_VERTICAL);
-        addView(strip, new LayoutParams(-1, dp(compact ? 31 : 42)));
+        this.strip = strip;
         keys = new LinearLayout(ime);
         keys.setOrientation(VERTICAL);
         addView(keys, new LayoutParams(-1, 0, 1));
@@ -91,8 +96,6 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         expanded = false;
         group = 0;
         lastShift = 0;
-        hint = "";
-        layoutHint = false;
         drawKeys();
         drawChoices();
     }
@@ -160,47 +163,57 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         if (layout == Layout.PINYIN || layout == Layout.NINE)
             ime.getSharedPreferences("preferences", Context.MODE_PRIVATE)
                     .edit().putBoolean("nineKeys", nine()).apply();
-        ime.layoutLabel();
         showPage(Page.LETTERS);
+    }
+
+    void showLayouts() {
+        if (canSwitch()) open(page == Page.LAYOUTS ? Page.LETTERS : Page.LAYOUTS);
+    }
+
+    String directHint() {
+        if (typing.password) return "密码输入 · 联想已关闭";
+        if (typing.numeric) return "数字输入";
+        if (typing.address) return "英文直输";
+        return "仅手输";
     }
 
     private void layouts() {
         LinearLayout top = row();
         for (Layout layout : Layout.values()) {
+            boolean selected = !typing.english && typing.layout == layout;
             key(top, layout.label, "选择" + layout.label, 1,
-                    !typing.english && typing.layout == layout ? JADE : FOAM, () -> select(layout));
+                    selected ? JADE : FOAM, () -> select(layout)).setSelected(selected);
         }
-        utility(row(), "英文 · 点按或滑行", "选择英文滑行", 1, () -> select(null));
+        LinearLayout editing = row();
+        key(editing, "英文 · 点按或滑行", "选择英文滑行", 2, typing.english ? JADE : FOAM,
+                () -> select(null)).setSelected(typing.english);
+        utility(editing, "左移", "光标左移", 1, () -> typing.move(false)).symbol(Icon.LEFT, 17);
+        utility(editing, "右移", "光标右移", 1, () -> typing.move(true)).symbol(Icon.RIGHT, 17);
+        TextView note = new TextView(ime);
         if (typing.canLearn()) {
             boolean enabled = typing.learning();
             LinearLayout controls = row();
-            key(controls, enabled ? "本机选词 · 已开" : "本机选词 · 关",
-                    enabled ? "停用并清除本机选词" : "开启本机选词", 1, enabled ? JADE : FOAM,
-                    () -> typing.resetLearning(!enabled));
+            key(controls, enabled ? "本机选词 · 已开启" : "开启本机选词",
+                    enabled ? "停用并清除本机选词" : "开启本机选词", 2, enabled ? JADE : FOAM,
+                    () -> typing.resetLearning(!enabled)).setSelected(enabled);
             if (enabled) utility(controls, "清除记录", "清除本机选词", 1, () -> {
                 typing.resetLearning(true);
                 Toast.makeText(ime, "已清除本机选词", Toast.LENGTH_SHORT).show();
             });
-            TextView note = new TextView(ime);
-            note.setText("仅存点选词项标识和次数，最多 256 项，关闭即清除");
-            note.setGravity(Gravity.CENTER);
-            note.setSingleLine(true);
-            note.setTextColor(tone(ime, MUTE));
-            note.setAutoSizeTextTypeUniformWithConfiguration(9, 13, 1, TypedValue.COMPLEX_UNIT_DIP);
-            keys.addView(note, new LayoutParams(-1, 0, .75f));
+            note.setText("仅在本机保留最多 256 个词项标识和次数，关闭即清除");
+        } else {
+            note.setText("此输入框已暂停本机选词，不使用或记录个人偏好");
         }
-        utility(row(), "返回", "返回键盘", 1, () -> open(Page.LETTERS));
+        note.setGravity(Gravity.CENTER);
+        note.setMaxLines(2);
+        note.setPadding(dp(6), 0, dp(6), 0);
+        note.setTextColor(tone(ime, MUTE));
+        note.setAutoSizeTextTypeUniformWithConfiguration(10, 13, 1, TypedValue.COMPLEX_UNIT_SP);
+        keys.addView(note, new LayoutParams(-1, 0, .85f));
     }
 
     void emoji() {
         if (canEmoji()) open(page == Page.EMOJI ? Page.LETTERS : Page.EMOJI);
-    }
-
-    void hint(String value, boolean idle) {
-        layoutHint = idle && !typing.direct;
-        hint = typing.password ? "密码输入 · 听写与联想已关闭" :
-                typing.numeric ? "数字输入" : typing.address ? "英文直输" : value;
-        drawChoices();
     }
 
     private void open(Page next) {
@@ -240,7 +253,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     // Each tap owns its release. The framework's delayed visual unpress from
     // one tap must not suppress the next tap on the same key. All keystrokes
     // dispatch in release order, including space and punctuation.
-    private static final class StrokeKey extends Button {
+    private static final class StrokeKey extends ImeKey {
         private boolean armed, held;
         private final Runnable hold = () -> {
             if (armed && isAttachedToWindow()) held = performLongClick();
@@ -290,43 +303,25 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         @Override public boolean performClick() { return super.performClick(); }
     }
 
-    private Button key(LinearLayout row, String text, String description, float weight, int color, Runnable tap) {
-        Button b = new StrokeKey(ime);
+    private ImeKey key(LinearLayout row, String text, String description, float weight, int color, Runnable tap) {
+        ImeKey b = new StrokeKey(ime);
         b.setText(text);
-        b.setAllCaps(false);
-        b.setGravity(Gravity.CENTER);
-        b.setSingleLine(true);
-        b.setIncludeFontPadding(false);
         b.setContentDescription(description);
-        b.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
-        b.setSaveEnabled(false);
-        b.setMinWidth(0);
-        b.setMinimumWidth(0);
-        b.setMinHeight(0);
-        b.setMinimumHeight(0);
-        b.setTypeface(Typeface.DEFAULT, color == -1 ? Typeface.NORMAL : Typeface.BOLD);
+        b.face(row == strip ? Face.TOOL : color == JADE ? Face.ACTION
+                : color == -1 ? Face.LETTER : Face.FUNCTION, row == strip, compact);
         int size = color == -1 ? 21 : 15;
         b.setAutoSizeTextTypeUniformWithConfiguration(10, size, 1, TypedValue.COMPLEX_UNIT_DIP);
-        b.setTextColor(color == JADE ? -1 : tone(ime, INK));
-        GradientDrawable cap = new GradientDrawable();
-        cap.setCornerRadius(dp(7));
-        cap.setColor(color == JADE ? 0xff10675d : tone(ime, color));
-        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x555ed5be), cap, null));
-        b.setPadding(dp(1), 0, dp(1), 0);
-        b.setStateListAnimator(null);
         int generation = keyGeneration;
         b.setOnClickListener(v -> {
             if (generation == keyGeneration && b.isAttachedToWindow() && typing.active()) tap.run();
         });
         LayoutParams params = row.getOrientation() == VERTICAL
                 ? new LayoutParams(-1, 0, weight) : new LayoutParams(0, -1, weight);
-        int gap = dp(compact ? 1 : 2);
-        params.setMargins(gap, gap, gap, gap);
         row.addView(b, params);
         return b;
     }
 
-    private Button utility(LinearLayout row, String text, String description, float weight, Runnable tap) {
+    private ImeKey utility(LinearLayout row, String text, String description, float weight, Runnable tap) {
         return key(row, text, description, weight, FOAM, tap);
     }
 
@@ -433,7 +428,8 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     }
 
     private void erase(LinearLayout row, float weight) {
-        Button b = utility(row, "⌫", "退格", weight, typing::backspace);
+        ImeKey b = utility(row, "", "退格", weight, typing::backspace);
+        b.symbol(Icon.BACKSPACE, 23);
         b.setOnLongClickListener(v -> {
             if (!typing.active()) return false;
             if (typing.gesture()) {
@@ -452,9 +448,18 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         });
     }
 
+    private void updateEnter() {
+        String label = typing.enterLabel();
+        boolean arrow = label.equals("回车") || label.equals("换行");
+        enter.setText(arrow ? "" : label);
+        enter.setContentDescription(label);
+        enter.symbol(arrow ? Icon.RETURN : null, 23);
+    }
+
     private void action(LinearLayout row, float weight) {
         String name = typing.enterLabel();
         enter = key(row, name, name, weight, JADE, typing::enter);
+        updateEnter();
         enter.setOnTouchListener((v, event) -> {
             // Do not turn a finger already on "original" into a send action.
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) v.setTag(typing.enterLabel());
@@ -469,6 +474,8 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     private void space(LinearLayout row, String label, float weight) {
         Button bar = key(row, label, "空格", weight, -1, () -> typing.literal(" "));
         bar.setTooltipText("左右滑动移动光标");
+        bar.setTextColor(tone(ime, MUTE));
+        bar.setAutoSizeTextTypeUniformWithConfiguration(11, 14, 1, TypedValue.COMPLEX_UNIT_DIP);
         bar.setOnTouchListener(new OnTouchListener() {
             final int step = dp(18);
             float x;
@@ -518,7 +525,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         else utility(row, "123", "数字与符号", 1.25f, () -> open(Page.NUMBERS));
         if (canSwitch()) utility(row, typing.english ? "中" : "英", typing.english ? "切换中文" : "切换英文", 1, this::language);
         literal(row, typing.address ? (typing.email ? "@" : "/") : typing.english ? "," : "，");
-        space(row, typing.english ? "space" : typing.layout.label + " · 空格", 3.2f);
+        space(row, typing.english ? "space" : typing.layout.label + "  ·  空格", 3.2f);
         literal(row, typing.english ? "." : "。");
         action(row, 1.65f);
     }
@@ -532,9 +539,10 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         middle.addView(right, new LayoutParams(0, 1, .5f));
         LinearLayout third = row();
         if (typing.english) {
-            Button shift = key(third, typing.shift == 2 ? "⇪" : "⇧",
+            ImeKey shift = key(third, "",
                     typing.shift == 2 ? "取消大写锁定" : "Shift，双击锁定大写",
                     1.5f, typing.shift == 0 ? FOAM : JADE, this::shift);
+            shift.symbol(typing.shift == 2 ? Icon.CAPS : Icon.SHIFT, 22);
             shift.setOnLongClickListener(v -> {
                 if (!typing.active()) return false;
                 typing.shift = 2;
@@ -559,10 +567,13 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         LinearLayout area = row();
         ((LayoutParams) area.getLayoutParams()).weight = 3;
         LinearLayout left = column(area);
-        utility(left, "撤笔", "撤销上一笔", 1, typing::undoStroke);
+        utility(left, "", "撤销上一笔", 1, typing::undoStroke).symbol(Icon.UNDO, 24);
         utility(left, "清空", "清空手写", 1, this::abort);
         pad = new TypingPad(ime, typing);
-        area.addView(pad, new LayoutParams(0, -1, 3));
+        LayoutParams frame = new LayoutParams(0, -1, 3);
+        int gap = dp(compact ? 2 : 3);
+        frame.setMargins(gap, gap, gap, gap);
+        area.addView(pad, frame);
         LinearLayout right = column(area);
         erase(right, 1);
         utility(right, "布局", "选择输入布局", 1, () -> open(Page.LAYOUTS));
@@ -583,8 +594,15 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
             for (int i = 0; i < 3; ++i) {
                 int n = 3 * r + i;
                 if (n == 0) utility(row, "分词", "拼音分隔符", 1, this::separator);
-                else key(row, (n + 1) + "  " + groups[n], groups[n], 1, -1,
-                        () -> typing.letter(Integer.toString(n + 1)));
+                else {
+                    String digit = Integer.toString(n + 1);
+                    ImeKey key = key(row, groups[n], groups[n], 1, -1, () -> typing.letter(digit));
+                    SpannableString label = new SpannableString(digit + "  " + groups[n]);
+                    label.setSpan(new ForegroundColorSpan(tone(ime, MUTE)), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    label.setSpan(new RelativeSizeSpan(.72f), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    key.setText(label);
+                    key.setAutoSizeTextTypeUniformWithConfiguration(11, 18, 1, TypedValue.COMPLEX_UNIT_DIP);
+                }
             }
             if (r == 0) erase(row, .8f);
             else if (r == 1) utility(row, "清除", "清空预编辑", .8f, this::abort);
@@ -677,9 +695,10 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         chip.setEllipsize(TextUtils.TruncateAt.END);
         chip.setMaxWidth(dp(260));
         chip.setTextSize(compact ? 16 : 18);
+        chip.setIncludeFontPadding(false);
         chip.setGravity(Gravity.CENTER);
-        chip.setMinWidth(dp(42));
-        chip.setPadding(dp(9), 0, dp(9), 0);
+        chip.setMinWidth(dp(44));
+        chip.setPadding(dp(10), 0, dp(10), 0);
         chip.setText(text);
         boolean first = !typing.choices().isEmpty() && typing.choices().get(0) == word;
         chip.setTypeface(Typeface.DEFAULT, first ? Typeface.BOLD : Typeface.NORMAL);
@@ -687,7 +706,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         chip.setContentDescription("候选 " + text);
         chip.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
         chip.setSaveEnabled(false);
-        chip.setBackground(new RippleDrawable(ColorStateList.valueOf(0x4470dbc8), null, null));
+        chip.setBackground(new RippleDrawable(ColorStateList.valueOf(ImeKey.ripple(ime)), null, null));
         chip.setOnClickListener(v -> typing.choose(request, word));
         return chip;
     }
@@ -731,13 +750,10 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         });
     }
 
-    private String idleHint() {
-        if (page == Page.LAYOUTS) return "选择键盘布局";
-        if (!layoutHint || page != Page.LETTERS) return hint;
-        if (typing.english) return "英文 · 点按或滑行选词";
-        if (typing.layout == Layout.HAND) return "按笔顺写单字，点选上屏";
-        if (typing.layout == Layout.WUBI) return "五笔 86 · 最多四码";
-        return hint;
+    private ImeKey stripKey(String text, String description, int width, Runnable action) {
+        ImeKey key = utility(strip, text, description, 0, action);
+        key.setLayoutParams(new LayoutParams(dp(width), -1));
+        return key;
     }
 
     @Override public void drawChoices() {
@@ -749,49 +765,42 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         if (editor == null) return;
         String raw = typing.buffer();
         List<Candidate> words = typing.choices();
-        if (enter != null) {
-            enter.setText(typing.enterLabel());
-            enter.setContentDescription(typing.enterLabel());
-        }
+        if (enter != null) updateEnter();
         if (!typing.gesture() && raw.isEmpty() && words.isEmpty()) {
-            TextView note = new TextView(ime);
-            if (canSwitch() && page != Page.LAYOUTS)
-                utility(strip, "布局", "键盘布局", 1.4f, () -> open(Page.LAYOUTS));
-            note.setText(idleHint());
-            note.setSingleLine(true);
-            note.setTextSize(13);
-            note.setTextColor(Design.tone(ime, MUTE));
-            note.setEllipsize(TextUtils.TruncateAt.END);
-            note.setGravity(Gravity.CENTER_VERTICAL);
-            strip.addView(note, new LayoutParams(0, -1, 4));
-            utility(strip, "◀", "光标左移", 1, () -> typing.move(false));
-            utility(strip, "▶", "光标右移", 1, () -> typing.move(true));
+            ime.tools(page == Page.LAYOUTS ? Bar.LAYOUTS : Bar.IDLE);
             return;
         }
+        ime.tools(typing.gesture() ? Bar.GESTURE : !raw.isEmpty() ? Bar.PREEDIT : Bar.SUGGESTIONS);
         if (typing.gesture()) {
-            Button cancel = utility(strip, "取消", "取消轨迹输入", 0, this::abort);
-            cancel.setLayoutParams(new LayoutParams(dp(52), -1));
+            stripKey("", "取消轨迹输入", 44, this::abort).symbol(Icon.CLOSE, 22);
         } else if (!raw.isEmpty()) {
             int request = typing.revision();
-            Button source = utility(strip, raw, "保留原文 " + raw, 1.3f, () -> {
+            boolean t9 = nine() && !typing.english;
+            int width = compact ? 114 : t9 ? 80 : raw.length() <= 3 ? 54 : 76;
+            ImeKey source = stripKey(raw, "保留原文 " + raw, width, () -> {
                 if (typing.revision() == request) typing.keepRaw();
             });
-            source.setLayoutParams(new LayoutParams(dp(compact ? 114 : 78), -1));
-            if (nine() && !typing.english && !words.isEmpty()) {
+            source.setTextColor(tone(ime, MUTE));
+            source.setEllipsize(TextUtils.TruncateAt.START);
+            if (t9 && !words.isEmpty()) {
                 String reading = words.get(0).reading;
                 if (reading != null && !reading.isEmpty()) {
                     source.setSingleLine(false);
                     source.setMaxLines(2);
+                    source.setEllipsize(TextUtils.TruncateAt.END);
                     source.setText(raw + "\n" + reading);
                 }
             }
-        } else if (canSwitch()) {
-            // A continuation list can remain visible for 45 seconds after a pick.
-            Button layouts = utility(strip, "布局", "键盘布局", 0, () -> open(Page.LAYOUTS));
-            layouts.setLayoutParams(new LayoutParams(dp(52), -1));
+            View divider = new View(ime);
+            divider.setBackgroundColor(ImeKey.dark(ime) ? 0xff474956 : 0xffC9CDDA);
+            strip.addView(divider, new LayoutParams(dp(1), dp(20)));
+        } else {
+            stripKey("", "收起联想", 40, this::abort).symbol(Icon.CLOSE, 19);
         }
         HorizontalScrollView bar = new HorizontalScrollView(ime);
         bar.setHorizontalScrollBarEnabled(false);
+        bar.setHorizontalFadingEdgeEnabled(true);
+        bar.setFadingEdgeLength(dp(12));
         strip.addView(bar, new LayoutParams(0, -1, 1));
         LinearLayout list = new LinearLayout(ime);
         bar.addView(list, new FrameLayout.LayoutParams(-2, -1));
@@ -806,14 +815,24 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
             list.addView(note, new LayoutParams(-2, -1));
         }
         if (!words.isEmpty()) {
-            Button expand = utility(strip, "⌄", "展开候选", 0, () -> {
+            TextView heading = new TextView(ime);
+            heading.setText("全部候选  ·  " + words.size());
+            heading.setTextSize(14);
+            heading.setTextColor(tone(ime, MUTE));
+            heading.setSingleLine(true);
+            heading.setGravity(Gravity.CENTER);
+            heading.setVisibility(GONE);
+            strip.addView(heading, new LayoutParams(0, -1, 1));
+            ImeKey expand = stripKey("", "展开候选", 44, () -> {
                 expanded = !expanded;
                 drawKeys();
-                Button toggle = (Button) strip.getChildAt(strip.getChildCount() - 1);
-                toggle.setText(expanded ? "⌃" : "⌄");
+                bar.setVisibility(expanded ? GONE : VISIBLE);
+                heading.setVisibility(expanded ? VISIBLE : GONE);
+                ImeKey toggle = (ImeKey) strip.getChildAt(strip.getChildCount() - 1);
+                toggle.symbol(expanded ? Icon.UP : Icon.DOWN, 22);
                 toggle.setContentDescription(expanded ? "收起候选" : "展开候选");
             });
-            expand.setLayoutParams(new LayoutParams(dp(42), -1));
+            expand.symbol(Icon.DOWN, 22);
         }
     }
 }
