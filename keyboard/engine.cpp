@@ -183,7 +183,9 @@ struct Glide {
             if (!found) return miss;
             ++matched;
         }
-        return matched >= 3 ? costs[n - 1] : miss;
+        // The trace must visit three keys, but a straight sweep may spell
+        // just two distinct letters ("tyuio" -> "to" or "too").
+        return costs[n - 1];
     }
 };
 
@@ -639,6 +641,9 @@ class Lexicon {
             if (cost > 1.f + .85f * trace.visits.size()) continue;
             Id id = entry(ix, i);
             float score = .45f * std::log1p(float(word(id).frequency)) - cost;
+            // A direct spelling is stronger evidence than deleting a letter
+            // for a very common shorter word ("three" versus "the").
+            if (cost == 0) score += 1.1f;
             matches.emplace_back(-score, id);
         }
         std::sort(matches.begin(), matches.end());

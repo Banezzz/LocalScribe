@@ -184,6 +184,10 @@ void production(void* db) {
     first(db, "cxsasdfcvbnbhgt", 5, "can't");
     first(db, "github", 5, "GitHub");
     first(db, "keyboard", 5, "keyboard");
+    first(db, "three", 5, "three");
+    first(db, "art", 5, "art");
+    first(db, "tyuio", 5, "to");
+    first(db, "sdfghjklo", 5, "so");
     for (auto q : {"", "he", "hhee", "Hello", "h e", "he/o", "h'l", "qzq"})
         require(query(db, q, 5).empty(), "invalid or unrelated glide");
     require(query(db, std::string(61, 'h') + "elo", 5, 1).size() == 1 &&
