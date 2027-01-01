@@ -390,7 +390,6 @@ struct Workspace: View {
     private var mobileTabs: some View {
         TabView(selection: $ui.page) {
             MobilePage(title: "LocalScribe", icon: "waveform", studio: studio) {
-                mobileStatus
                 mobileHome
             }.tabItem { Label("听写", systemImage: "mic") }.tag(0)
             MobilePage(title: "键盘", icon: "keyboard", studio: studio) {
@@ -439,9 +438,11 @@ struct Workspace: View {
 
     @ViewBuilder private var mobileHome: some View {
         if !studio.reviewReason.isEmpty {
+            mobileStatus
             editor
         } else if !studio.session {
             if let slot = studio.missingSpeech {
+                mobileStatus
                 MobileSetup(studio: studio, slot: slot, download: { ui.selected = $0 }, pick: {
                     ui.picker = $0
                     ui.paired = false
@@ -449,6 +450,7 @@ struct Workspace: View {
                 }, models: { modelTab = slot == .speech ? 1 : 0; ui.page = 1 }, keyboard: { ui.page = 3 })
             } else {
                 MobileRecorder(studio: studio, samples: ui.samples)
+                mobileStatus
                 if !studio.busy {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -468,6 +470,7 @@ struct Workspace: View {
             }
             if !studio.busy { editor }
         } else {
+            mobileStatus
             Text("结束键盘会话后可在此听写和编辑草稿。").font(.callout).foregroundStyle(.secondary)
         }
     }

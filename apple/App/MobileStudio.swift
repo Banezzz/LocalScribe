@@ -30,7 +30,10 @@ struct MobilePage<Content: View>: View {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack {
                         Image(systemName: icon)
-                            .foregroundStyle(Color(uiColor: MobilePalette.accent))
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(Color(uiColor: MobilePalette.action), in: RoundedRectangle(cornerRadius: 9))
                             .accessibilityHidden(true)
                         Text(title).font(.system(.title2, design: .rounded).bold())
                             .accessibilityAddTraits(.isHeader)
@@ -138,25 +141,8 @@ struct MobileRecorder: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            if recording {
-                HStack {
-                    Label(studio.paused ? "已暂停" : "正在听", systemImage: studio.paused ? "pause.fill" : "waveform")
-                    Spacer()
-                    Text(timer).monospacedDigit()
-                }.font(.headline).foregroundStyle(studio.paused ? Color.orange : Color.red)
-                HStack(spacing: 3) {
-                    ForEach(samples.indices, id: \.self) { i in
-                        Capsule().fill(studio.paused ? Color.orange : Color.red)
-                            .frame(maxWidth: .infinity).frame(height: 3 + 35 * samples[i])
-                    }
-                }.frame(height: 40).accessibilityHidden(true)
-            }
-            if recording || studio.phase == .recognizing || studio.phase == .verifying {
-                Text(studio.preview.isEmpty ? "等待语音…" : String(studio.preview.suffix(300)))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .lineLimit(4).truncationMode(.head)
-                    .accessibilityLabel("实时转录预览").accessibilityValue(studio.preview)
-            }
+            // Insert live levels and the transcript below the control so the
+            // user's second tap lands where the first one did.
             HStack(spacing: 16) {
                 if recording {
                     Button { studio.togglePause() } label: {
@@ -185,7 +171,47 @@ struct MobileRecorder: View {
                     }.accessibilityLabel("取消听写")
                 }
             }
+            .frame(maxWidth: .infinity, minHeight: 112)
+            .background {
+                if !studio.busy {
+                    Canvas { context, size in
+                        let center = size.width / 2
+                        let count = max(0, min(28, Int((center - 60) / 6)))
+                        for i in 0..<count {
+                            let fade = 1 - Double(i) / Double(count)
+                            let level = sin(Double(i) * 0.72 + 0.45)
+                            let half = CGFloat(3 + 19 * level * level * fade)
+                            let dx = CGFloat(60 + 6 * i)
+                            for x in [center - dx, center + dx] {
+                                let line = CGRect(x: x - 1.5, y: size.height / 2 - half,
+                                                  width: 3, height: 2 * half)
+                                context.fill(Path(roundedRect: line, cornerRadius: 1.5),
+                                             with: .color(Color(uiColor: MobilePalette.accent).opacity(0.08 + 0.36 * fade)))
+                            }
+                        }
+                    }.allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
             Text(title).font(.headline).accessibilityHidden(!studio.busy || recording)
+            if recording {
+                HStack {
+                    Label(studio.paused ? "已暂停" : "正在听", systemImage: studio.paused ? "pause.fill" : "waveform")
+                    Spacer()
+                    Text(timer).monospacedDigit()
+                }.font(.headline).foregroundStyle(studio.paused ? Color.orange : Color.red)
+                HStack(spacing: 3) {
+                    ForEach(samples.indices, id: \.self) { i in
+                        Capsule().fill(studio.paused ? Color.orange : Color.red)
+                            .frame(maxWidth: .infinity).frame(height: 3 + 35 * samples[i])
+                    }
+                }.frame(height: 40).accessibilityHidden(true)
+            }
+            if recording || studio.phase == .recognizing || studio.phase == .verifying {
+                Text(studio.preview.isEmpty ? "等待语音…" : String(studio.preview.suffix(300)))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(4).truncationMode(.head)
+                    .accessibilityLabel("实时转录预览").accessibilityValue(studio.preview)
+            }
             if !studio.busy {
                 Text(studio.activeSpeech + (studio.recipe.engine == .plain ? "" : " → " + studio.activeModel))
                     .font(.caption).lineLimit(2).truncationMode(.middle).foregroundStyle(.secondary)
