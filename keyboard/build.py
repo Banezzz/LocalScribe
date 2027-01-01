@@ -27,7 +27,7 @@ def inputs(cache, fetch):
             if not fetch:
                 raise ValueError(f"{name} missing. Use --fetch to download the public inputs.")
             with urllib.request.urlopen(url, timeout=100) as response:
-                data = response.read(12 << 20)
+                data = response.read(32 << 20)
         else:
             data = dest.read_bytes()
         if hashlib.sha256(data).hexdigest() != entry["sha256"]:

@@ -187,6 +187,102 @@ struct Glide {
     }
 };
 
+// Each template contains six equally spaced points per stroke in a shared
+// 16x16 box. Match the entire polyline, including the inside of turns.
+struct Ink {
+    static constexpr size_t strokes = 40, samples = 6;
+    struct Point { float x, y; };
+    std::array<Point, strokes * samples> points;
+    size_t count = 0;
+    bool dot = false;
+
+    static Point point(Str path, size_t i) {
+        return {float(path[2 * i] - 'a'), float(path[2 * i + 1] - 'a')};
+    }
+
+    void sample(Str path) {
+        std::array<float, 512> distance;
+        distance[0] = 0;
+        for (size_t i = 1; i < path.size() / 2; ++i) {
+            auto a = point(path, i - 1), b = point(path, i);
+            float dx = b.x - a.x, dy = b.y - a.y;
+            distance[i] = distance[i - 1] + std::sqrt(dx * dx + dy * dy);
+        }
+        float length = distance[path.size() / 2 - 1];
+        auto* stroke = points.data() + samples * count++;
+        if (!length) {
+            std::fill_n(stroke, samples, point(path, 0));
+            return;
+        }
+        stroke[0] = point(path, 0);
+        size_t i = 1;
+        for (size_t j = 1; j + 1 < samples; ++j) {
+            float target = length * j / (samples - 1);
+            while (distance[i] < target) ++i;
+            float t = (target - distance[i - 1]) / (distance[i] - distance[i - 1]);
+            auto a = point(path, i - 1), b = point(path, i);
+            stroke[j] = {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
+        }
+        stroke[samples - 1] = point(path, path.size() / 2 - 1);
+    }
+
+    bool parse(Str raw) {
+        Point lo{25, 25}, hi{0, 0};
+        if (raw.back() == '/') return false;
+        while (!raw.empty()) {
+            Str path = raw.substr(0, raw.find('/'));
+            if (count == strokes || path.empty() || path.size() % 2 ||
+                path.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != Str::npos) return false;
+            for (size_t i = 0; i < path.size() / 2; ++i) {
+                auto p = point(path, i);
+                lo.x = std::min(lo.x, p.x);
+                hi.x = std::max(hi.x, p.x);
+                lo.y = std::min(lo.y, p.y);
+                hi.y = std::max(hi.y, p.y);
+            }
+            sample(path);
+            raw.remove_prefix(std::min(raw.size(), path.size() + 1));
+        }
+        float width = hi.x - lo.x, height = hi.y - lo.y, side = std::max(width, height);
+        if (!side) {
+            dot = count == 1;
+            return dot;
+        }
+        float sx = 30 / (width + side), sy = 30 / (height + side);
+        for (size_t i = 0; i < count * samples; ++i) {
+            auto& p = points[i];
+            p.x = 7.5f + (p.x - (lo.x + hi.x) / 2) * sx;
+            p.y = 7.5f + (p.y - (lo.y + hi.y) / 2) * sy;
+        }
+        return true;
+    }
+
+    float cost(const uint8_t* pattern) const {
+        float total = 0, x = 0, y = 0;
+        for (size_t i = 0; i < count * samples; i += samples) {
+            float firstX = 0, firstY = 0;
+            for (size_t j = i; j < i + samples; ++j) {
+                float dx = points[j].x - (pattern[j] >> 4);
+                float dy = points[j].y - (pattern[j] & 15);
+                x += dx;
+                y += dy;
+                total += dx * dx + dy * dy;
+                if (j == i) {
+                    firstX = dx;
+                    firstY = dy;
+                } else if (j == i + samples - 1) {
+                    // Direction helps separate strokes with nearby centers.
+                    total += .4f * ((dx - firstX) * (dx - firstX) + (dy - firstY) * (dy - firstY));
+                }
+            }
+        }
+        // A hook or a long last stroke can move the bounding box. Allow
+        // part of that shift while retaining the relative stroke positions.
+        float n = samples * count;
+        return (total - .8f * (x * x + y * y) / n) / n;
+    }
+};
+
 struct Invalid {};
 
 class Lexicon {
@@ -195,6 +291,7 @@ class Lexicon {
     const uint8_t* bytes = nullptr;
     size_t size = 0, pool = 0, rows = 0;
     size_t poolEnd = 0, wubiCount = 0;
+    std::array<size_t, Ink::strokes + 1> ink{};
     Index index[4]{};
 
     Id u32(size_t offset) const {
@@ -430,6 +527,62 @@ class Lexicon {
         for (Id id : candidates) emit(id);
     }
 
+    bool loadInk(size_t start, size_t end) {
+        constexpr size_t directory = 4 * (Ink::strokes + 1);
+        constexpr Str notice = "LocalScribe stroke templates,";
+        if (end - start < directory || std::memcmp(bytes + start, notice.data(), notice.size()))
+            return false;
+        const size_t table = end - directory;
+        for (size_t i = 0; i <= Ink::strokes; ++i) {
+            size_t offset = u32(table + 4 * i);
+            if (offset < notice.size() || offset > table - start) return false;
+            ink[i] = start + offset;
+            if (!i) continue;
+            size_t stride = 3 + Ink::samples * i;
+            if (ink[i] < ink[i - 1] || (ink[i] - ink[i - 1]) % stride ||
+                (ink[i] - ink[i - 1]) / stride > 2048) return false;
+        }
+        return ink.back() == table;
+    }
+
+    void handwriting(Output& out, Str raw) const {
+        Ink trace;
+        if (!ink[0] || !trace.parse(raw)) return;
+        if (trace.dot) {
+            out.add(static_cast<int>(raw.size()), "丶", "丶");
+            return;
+        }
+        const size_t stride = 3 + Ink::samples * trace.count;
+        std::vector<std::pair<float, Str>> matches;
+        for (size_t pos = ink[trace.count - 1]; pos < ink[trace.count]; pos += stride) {
+            float distance = trace.cost(bytes + pos + 3);
+            if (distance > 22) continue;
+            // Only accept a single BMP Han character. Never forward arbitrary
+            // asset bytes (including row separators) as a candidate.
+            const auto* p = bytes + pos;
+            if (p[0] < 0xe3 || p[0] > 0xe9 || (p[0] == 0xe3 && p[1] < 0x90) ||
+                (p[1] & 0xc0) != 0x80 || (p[2] & 0xc0) != 0x80) throw Invalid{};
+            Str text(reinterpret_cast<const char*>(p), 3);
+            matches.emplace_back(std::log1p(distance), text);
+        }
+        // Use the same shortlist for every requested limit. The language
+        // prior breaks close shape matches without dominating the drawing.
+        const size_t keep = std::min<size_t>(matches.size(), 128);
+        std::partial_sort(matches.begin(), matches.begin() + keep, matches.end());
+        matches.resize(keep);
+        const Index ix = index[3];
+        for (auto& match : matches) {
+            size_t at = lower(ix, match.second);
+            if (at < ix.count && key(ix, at) == match.second)
+                match.first -= .10f * std::log1p(float(word(entry(ix, at)).frequency));
+        }
+        std::sort(matches.begin(), matches.end());
+        for (auto match : matches) {
+            out.add(static_cast<int>(raw.size()), match.second, match.second);
+            if (out.full()) break;
+        }
+    }
+
     void wubi(Output& out, Str raw) const {
         if (!wubiCount || raw.size() > 4 || raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != Str::npos)
             return;
@@ -512,9 +665,10 @@ class Lexicon {
         poolEnd = size;
         if (!std::memcmp(bytes, "LSK2", 4)) {
             poolEnd = u32(size - 8);
-            size_t ink = u32(size - 4);
-            if (ink != size - 8 || poolEnd > ink || (ink - poolEnd) % 8) return false;
-            wubiCount = (ink - poolEnd) / 8;
+            size_t inkStart = u32(size - 4);
+            if (inkStart > size - 8 || poolEnd > inkStart || (inkStart - poolEnd) % 8) return false;
+            if (inkStart < size - 8 && !loadInk(inkStart, size - 8)) return false;
+            wubiCount = (inkStart - poolEnd) / 8;
         } else if (std::memcmp(bytes, "LSK1", 4)) return false;
         rows = u32(8);
         pool = u32(12);
@@ -553,13 +707,14 @@ public:
 
     void lookup(const char* input, int mode, int limit) {
         result.clear();
-        if (!input || !*input || mode < 0 || mode > 5 || limit < 1 || limit > 96) return;
-        size_t maxBytes = mode == 3 ? 256 : 64;
+        if (!input || !*input || mode < 0 || mode > 6 || limit < 1 || limit > 96) return;
+        size_t maxBytes = mode == 6 ? 1024 : mode == 3 ? 256 : 64;
         size_t n = strnlen(input, maxBytes + 1);
         if (n > maxBytes) return;
         Output out{limit, result, {}};
         Str raw(input, n);
-        if (mode == 5) glide(out, raw);
+        if (mode == 6) handwriting(out, raw);
+        else if (mode == 5) glide(out, raw);
         else if (mode == 4) wubi(out, raw);
         else if (mode == 3) continuation(out, raw);
         else if (mode == 2) english(out, raw);
