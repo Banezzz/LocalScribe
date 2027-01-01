@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "mixed.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -355,16 +356,80 @@ class Lexicon {
         return result;
     }
 
+    // Try a single adjacent swap, repeated letter or dropped vowel.
+    // Only offer an attested multi-syllable word, never a new sentence.
+    void spelling(Output& out, Str q) const {
+        if (out.full() || q.size() < 4 || q.size() > 18) return;
+        const auto ix = index[0];
+        Word best{{}, {}, 0};
+        auto probe = [&](const std::string& trial) {
+            size_t pos = lower(ix, trial);
+            for (size_t end = std::min(ix.count, pos + 6);
+                 pos < end && key(ix, pos) == trial; ++pos) {
+                const Id id = entry(ix, pos);
+                if (id >> 24) continue;
+                Word w = word(id);
+                if (w.frequency > best.frequency && w.reading.find(' ') != Str::npos) best = w;
+            }
+        };
+        std::string trial(q);
+        for (size_t i = 1; i < q.size(); ++i) {
+            if (q[i] == q[i-1]) probe(std::string(q).erase(i, 1));
+            else {
+                std::swap(trial[i-1], trial[i]);
+                probe(trial);
+                std::swap(trial[i-1], trial[i]);
+            }
+        }
+        if (best.text.empty()) {
+            for (size_t i = 1; i < q.size(); ++i)
+                for (char vowel : Str("aeiouv")) probe(std::string(q).insert(i, 1, vowel));
+        }
+        if (!best.text.empty()) out.add(static_cast<int>(q.size()), best.text, best.reading);
+    }
+
+    // A separate best path lets a technical token bridge fully spelled
+    // Chinese words. Never let it consume a separator or a nine-key digit.
+    struct Mixed {
+        std::string text;
+        double score = 0;
+        bool latin = false;
+        void extend(Str prefix, double rank, bool previousLatin, Str suffix, bool nextLatin) {
+            if (!text.empty() && rank <= score) return;
+            text.assign(prefix);
+            if (!text.empty() && (previousLatin || nextLatin)) text += ' ';
+            text += suffix;
+            latin = nextLatin;
+            score = rank;
+        }
+    };
+
     void chinese(Output& out, Str raw, bool phone) const {
         Input input;
         if (!input.parse(raw, phone)) return;
         const Str q = input.key;
         const Index ix = index[phone ? 1 : 0];
+        const bool plain = !phone && q.size() == raw.size();
+        std::array<Mixed,65> mixed;
         std::array<Paths, 65> lattice;
         lattice[0].push_back({"", "", 0, 0});
         Paths whole, parts, completion, initials;
         for (size_t start = 0; start < q.size(); ++start) {
-            if (lattice[start].empty()) continue;
+            const auto& prior = mixed[start];
+            if (lattice[start].empty() && prior.text.empty()) continue;
+            if (plain) {
+                const auto& paths = lattice[start];
+                const auto exact = std::find_if(paths.begin(), paths.end(), [](const Path& p) {
+                    return p.shortcuts == 0;
+                });
+                for (const auto& term : ls::typing::terms) {
+                    if (term.key[0] != q[start] || q.substr(start, term.key.size()) != term.key) continue;
+                    auto& next = mixed[start + term.key.size()];
+                    if (exact != paths.end()) next.extend(exact->text, exact->score - 4, false, term.display, true);
+                    if (!prior.text.empty() && !prior.latin)
+                        next.extend(prior.text, prior.score - 4, false, term.display, true);
+                }
+            }
             for (size_t end = start + 1; end <= q.size(); ++end) {
                 Str wanted = q.substr(start, end - start);
                 size_t at = lower(ix, wanted);
@@ -377,6 +442,8 @@ class Lexicon {
                     int shortCount = input.match(w.reading, item >> 24, start);
                     if (shortCount < 0) continue;
                     double cost = std::log(w.frequency + 1.0) - 19.5 - 4.5 * shortCount;
+                    if (!shortCount && !prior.text.empty())
+                        mixed[end].extend(prior.text, prior.score + cost, prior.latin, w.text, false);
                     if (!start) {
                         auto& list = end == q.size() ? whole :
                                      shortCount && !input.boundary[end] ? initials : parts;
@@ -429,10 +496,28 @@ class Lexicon {
             && std::count_if(completion.front().reading.begin(), completion.front().reading.end(),
                              [](char c) { return c != ' '; }) == static_cast<int>(q.size() + 1);
         const bool finishingWord = (predict || nearlyComplete) && !completion.empty();
+        const auto& hybrid = mixed[q.size()].text;
+        const auto mixedChoice = [&] {
+            if (!hybrid.empty()) out.add(static_cast<int>(raw.size()), hybrid, raw);
+        };
+        if (whole.empty() && q.size() > 2 && (sentences.empty() || sentences.front().shortcuts))
+            mixedChoice();
         if (finishingWord) take(completion, 1);
         if (!whole.empty() && !whole.front().shortcuts) emit(whole.front());
         else if (!finishingWord) take(sentences, 1);
         take(whole, 1);
+        mixedChoice();
+        if (plain && hybrid.empty() && !out.full()) {
+            if (q.size() >= 4 && whole.empty()) {
+                const auto en = index[2];
+                const auto pos = lower(en, q);
+                if (pos < en.count && key(en, pos) == q) {
+                    const Word w = word(entry(en, pos));
+                    out.add(static_cast<int>(raw.size()), w.text, w.text);
+                }
+            }
+            if (whole.empty()) spelling(out, q);
+        }
         take(parts, 1);
         for (const auto& part : parts) {
             if (part.reading.find(' ') == Str::npos) { emit(part); break; }

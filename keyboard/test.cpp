@@ -147,7 +147,33 @@ void handwriting(void* db) {
             "invalid lookup should clear prior candidates");
 }
 
+void bilingual(void* db) {
+    auto contains = [&](const std::string& raw, const std::string& expected) {
+        const auto rows = query(db,raw,0,4);
+        for (const auto& item : rows)
+            if (item.word == expected && item.consumed == static_cast<int>(raw.size())) return;
+        throw std::runtime_error("Missing full candidate " + expected + " for " + raw);
+    };
+    first(db, "github", 0, "GitHub");
+    first(db, "python", 0, "Python");
+    first(db, "bangworeviewyixiazhegepr", 0, "帮我 review 一下这个 PR");
+    first(db, "zaiiosshang", 0, "在 iOS 上");
+    first(db, "ci", 0, "此");
+    contains("ci","CI");
+    contains("btc","BTC");
+    contains("hello","hello");
+    contains("nihoa","你好");
+    contains("nihhao","你好");
+    for (const auto& item : query(db, "git'hub", 0))
+        require(item.word != "GitHub", "mixed word must respect an explicit boundary");
+    for (const auto& item : query(db, "ni'hoa", 0))
+        require(item.word != "你好" || item.consumed != 6, "correction crossed a boundary");
+    for (const auto& item : query(db, "github", 1))
+        require(item.word != "GitHub", "Pinyin mixed candidate leaked into nine-key mode");
+}
+
 void production(void* db) {
+    bilingual(db);
     for (const char* q : {"nihao", "nh", "niha", "ni'hao"}) first(db, q, 0, "你好");
     for (const char* q : {"mingtianxiawusandian", "mingtianxwsd", "mtxwsd"})
         first(db, q, 0, "明天下午三点");
