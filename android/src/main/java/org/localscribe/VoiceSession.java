@@ -10,6 +10,7 @@ final class VoiceSession implements AutoCloseable {
     private final Context app;
     private final VoiceProfile profile;
     private final boolean separate;
+    private byte[] separator = new byte[0];
     private VoiceEngine engine;
     private VoiceGate gate;
     private final Runnable separating;
@@ -21,7 +22,15 @@ final class VoiceSession implements AutoCloseable {
         this.separate = separate;
     }
 
-    String unavailable(Recognition recognition) {
+    String unavailable(Recognition recognition, VoiceWeight model) {
+        if (separate) {
+            try {
+                if (model == null) throw new IOException();
+                separator = model.checkedPath();
+            } catch (IOException | SecurityException e) {
+                return "双人分离模型缺失或损坏，已停止听写。请在偏好中重新导入或手动关闭分离";
+            }
+        }
         ActivityManager manager = app.getSystemService(ActivityManager.class);
         ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
         manager.getMemoryInfo(info);
@@ -40,7 +49,8 @@ final class VoiceSession implements AutoCloseable {
         if (!profile.enabled()) throw new VoiceGate.Problem("声纹状态已改变，请重试");
         float[] record = profile.load(VoiceEngine.VERSION);
         try {
-            engine = new VoiceEngine(app, separate);
+            if (separate && separator.length == 0) throw new VoiceGate.Problem("请先导入双人分离模型");
+            engine = new VoiceEngine(app, separator);
             gate = new VoiceGate(engine, record, separate);
             gate.onSeparation(separating);
         } finally { Arrays.fill(record, 0f); }

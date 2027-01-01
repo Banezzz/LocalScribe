@@ -43,7 +43,7 @@ final class AdvancedModels {
         selection.setAdapter(new ArrayAdapter<>(owner, android.R.layout.simple_spinner_dropdown_item, names));
         information = panel.title("模型清单不可用，可导入已有的 .lsasr 文件", 14);
         LinearLayout row = panel.row();
-        download = panel.button(row, ModelFetch.available() ? "下载并安装" : "下载源文件", false, this::get);
+        download = panel.button(row, "下载源文件", false, this::get);
         importParts = panel.button(row, "选择源文件", false, this::pick);
         selection.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onNothingSelected(AdapterView<?> v) {}
@@ -70,8 +70,7 @@ final class AdvancedModels {
         }
         String available = String.format(Locale.ROOT, "模型 %.1f MB · 安装预留 %.2f GB",
                 pack.bytes / 1e6, Math.ceil(pack.requiredSpace() / 1e7) / 100);
-        String action = ModelFetch.available() ? "可直接下载，也可选择已下载的源文件。"
-                : "用浏览器下载 " + pack.urls().length + " 个文件，回来一次选中全部。压缩包不必解压。";
+        String action = "用浏览器下载 " + pack.urls().length + " 个文件，回来一次选中全部。压缩包不必解压。";
         information.setText(mode + "\n" + available + "\n" + action);
     }
 
@@ -98,23 +97,11 @@ final class AdvancedModels {
         int i = selection.getSelectedItemPosition();
         if (session.busy() || i < 0) return;
         ModelPack pack = packs[i];
-        if (ModelFetch.available()) {
-            String site = pack.urls()[0].startsWith("https://github.com/") ? "GitHub" : "Hugging Face";
-            confirm(owner, pack.name, site, () -> session.installPack(pack, ModelFetch::open));
-            return;
-        }
         String[] names = pack.filenames();
         if (names.length == 1) { browse(pack.urls()[0]); return; }
         new AlertDialog.Builder(owner).setTitle("在浏览器中逐个下载")
                 .setItems(names, (dialog, n) -> browse(pack.urls()[n]))
                 .setNegativeButton("返回", null).show();
-    }
-
-    static void confirm(Studio studio, String name, String host, Runnable begin) {
-        new AlertDialog.Builder(studio).setTitle("安装 " + name + "？")
-                .setMessage("将连接 " + host + " 下载公开权重。请保持应用在前台。校验通过后替换相同类型的模型。")
-                .setPositiveButton("下载并安装", (d, i) -> begin.run())
-                .setNegativeButton("取消", null).show();
     }
 
     private void browse(String url) {

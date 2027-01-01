@@ -157,6 +157,25 @@ public class ModelPackTest {
         return new JSONArray(new String(Files.readAllBytes(new File(root, name).toPath()), UTF_8));
     }
 
+    @Test public void bundledArchiveMustMatchCatalogBeforeDecompression() throws Exception {
+        byte[] data = archive("readme");
+        JSONObject record = profile(3, 26).put("id", "x-asr-160").put("filename", "x-asr-160.lsasr")
+            .put("archive", part(GH + "sample.tar.bz2", data))
+            .put("files", new JSONArray().put("encoder.onnx").put("tokenizer/vocab.json"));
+        ModelPack pack = new ModelPack(record);
+        assertThrows(IOException.class, () -> pack.buildStarter(target(), url -> null, p -> {}));
+        byte[] bad = data.clone();
+        bad[0] ^= 1;
+        IOException failure = assertThrows(IOException.class, () ->
+            pack.buildStarter(target(), url -> new ByteArrayInputStream(bad), p -> {}));
+        assertTrue(failure.getMessage().contains("SHA-256"));
+        assertEquals(0, temp.getRoot().list().length);
+        pack.buildStarter(target(), url -> new ByteArrayInputStream(data), p -> {});
+        assertArrayEquals(new byte[]{76,83,65,50,3,2,0,0,0,0,0,0,0,65,66,3,0,0,0,0,0,0,0,67,68,69},
+            Files.readAllBytes(target().toPath()));
+        assertArrayEquals(new String[]{"result.lsasr"}, temp.getRoot().list());
+    }
+
     @Test public void actualX160IfProvided() throws Exception {
         String archive = System.getenv("LS_X160_ARCHIVE");
         Assume.assumeTrue(archive != null && !archive.isEmpty());
@@ -164,7 +183,7 @@ public class ModelPackTest {
         assertEquals("x-asr-160", pack.id);
         String output = System.getenv("LS_X160_OUTPUT");
         File file = output == null ? target() : new File(output);
-        pack.build(file, url -> new FileInputStream(archive), p -> {});
+        pack.buildStarter(file, url -> new FileInputStream(archive), p -> {});
         assertEquals(pack.bytes, file.length());
     }
 }
