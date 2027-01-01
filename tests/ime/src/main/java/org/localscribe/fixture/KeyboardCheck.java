@@ -250,6 +250,28 @@ public final class KeyboardCheck extends Instrumentation {
         tap("候选 王");
         expect(0, "王");
         fresh();
+        phase = "Wubi center keys";
+        tap("键盘布局", "选择五笔");
+        Rect[] code = {key("k"), key("h"), key("l"), key("g")};
+        for (int i = 0; i < code.length; i++) {
+            phase = "Wubi preedit step " + (i + 1);
+            touch(code[i]);
+            key("保留原文 " + "khlg".substring(0, i + 1));
+        }
+        phase = "Wubi candidate tap";
+        key("候选 中国");
+        expect(0, "");
+        tap("候选 中国");
+        expect(0, "中国");
+        phase = "Wubi rapid space";
+        fresh();
+        tap("键盘布局", "选择五笔");
+        Rect[] rapid = {key("k"), key("h"), key("l"), key("g"), key("空格")};
+        // No polling between keys or before space. Exercise the pending lookup path.
+        for (Rect button : rapid) touch(button);
+        expect(0, "中国");
+        phase = "glide";
+        fresh();
         tap("键盘布局", "选择英文滑行");
         Rect w = key("w"), e = key("e"), r = key("r");
         touch(w, e, r, e);
@@ -261,6 +283,7 @@ public final class KeyboardCheck extends Instrumentation {
         touch(w, e, r, e);
         tap("取消轨迹输入", "h", "空格");
         expect(0, "wereh ");
+        phase = "handwriting";
         tap("键盘布局", "选择手写");
         Rect pad = key("手写区，按笔顺书写一个汉字");
         Rect left = new Rect(pad), right = new Rect(pad);
