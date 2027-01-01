@@ -142,9 +142,10 @@ struct Chord: Codable, Hashable {
 
 struct KeySettings: View {
     @ObservedObject var studio: Studio
+    @Binding var expanded: Bool
 
     var body: some View {
-        DisclosureGroup("全局快捷键和浮窗") {
+        DisclosureGroup("全局快捷键和浮窗", isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(Chord.labels.indices, id: \.self) { i in
                     HStack {

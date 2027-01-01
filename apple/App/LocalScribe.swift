@@ -82,6 +82,7 @@ private final class Presentation: ObservableObject {
     @Published var appPreset = 1
     @Published var clearingRules = false
     @Published var clearingDraft = false
+    @Published var editingShortcuts = false
     @Published var picker: ModelKind?
     @Published var selected: CatalogItem?
     @Published var samples = Array(repeating: 0.04, count: 40)
@@ -107,11 +108,14 @@ struct Workspace: View {
     @State private var modelTab = 0
     private var accent: Color { Color(uiColor: MobilePalette.accent) }
     #else
-    private let teal = Color(red: 0.02, green: 0.43, blue: 0.38)
+    private let actionColor = Color(red: 0.314, green: 0.298, blue: 0.878)
     private let stopColor = Color(red: 0.78, green: 0.13, blue: 0.20)
-    private var accent: Color { colorScheme == .dark ? .mint : teal }
+    private var accent: Color {
+        colorScheme == .dark ? Color(red: 0.718, green: 0.71, blue: 1) : actionColor
+    }
     private var locationColor: Color {
-        remote ? (colorScheme == .dark ? .orange : Color(red: 0.58, green: 0.29, blue: 0.03)) : accent
+        if remote { return colorScheme == .dark ? .orange : Color(red: 0.58, green: 0.29, blue: 0.03) }
+        return colorScheme == .dark ? .mint : Color(red: 0.07, green: 0.44, blue: 0.33)
     }
     #endif
     private var recording: Bool { studio.phase == .recording }
@@ -122,24 +126,25 @@ struct Workspace: View {
         mobileTabs
         #else
         VStack(spacing: 0) {
-            VStack(spacing: 16) {
-                HStack {
-                    Image(systemName: "waveform").font(.title2.bold())
-                        .foregroundStyle(.white).frame(width: 39, height: 39)
-                        .background(teal, in: RoundedRectangle(cornerRadius: 12))
-                    Text("LocalScribe").font(.system(.title2, design: .rounded).bold())
-                    Spacer()
-                    Label(remote ? "自托管改写" : "本机处理", systemImage: remote ? "network" : "lock.fill")
-                        .font(.caption.bold()).foregroundStyle(locationColor)
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background((locationColor).opacity(0.09), in: Capsule())
+            HStack(spacing: 10) {
+                Image(systemName: "waveform").font(.title3.bold())
+                    .foregroundStyle(.white).frame(width: 32, height: 32)
+                    .background(actionColor.gradient, in: RoundedRectangle(cornerRadius: 10))
+                    .accessibilityHidden(true)
+                Text("LocalScribe").font(.system(.title3, design: .rounded).bold())
+                Spacer(minLength: 4)
+                HStack(spacing: 2) {
+                    desktopTab(0, "听写", "mic", "1")
+                    desktopTab(1, "模型", "square.3.layers.3d", "2")
+                    desktopTab(2, "设置", "slider.horizontal.3", "3")
                 }
-                Picker("栏目", selection: $ui.page) {
-                    Text("听写").tag(0)
-                    Text("模型").tag(1)
-                    Text("偏好").tag(2)
-                }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 430)
-            }.padding(.horizontal, 22).padding(.vertical, 16)
+                .padding(3)
+                .background(.quaternary.opacity(0.48), in: RoundedRectangle(cornerRadius: 12))
+                Spacer(minLength: 4)
+                Label(remote ? "自托管改写" : "本机处理", systemImage: remote ? "network" : "checkmark.shield")
+                    .font(.callout.weight(.medium)).foregroundStyle(locationColor)
+            }
+            .padding(.horizontal, 22).padding(.vertical, 16)
             ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
@@ -171,7 +176,8 @@ struct Workspace: View {
             }
             }
         }
-        .background(colorScheme == .dark ? Color(red: 0.07, green: 0.10, blue: 0.11) : Color(red: 0.945, green: 0.967, blue: 0.962))
+        .background(colorScheme == .dark ? Color(red: 0.064, green: 0.067, blue: 0.103)
+                                         : Color(red: 0.96, green: 0.966, blue: 0.982))
         #endif
     }
 
@@ -266,9 +272,25 @@ struct Workspace: View {
     }
 
     #if os(macOS)
+    private func desktopTab(_ tag: Int, _ title: String, _ symbol: String, _ key: KeyEquivalent) -> some View {
+        let selected = ui.page == tag
+        return Button { ui.page = tag } label: {
+            Label(title, systemImage: symbol)
+                .font(.callout.weight(selected ? .semibold : .medium))
+                .padding(.horizontal, 12).frame(minHeight: 30)
+                .foregroundStyle(selected ? accent : Color.secondary)
+                .background(selected ? Color(nsColor: .controlBackgroundColor) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 9))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).keyboardShortcut(key)
+        .disabled(studio.busy && studio.phase != .installing && tag != 0 && ui.page == 0)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private var recorder: some View {
         VStack(alignment: .leading, spacing: 13) {
             if let slot = studio.missingSpeech {
+                installedShortcut
                 welcome(slot)
             } else {
                 if !studio.session { recorderControls }
@@ -303,7 +325,7 @@ struct Workspace: View {
                     Label("下载 " + model.name, systemImage: "arrow.down.circle")
                         .font(.headline).foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 46)
-                        .background(teal, in: RoundedRectangle(cornerRadius: 13))
+                        .background(actionColor.gradient, in: RoundedRectangle(cornerRadius: 13))
                 }.buttonStyle(.plain)
             } else {
                 Text(studio.recipe.speech.detail).font(.callout)
@@ -349,8 +371,8 @@ struct Workspace: View {
                         (studio.busy ? studio.phase.rawValue : "开始听写"),
                       systemImage: recording ? "stop.fill" : "mic.fill")
                     .font(.headline).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.75)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(studio.canRecord ? (recording ? stopColor : teal) : Color.secondary,
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .background((studio.canRecord ? (recording ? stopColor : actionColor) : Color.secondary).gradient,
                                 in: RoundedRectangle(cornerRadius: 13))
             }.buttonStyle(.plain).disabled(!studio.canRecord)
             if recording {
@@ -377,12 +399,24 @@ struct Workspace: View {
                     Button("取消") { studio.cancel() }.buttonStyle(.bordered).controlSize(.large)
                 }
             }
-            #if os(macOS)
             if !studio.busy {
-                Text("\(studio.chords[0].name) 切换听写    ·    \(studio.chords[1].name) 按住说话    ·    \(studio.chords[2].name) 取消")
-                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                Button {
+                    ui.editingShortcuts = true
+                    ui.page = 2
+                } label: {
+                    HStack(spacing: 10) {
+                        ForEach(0..<3, id: \.self) { index in
+                            Text(studio.chords[index].name)
+                                .font(.system(.caption, design: .monospaced).weight(.medium))
+                                .padding(.vertical, 4).padding(.horizontal, 7)
+                                .background(accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 5))
+                            Text(Chord.labels[index]).font(.caption).foregroundStyle(.secondary)
+                            Spacer(minLength: 3)
+                        }
+                        Image(systemName: "keyboard").foregroundStyle(accent)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).help("配置全局快捷键和浮窗")
             }
-            #endif
         }
     }
 
@@ -443,6 +477,7 @@ struct Workspace: View {
         } else if !studio.session {
             if let slot = studio.missingSpeech {
                 mobileStatus
+                installedShortcut
                 MobileSetup(studio: studio, slot: slot, download: { ui.selected = $0 }, pick: {
                     ui.picker = $0
                     ui.paired = false
@@ -475,6 +510,22 @@ struct Workspace: View {
         }
     }
     #endif
+
+    @ViewBuilder private var installedShortcut: some View {
+        if let profile = studio.installedProfiles.first(where: {
+            $0.configurationIssue(language: studio.recipe.language, mode: studio.recipe.mode) == nil
+                && $0.memoryIssue == nil
+        }) {
+            Button { studio.select(profile) } label: {
+                HStack {
+                    Image(systemName: "checkmark.circle.fill")
+                    Text("改用已安装的" + profile.title + "模式")
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption)
+                }.frame(minHeight: 38).contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(accent).disabled(studio.busy || studio.session)
+        }
+    }
 
     private var writingControls: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -777,11 +828,9 @@ struct Workspace: View {
 
     private func modelRow(_ kind: ModelKind, _ label: String, _ name: String) -> some View {
         HStack {
-            #if os(iOS)
             Image(systemName: name.isEmpty ? "circle.dashed" : "checkmark.circle.fill")
                 .foregroundStyle(name.isEmpty ? Color.secondary : accent)
                 .accessibilityHidden(true)
-            #endif
             VStack(alignment: .leading, spacing: 5) {
                 Text(label).font(.callout.bold())
                 Text(name.isEmpty ? "尚未导入" : name).lineLimit(2).font(.caption).foregroundStyle(.secondary)
@@ -844,7 +893,7 @@ struct Workspace: View {
                 }
             Text("授权辅助功能后写入可编辑的原输入框。只有按 \(studio.chords[3].name) 才读取选区并在本机按口述指令改写。")
                 .font(.caption).foregroundStyle(.secondary)
-            KeySettings(studio: studio)
+            KeySettings(studio: studio, expanded: $ui.editingShortcuts)
             #endif
         }.toggleStyle(.switch).surface().disabled(studio.busy || studio.session)
     }
