@@ -32,6 +32,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     private KeyboardLexicon lexicon;
     private TypingPanel typing;
     private ScrollView voicePane;
+    private FrameLayout surface;
     private ImeKey record, secondary, menu, layout, emoji, previous;
     private LinearLayout strip;
     private TextView heading, presetTitle;
@@ -108,7 +109,10 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         key.setContentDescription(name);
         key.setTooltipText(name);
         key.symbol(icon, 22);
-        key.setOnClickListener(v -> action.run());
+        key.setOnClickListener(v -> {
+            feedback(v);
+            action.run();
+        });
         row.addView(key, new LinearLayout.LayoutParams(0, -1, 1));
         return key;
     }
@@ -181,10 +185,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         heading.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         heading.setOnClickListener(v -> resetNotice.run());
         record = tool(tools, "开始听写", Icon.MIC, this::toggle);
-        FrameLayout surface = root.add(new FrameLayout(this), compact ? 0 : 2);
-        int height = getResources().getConfiguration().screenHeightDp;
-        surface.getLayoutParams().height = root.px(compact
-                ? Math.max(128, Math.min(165, height - 154)) : height < 610 ? 182 : 206);
+        surface = root.add(new FrameLayout(this), compact ? 0 : 2);
         typing = new TypingPanel(this, lexicon, compact, strip);
         surface.addView(typing, new FrameLayout.LayoutParams(-1, -1));
         voicePane = new ScrollView(this);
@@ -383,6 +384,27 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         }
     }
 
+    void feedback(View key) {
+        if (session.prefs.getBoolean("tapFeedback", false))
+            key.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+    }
+
+    private void resizeSurface() {
+        int height = getResources().getConfiguration().screenHeightDp;
+        int level = Math.max(-1, Math.min(1, session.prefs.getInt("keyHeight", 0)));
+        // Keep voice, candidate and typing surfaces aligned. Large keys on a
+        // landscape phone must still leave room for the host's focused editor.
+        int base = compact ? Math.max(128, Math.min(165, height - 154)) : height < 610 ? 182 : 206;
+        int dp = compact ? Math.max(128, Math.min(height - 140, base + level * 12))
+                : Math.max(172, base + level * 20);
+        LinearLayout.LayoutParams bounds = (LinearLayout.LayoutParams) surface.getLayoutParams();
+        int next = root.px(dp);
+        if (bounds.height != next) {
+            bounds.height = next;
+            surface.setLayoutParams(bounds);
+        }
+    }
+
     void armSpaceHold() {
         if (session.prefs.getBoolean("holdToTalk", true)) press.arm();
     }
@@ -399,7 +421,8 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         }
         toggle(true);
         if (!session.recording()) return false;
-        press.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+        if (session.prefs.getBoolean("tapFeedback", false))
+            press.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
         return true;
     }
 
@@ -558,6 +581,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     private void bind(EditorInfo e) {
         discard();
         shown = e;
+        resizeSurface();
         typing.bind(e, getCurrentInputConnection());
         privateInput = privateField(e);
         session.setPrivateInput(privateInput);
