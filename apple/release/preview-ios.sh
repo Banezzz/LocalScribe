@@ -33,7 +33,11 @@ cmp models/professional.txt "$app/professional.txt"
 for bundle in "$app" "$extension"; do
     info="$bundle/Info.plist"
     bin="$bundle/$(plutil -extract CFBundleExecutable raw -o - "$info")"
-    xcrun lipo -verify_arch arm64 "$bin"
+    archs=$(xcrun lipo -archs "$bin")
+    if [[ "$archs" != arm64 ]]; then
+        echo "Expected an arm64-only $sdk executable in $bundle, got $archs" >&2
+        exit 1
+    fi
     test "$(plutil -extract LocalScribeGroup raw -o - "$info")" = group.org.localscribe.mobile
     test "$(plutil -extract DTPlatformName raw -o - "$info")" = "$sdk"
 done
