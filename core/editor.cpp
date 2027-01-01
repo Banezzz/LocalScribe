@@ -50,10 +50,21 @@ static std::string trim(const std::string &s) {
     return begin == std::string::npos ? "" : s.substr(begin, s.find_last_not_of(" \t\n\r") - begin + 1);
 }
 
+static bool letter(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+static std::string folded(std::string text) {
+    for (char &c : text) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    text.erase(std::remove(text.begin(), text.end(), ' '), text.end());
+    return text;
+}
+
 Dictionary::Dictionary(const std::string &lines) {
     if (lines.size() > 32768) throw std::invalid_argument("dictionary size");
     std::istringstream input(lines);
     std::string line;
+    std::set<std::string> indexed;
     while (std::getline(input, line)) {
         // Expansion text stays out of the ASR prompt and all ordinary substitutions.
         if (trim(line).compare(0, 2, "::") == 0) continue;
@@ -67,35 +78,74 @@ Dictionary::Dictionary(const std::string &lines) {
             prompt += target;
         }
         if (target != key) rules.emplace_back(key, target);
+        // Whisper has a small initial prompt. A local verifier can instead
+        // match the full vocabulary against each bounded speech segment.
+        const auto canonical = folded(target);
+        if (canonical.size() >= 3 && target.size() <= 40
+            && target.find_first_of("@:/<>,\t\r\n") == target.npos && indexed.insert(canonical).second)
+            hints.emplace_back(canonical, target);
+        // Preserve deliberate capitalization only for explicitly listed
+        // Latin names. A replacement rule must match its own source exactly.
+        if (divider == std::string::npos && target.size() >= 3 && target.size() <= 24
+            && std::all_of(target.begin(), target.end(), letter) && canonical != target) {
+            auto inserted = spellings.emplace(canonical, target);
+            if (!inserted.second && inserted.first->second != target) inserted.first->second.clear();
+        }
     }
     std::stable_sort(rules.begin(), rules.end(), [](const auto &a, const auto &b) {
         return a.first.size() > b.first.size();
     });
 }
 
+// Accept one local spelling change. A one-letter sound may also be
+// recognized in place of a digraph, but both flanks must then agree.
+static bool closeToken(const std::string &a, const std::string &b) {
+    const size_t shorter = std::min(a.size(), b.size());
+    if (shorter < 5 || std::max(a.size(), b.size()) > shorter + 1) return false;
+    size_t left = 0, right = 0;
+    while (left < shorter && a[left] == b[left]) ++left;
+    while (left + right < shorter && a[a.size()-1-right] == b[b.size()-1-right]) ++right;
+    const size_t width = shorter - left - right;
+    return width == 0 || (width == 1 && (a.size() == b.size() || (left >= 2 && right >= 2)));
+}
+
 // Supplying the entire glossary can cause an ASR decoder to recite unrelated
 // terms. Narrow it to a few words that actually occurred in this segment.
 std::string Dictionary::segmentHints(const std::string &initial) const {
-    auto fold = [](std::string value) {
-        for (auto &c : value) if (c >= 'A' && c <= 'Z') c += 'a'-'A';
-        value.erase(std::remove(value.begin(), value.end(), ' '), value.end());
-        return value;
-    };
-    const auto spoken = fold(initial);
-    std::istringstream input(prompt);
-    std::string term, hints;
-    std::vector<std::string> seen;
-    while (seen.size() < 3 && std::getline(input,term,',')) {
-        auto word = trim(term);
-        auto key = fold(word);
-        if (key.size() < 3 || word.size() > 40 || word.find_first_of("@:/<>\t\r\n") != word.npos ||
-            std::find(seen.begin(),seen.end(),key) != seen.end()) continue;
-        if (spoken.find(key) == spoken.npos) continue;
-        if (!hints.empty()) hints += ',';
-        hints += word;
-        seen.push_back(key);
+    const auto spoken = folded(initial);
+    std::string result;
+    int count = 0;
+    for (const auto &item : hints) {
+        if (spoken.find(item.first) == spoken.npos) continue;
+        if (!result.empty()) result += ',';
+        result += item.second;
+        if (++count == 3) return result;
     }
-    return hints;
+    // At most one unambiguous near match may guide the second recognizer.
+    // The first pass is never rewritten using edit distance.
+    size_t budget = 32768;
+    for (size_t i = 0; i < initial.size() && budget; ) {
+        if (!letter(initial[i])) { ++i; continue; }
+        size_t start = i;
+        while (i < initial.size() && letter(initial[i])) ++i;
+        if (i - start < 5 || i - start > 24) continue;
+        const auto token = folded(initial.substr(start, i - start));
+        if (spellings.count(token)) continue;
+        const std::string *match = nullptr;
+        for (const auto &item : spellings) {
+            if (!--budget) return result;
+            if (item.second.empty() || !closeToken(token, item.first)
+                || spoken.find(item.first) != spoken.npos) continue;
+            if (match) { match = nullptr; break; }
+            match = &item.second;
+        }
+        if (match) {
+            if (!result.empty()) result += ',';
+            result += *match;
+            break;
+        }
+    }
+    return result;
 }
 
 static bool word(unsigned char c) {
@@ -103,6 +153,33 @@ static bool word(unsigned char c) {
 }
 static bool boundary(const std::string &s, size_t i) {
     return !i || i == s.size() || !word(s[i-1]) || !word(s[i]);
+}
+
+// Only standalone names in prose qualify. Leave URLs, paths, addresses,
+// identifiers and version strings untouched. Never look into the host editor.
+static size_t restoreSpelling(const std::string &s, size_t i, const Dictionary &dict, std::string &out) {
+    if (dict.spellings.empty() || !letter(s[i])) return 0;
+    auto delimiter = [](unsigned char c) {
+        return c >= 128 || std::isspace(c) || c == ',' || c == ';' || c == '!' || c == '(' || c == ')';
+    };
+    if (i && !delimiter(s[i - 1])) return 0;
+    size_t end = i;
+    while (end < s.size() && letter(s[end])) ++end;
+    if (end - i == 1) {
+        // Spoken initials such as A P I or B T C.
+        while (end + 1 < s.size() && s[end] == ' ' && letter(s[end+1]) &&
+               (end+2 == s.size() || !letter(s[end+2])) && end - i < 47) end += 2;
+    }
+    if (end - i < 3 || end - i > 47) return 0;
+    if (end < s.size() && !delimiter(s[end]) &&
+        !(s[end] == '.' && (end+1 == s.size() || std::isspace(static_cast<unsigned char>(s[end+1]))))) return 0;
+    auto it = dict.spellings.find(folded(s.substr(i,end-i)));
+    if (it == dict.spellings.end() || it->second.empty()) return 0;
+    if (end - i != it->first.size() &&
+        !std::all_of(it->second.begin(), it->second.end(), [](char c) { return c >= 'A' && c <= 'Z'; }))
+        return 0;
+    out += it->second;
+    return end - i;
 }
 
 // A single left-to-right pass avoids recursively expanding the user's replacements.
@@ -116,6 +193,8 @@ static std::string replace(const std::string &s, const Dictionary &dict) {
         if (match != dict.rules.end()) {
             out += match->second;
             i += match->first.size();
+        } else if (size_t consumed = restoreSpelling(s, i, dict, out)) {
+            i += consumed;
         } else out += s[i++];
         if (out.size() > 65536) throw std::invalid_argument("output size");
     }
