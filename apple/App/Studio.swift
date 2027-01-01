@@ -88,8 +88,27 @@ final class Studio: ObservableObject {
     }
     @Published var speechCheck: SpeechCheck?
     @Published var chosenInstruction = ""
-    @Published var history: [String] = []
-    @Published var remember = false { didSet { if !remember { history.removeAll() } } }
+    @Published private var drafts = RecentDrafts()
+    var remember: Bool {
+        get { drafts.enabled }
+        set { drafts.enabled = newValue }
+    }
+    var history: [String] { drafts.entries }
+    var previousDraft: String? { drafts.previous(to: text) }
+
+    func restoreDraft(_ entry: String) {
+        guard !session, !busy, reviewReason.isEmpty,
+              let restored = drafts.restore(entry, replacing: text) else { return }
+        correctionBase = nil
+        original = ""
+        suggestion = ""
+        speechCheck = nil
+        chosenInstruction = ""
+        latency = nil
+        text = restored
+        message = "已恢复到本机草稿"
+    }
+
     @Published var message = ""
     @Published var level = 0.0
     @Published var elapsed = 0.0
@@ -312,7 +331,7 @@ final class Studio: ObservableObject {
         speechCheck = nil
         chosenInstruction = ""
         text = ""; original = ""; suggestion = ""; reviewReason = ""
-        history.removeAll(); latency = nil; message = ""
+        drafts.clear(); latency = nil; message = ""
     }
 
     private func validate(_ settings: Recipe) throws {
@@ -650,6 +669,7 @@ final class Studio: ObservableObject {
         }
         latency = now - stopped
         if !command {
+            drafts.note(text)
             original = primary
             text = primary
             suggestion = ""
@@ -676,6 +696,7 @@ final class Studio: ObservableObject {
                          expand: Bool = false) async throws {
         try Task.checkCancellation()
         if !session {
+            drafts.note(text)
             speechCheck = nil
             chosenInstruction = ""
             original = source
@@ -730,7 +751,7 @@ final class Studio: ObservableObject {
         }
         if !session {
             text = output
-            if remember { history = Array(([output] + history).prefix(10)) }
+            drafts.note(output)
         }
         message = "完成"
         switch target {

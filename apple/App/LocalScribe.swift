@@ -81,6 +81,7 @@ private final class Presentation: ObservableObject {
     @Published var bundleID = ""
     @Published var appPreset = 1
     @Published var clearingRules = false
+    @Published var clearingDraft = false
     @Published var picker: ModelKind?
     @Published var selected: CatalogItem?
     @Published var samples = Array(repeating: 0.04, count: 40)
@@ -103,7 +104,6 @@ struct Workspace: View {
     }
     #if os(iOS)
     @State private var showingService = false
-    @State private var clearingDraft = false
     @State private var modelTab = 0
     private var accent: Color { Color(uiColor: MobilePalette.accent) }
     #else
@@ -542,38 +542,37 @@ struct Workspace: View {
     private var editor: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                #if os(iOS)
                 Text(studio.reviewReason.isEmpty ? "草稿" : "核对文字").font(.headline)
-                #else
-                Text("草稿").font(.headline)
-                #endif
                 if let latency = studio.latency {
                     Text(String(format: "%.2f 秒", latency)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(ui.copied ? "已复制" : (studio.reviewReason.isEmpty ? "复制" : "复制草稿")) {
-                    #if os(macOS)
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(studio.text, forType: .string)
-                    #else
-                    UIPasteboard.general.setItems([[UTType.plainText.identifier: studio.text]],
-                        options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
-                    #endif
-                    ui.copied = true
-                }.disabled(studio.text.isEmpty)
-                #if os(iOS)
-                Button { clearingDraft = true } label: {
-                    Image(systemName: "trash").frame(width: 44, height: 44)
+                if !studio.text.isEmpty {
+                    Button(ui.copied ? "已复制" : (studio.reviewReason.isEmpty ? "复制" : "复制草稿")) {
+                        #if os(macOS)
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(studio.text, forType: .string)
+                        #else
+                        UIPasteboard.general.setItems([[UTType.plainText.identifier: studio.text]],
+                            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
+                        #endif
+                        ui.copied = true
+                    }
                 }
-                .accessibilityLabel("清空草稿与本次记录")
-                .disabled(studio.text.isEmpty && studio.history.isEmpty && studio.reviewReason.isEmpty
-                            && studio.original.isEmpty && studio.chosenInstruction.isEmpty)
-                .confirmationDialog("清空草稿与本次记录？", isPresented: $clearingDraft, titleVisibility: .visible) {
-                    Button("清空", role: .destructive) { studio.clear() }
+                if !studio.text.isEmpty || !studio.history.isEmpty || !studio.reviewReason.isEmpty
+                    || !studio.original.isEmpty || !studio.chosenInstruction.isEmpty {
+                    Button { ui.clearingDraft = true } label: {
+                        #if os(iOS)
+                        Image(systemName: "trash").frame(width: 44, height: 44)
+                        #else
+                        Label("清空", systemImage: "trash")
+                        #endif
+                    }
+                    .accessibilityLabel("清空草稿与本次记录")
+                    .confirmationDialog("清空草稿与本次记录？", isPresented: $ui.clearingDraft, titleVisibility: .visible) {
+                        Button("清空", role: .destructive) { studio.clear() }
+                    }
                 }
-                #else
-                Button("清空", role: .destructive) { studio.clear() }
-                #endif
             }
             if !studio.reviewReason.isEmpty {
                 ReviewCard(studio: studio)
@@ -598,7 +597,8 @@ struct Workspace: View {
                     .focused($draftFocused)
                     .onChange(of: draftFocused) { _, focused in if !focused { studio.learnEdit() } }
                     .font(.body).scrollContentBackground(.hidden)
-                    .autocorrectionDisabled().frame(minHeight: 130)
+                    .autocorrectionDisabled()
+                    .frame(minHeight: studio.text.isEmpty && !draftFocused ? 54 : 130)
                     .overlay(alignment: .topLeading) {
                         if studio.text.isEmpty {
                             #if os(iOS)
@@ -610,35 +610,16 @@ struct Workspace: View {
                             #endif
                         }
                     }
-                Divider()
-                HStack {
-                    Text("\(studio.text.count) 字").font(.caption).foregroundStyle(.secondary)
-                    #if os(iOS)
-                    if draftFocused { Button("收起键盘") { draftFocused = false } }
-                    if !studio.original.isEmpty && studio.text != studio.original || studio.recipe.engine != .plain {
-                        Spacer()
-                        Menu {
-                            if !studio.original.isEmpty && studio.text != studio.original {
-                                Button("恢复原文") { studio.resolve(useSuggestion: false) }
-                            }
-                            if studio.recipe.engine != .plain {
-                                Button("口述编辑") { studio.toggle(.command) }.disabled(!studio.canRecord || studio.text.isEmpty)
-                                Button("应用预设") { studio.revise() }.disabled(studio.text.isEmpty)
-                            }
-                        } label: {
-                            Label("编辑", systemImage: "wand.and.stars").frame(minHeight: 44)
-                        }
+                if !studio.text.isEmpty || draftFocused || !studio.original.isEmpty {
+                    Divider()
+                    draftTools
+                }
+                if let draft = studio.previousDraft {
+                    Button { studio.restoreDraft(draft) } label: {
+                        Label("找回上一稿", systemImage: "arrow.uturn.backward")
+                            .frame(minHeight: 32)
                     }
-                    #else
-                    Spacer()
-                    if !studio.original.isEmpty && studio.text != studio.original {
-                        Button("恢复原文") { studio.resolve(useSuggestion: false) }
-                    }
-                    if studio.recipe.engine != .plain {
-                        Button("口述编辑") { studio.toggle(.command) }.disabled(!studio.canRecord || studio.text.isEmpty)
-                        Button("应用预设") { studio.revise() }.disabled(studio.text.isEmpty)
-                    }
-                    #endif
+                    .accessibilityHint("将上一稿恢复到编辑框，保留当前内容在本次会话记录")
                 }
             }
             if !studio.learned.isEmpty {
@@ -651,22 +632,47 @@ struct Workspace: View {
             }
             if studio.reviewReason.isEmpty && !studio.history.isEmpty {
                 DisclosureGroup("本次会话记录") {
-                    ForEach(studio.history.indices, id: \.self) { index in
-                        Button {
-                            studio.learnEdit()
-                            studio.original = ""
-                            studio.reviewReason = ""
-                            studio.speechCheck = nil
-                            studio.chosenInstruction = ""
-                            studio.suggestion = ""
-                            studio.text = studio.history[index]
-                        } label: {
-                            Text(studio.history[index]).lineLimit(2)
-                        }
+                    ForEach(studio.history, id: \.self) { draft in
+                        Button { studio.restoreDraft(draft) } label: {
+                            Text(draft).lineLimit(2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }.disabled(draft == studio.text)
                     }
                 }
             }
         }.surface().disabled(studio.busy || studio.session)
+    }
+
+    private var draftTools: some View {
+        HStack {
+            Text("\(studio.text.count) 字").font(.caption).foregroundStyle(.secondary)
+            #if os(iOS)
+            if draftFocused { Button("收起键盘") { draftFocused = false } }
+            if !studio.original.isEmpty && studio.text != studio.original || studio.recipe.engine != .plain {
+                Spacer()
+                Menu {
+                    if !studio.original.isEmpty && studio.text != studio.original {
+                        Button("恢复原文") { studio.resolve(useSuggestion: false) }
+                    }
+                    if studio.recipe.engine != .plain {
+                        Button("口述编辑") { studio.toggle(.command) }.disabled(!studio.canRecord || studio.text.isEmpty)
+                        Button("应用预设") { studio.revise() }.disabled(studio.text.isEmpty)
+                    }
+                } label: {
+                    Label("编辑", systemImage: "wand.and.stars").frame(minHeight: 44)
+                }
+            }
+            #else
+            Spacer()
+            if !studio.original.isEmpty && studio.text != studio.original {
+                Button("恢复原文") { studio.resolve(useSuggestion: false) }
+            }
+            if studio.recipe.engine != .plain {
+                Button("口述编辑") { studio.toggle(.command) }.disabled(!studio.canRecord || studio.text.isEmpty)
+                Button("应用预设") { studio.revise() }.disabled(studio.text.isEmpty)
+            }
+            #endif
+        }
     }
 
     @ViewBuilder private var models: some View {
@@ -823,6 +829,8 @@ struct Workspace: View {
             Text("仅缓存模型，不保留录音。内存紧张时自动释放。")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("本次运行记住最近 10 条草稿", isOn: $studio.remember)
+            Text("开启后可在草稿区找回被替换的文字。内容只在内存中，清空、关闭记录或退出后移除。")
+                .font(.caption).foregroundStyle(.secondary)
             Toggle("启用 Metal 加速", isOn: $studio.accelerated)
             Text("仅在模型及构建支持时生效。键盘会话使用 CPU。主应用一次最多录制 30 分钟。")
                 .font(.caption).foregroundStyle(.secondary)
