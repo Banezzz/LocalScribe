@@ -28,6 +28,7 @@ import org.localscribe.TypingPanel.Bar;
 public final class DictationKeyboard extends InputMethodService implements Session.Display {
     private Session session;
     private Design root, options;
+    private SpaceHold press;
     private KeyboardLexicon lexicon;
     private TypingPanel typing;
     private ScrollView voicePane;
@@ -130,7 +131,9 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         getWindow().getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         compact = getResources().getConfiguration().screenHeightDp < 480;
         session = new Session(this, this, true);
+        press = new SpaceHold(this);
         root = new Design(this, compact ? 3 : 5, Design.PAPER);
+        press.addView(root, new FrameLayout.LayoutParams(-1, -2));
         root.setSaveFromParentEnabled(false);
         root.setBackgroundColor(ImeKey.tray(this));
         // A bottom-anchored IME can draw behind the navigation bar on API 35.
@@ -233,7 +236,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         preview.setEllipsize(TextUtils.TruncateAt.END);
         comparison = new Comparison(speech, true, this::result);
         bind(getCurrentInputEditorInfo());
-        return root;
+        return press;
     }
 
     private void mode(Recognition next) {
@@ -343,9 +346,11 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         secondary.setText(control);
         secondary.symbol(expanded ? Icon.BACK : Icon.CLOSE, 18);
         heading.setClickable(false);
-        heading.setText(review ? "核对后输入" : expanded ? "模式与预设" : live ? "听写中" : "听写");
+        heading.setText(review ? "核对后输入" : expanded ? "模式与预设" :
+                live ? (press.recording() ? "上滑取消" : "听写中") : "听写");
         boolean large = getResources().getConfiguration().fontScale > 1.12f;
-        record.setText(live && large ? "停止" : setupNeeded ? "启用" : action);
+        record.setText(live && press.recording() ? (large ? "松手" : "松手输入")
+                : live && large ? "停止" : setupNeeded ? "启用" : action);
         record.symbol(live ? Icon.STOP : busy ? null : Icon.MIC, 18);
     }
 
@@ -378,12 +383,44 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         }
     }
 
-    private void toggle() {
+    void armSpaceHold() {
+        if (session.prefs.getBoolean("holdToTalk", true)) press.arm();
+    }
+
+    // A long press must never open another app or a permission prompt.
+    boolean startSpaceHold() {
+        if (locked() || expanded || !currentField() || !typing.readyForHold()
+                || !TypingPreferences.eligible(shown) || !session.prefs.getBoolean("holdToTalk", true))
+            return false;
+        String missing = setupIssue();
+        if (missing != null) {
+            state(missing, 0);
+            return false;
+        }
+        toggle(true);
+        if (!session.recording()) return false;
+        press.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+        return true;
+    }
+
+    void finishSpaceHold(boolean cancel) {
+        if (session == null || !session.recording()) return;
+        if (cancel || !unchanged() || !TypingPreferences.eligible(shown)) discard();
+        else toggle(true);
+    }
+
+    private void toggle() { toggle(false); }
+
+    private void toggle(boolean fromSpace) {
+        if (!fromSpace && press.recording()) return;
         if (comparison.pending() || (session.busy() && !session.recording())) return;
         if (!session.busy()) {
             if (!currentField()) { discard(); return; }
             if (!typing.prepareSwitch()) return;
-            if (setupIssue() != null) { openStudio(); return; }
+            if (setupIssue() != null) {
+                if (!fromSpace) openStudio();
+                return;
+            }
             clearTarget();
             expanded = false;
             timing(-1);
@@ -423,6 +460,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         boolean enabled = allowed(shown);
         boolean busy = session.busy();
         boolean live = session.recording();
+        if (!live && press.recording()) press.abandon();
         boolean review = comparison.pending();
         if (busy || review || !enabled) expanded = false;
         String setup = enabled && !busy && !review ? setupIssue() : null;
@@ -459,7 +497,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         if (speaking) voicePane.scrollTo(0, 0);
         String action = !enabled ? "仅手输" : review ? "待核对" : live ? "停止并输入"
                 : busy ? "处理中…" : setup != null ? "打开主应用" : "开始听写";
-        record.setContentDescription(action);
+        record.setContentDescription(live && press.recording() ? "松手输入，上滑取消" : action);
         record.setTooltipText(setup != null ? setup : action);
         record.setEnabled(enabled && !review && (!busy || live));
         record.setKeepScreenOn(live);
@@ -510,6 +548,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     }
 
     private void discard() {
+        if (press != null) press.abandon();
         if (typing != null) typing.abort();
         clearTarget();
         expanded = false;

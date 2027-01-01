@@ -79,6 +79,15 @@ require(shell("getprop", "ro.kernel.qemu") == "1" and shell("getprop", "ro.build
 IME = shell("settings", "get", "secure", "default_input_method")
 require(IME in ("org.localscribe" + SERVICE, "org.localscribe.keyboard" + SERVICE,
                 "org.localscribe/.DictationKeyboard"), "Select the offline LocalScribe keyboard")
+if sys.argv[1:] == ["--hold"]:
+    # Requires the emulator to have host audio input disabled and the APK
+    # to have the starter model, microphone permission and default gestures.
+    output = shell("am", "instrument", "-w", "-r", "-e", "keyboard", IME.split("/")[0],
+                   "-e", "hold", "true", HOST + "/.KeyboardCheck")
+    require("INSTRUMENTATION_RESULT: result=PASS keyboard" in output
+            and "INSTRUMENTATION_CODE: -1" in output, output)
+    print("PASS real space taps, cursor movement, restricted fields, slide cancel and hold-to-talk")
+    raise SystemExit(0)
 if sys.argv[1:] == ["--extended"]:
     # Requires the new fixture APK, a fresh keyboard profile and the integrated
     # engine. Unlike the old smoke run, it measures the actual keys at runtime.
@@ -88,7 +97,7 @@ if sys.argv[1:] == ["--extended"]:
             and "INSTRUMENTATION_CODE: -1" in output, output)
     print("PASS cross-app typing, privacy, Wubi, glide and handwriting")
     raise SystemExit(0)
-require(len(sys.argv) == 1, "Expected no options or --extended")
+require(len(sys.argv) == 1, "Expected no options, --extended or --hold")
 require(shell("wm", "size") == "Physical size: 720x1600"
         and shell("wm", "density") == "Physical density: 320", "Use the fixture display profile")
 n, i, h, a, o = (500, 1339), (535, 1133), (429, 1236), (76, 1236), (605, 1133)

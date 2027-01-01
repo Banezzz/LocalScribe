@@ -471,6 +471,11 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         });
     }
 
+    boolean readyForHold() {
+        return page == Page.LETTERS && typing.active() && !typing.direct
+                && typing.buffer().isEmpty() && !typing.gesture();
+    }
+
     private void space(LinearLayout row, String label, float weight) {
         Button bar = key(row, label, "空格", weight, -1, () -> typing.literal(" "));
         bar.setTooltipText("左右滑动移动光标");
@@ -483,6 +488,8 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
             @Override public boolean onTouch(View view, MotionEvent event) {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
+                        if (page == Page.LETTERS && typing.buffer().isEmpty() && !typing.gesture())
+                            ime.armSpaceHold();
                         x = event.getX();
                         dropped = sliding = false;
                         view.setPressed(true);

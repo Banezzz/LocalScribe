@@ -53,9 +53,21 @@ final class KeyboardSetup {
         pad.title("试用输入法",17);
         test = pad.field("输入 nihao，按空格选「你好」",3);
         test.setMaxLines(6);
+        // Match the regular editor used by the cross-application trial.
+        test.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         test.setImeOptions(EditorInfo.IME_ACTION_NONE);
         pad.title("仅供试写，请勿输入敏感内容。",13);
         pad.button(pad.row(),"清空试写",false,() -> test.setText(""));
+        StudioSection gestures = new StudioSection(page, Kind.MIC, "按键与手势", "长按空格听写");
+        gestures.whenOpened(shell::reveal);
+        android.content.SharedPreferences prefs = studio.getSharedPreferences("preferences", android.content.Context.MODE_PRIVATE);
+        CheckBox dictation = gestures.body.add(new CheckBox(studio), 2);
+        dictation.setText("长按空格听写");
+        dictation.setMinHeight(page.px(48));
+        dictation.setChecked(prefs.getBoolean("holdToTalk", true));
+        dictation.setOnCheckedChangeListener((v, checked) -> prefs.edit().putBoolean("holdToTalk", checked).apply());
+        gestures.body.title("普通文本框中按住空格，看到录音提示后说话，松手输入，上滑取消。先点麦克风完成授权。",14);
         StudioSection tips = new StudioSection(page, Kind.KEYS, "键盘手势与布局","九键、五笔、手写和英文滑行");
         tips.whenOpened(shell::reveal);
         tips.body.title("轻点工具栏的布局图标，选择输入方式。英文下从一个字母滑向下一个，再点候选词确认。",14);
