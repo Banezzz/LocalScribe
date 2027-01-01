@@ -49,8 +49,18 @@ final class VoicePanel {
         StudioLayout.selectable(entry);
         subtitle = card.title("", 15);
         subtitle.setTextColor(tone(studio, JADE));
-        card.title("主应用和键盘共用。先核对声纹，再转录，首段预览可能要等约 3 秒。请说完整短句。噪声和重叠讲话仍可能导致漏听或误收。", 14);
+        card.title("应用和键盘都先核对声纹，再转录。首段预览约等 3 秒。请说完整短句，噪声和重叠讲话可能导致误判。", 14);
         card.title("声纹仅保存在本机，不可用于身份验证。暂停后保留模板，听写不再筛选说话人。", 13);
+        LinearLayout row = card.row();
+        toggle = card.button(row, "", true, () -> {
+            if (available() && session.voiceBound()) session.changeVoice(!session.voiceEnabled());
+        });
+        configure = card.button(row, "", false, begin);
+        manage = card.row();
+        erase = card.button(manage, "删除本机声纹", false, this::confirmErase);
+        erase.setTextColor(tone(studio, RED));
+        erase.setBackground(card.shape(tone(studio, WARNING), 14));
+        card.title("双人分离", 17);
         separation = card.add(new CheckBox(studio), 6);
         separation.setText("双人分离 · 两人同时说话时使用");
         separation.setOnClickListener(v -> {
@@ -63,15 +73,6 @@ final class VoicePanel {
         LinearLayout model = card.row();
         download = card.button(model, "浏览器下载", false, this::download);
         choose = card.button(model, "校验导入", false, studio::chooseSeparator);
-        LinearLayout row = card.row();
-        toggle = card.button(row, "", true, () -> {
-            if (available() && session.voiceBound()) session.changeVoice(!session.voiceEnabled());
-        });
-        configure = card.button(row, "", false, begin);
-        manage = card.row();
-        erase = card.button(manage, "删除本机声纹", false, this::confirmErase);
-        erase.setTextColor(tone(studio, RED));
-        erase.setBackground(card.shape(tone(studio, WARNING), 14));
     }
 
     private void download() {
@@ -91,7 +92,7 @@ final class VoicePanel {
         String status = weight == null ? "清单不可用" : String.format(Locale.ROOT, "%.1f MB · %s",
                 weight.bytes / 1e6, installed ? "已安装，使用前校验" : "待导入");
         if (enabled && !installed) status += " · 已开启分离，使用「只听我」前请重新导入或手动关闭分离";
-        modelState.setText("双人分离模型 · " + status);
+        modelState.setText(status);
         download.setEnabled(!locked && weight != null);
         choose.setEnabled(!locked && weight != null);
         separation.setVisibility(enabled || installed ? View.VISIBLE : View.GONE);
@@ -128,8 +129,9 @@ final class VoicePanel {
         entry.setTextColor(tone(studio, enabled ? JADE : INK));
         entry.setEnabled(!locked);
         entry.setContentDescription("只听我，" + state + "，管理声纹");
-        subtitle.setText(bound ? state + "  ·  本机声纹" : "默认关闭  ·  录入三段语音即可开启");
+        subtitle.setText(bound ? state + "  ·  本机声纹" : "默认关闭");
         configure.setText(bound ? "重新录入" : "录入我的声音");
+        Design.paint(configure, !bound, false);
         configure.setEnabled(!locked);
         toggle.setVisibility(bound ? View.VISIBLE : View.GONE);
         toggle.setText(enabled ? "暂停筛选" : "开启筛选");

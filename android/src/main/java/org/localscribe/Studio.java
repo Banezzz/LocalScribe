@@ -31,7 +31,7 @@ public final class Studio extends Activity implements Session.Display {
     private VoicePanel speaker;
     private boolean voicePermissionPending, voiceInterrupted, resumed;
     private StudioLayout shell;
-    private TextView welcome, latency;
+    private TextView latency;
     private Button retry, copy, undo, clear, runEdit;
     private boolean starterTried, hadPermissionRequest, interrupted;
     private boolean triedVoice;
@@ -239,13 +239,15 @@ public final class Studio extends Activity implements Session.Display {
     private void showModel(String slot) {
         if (locked()) return;
         if (ASR.equals(slot) || LLM.equals(slot)) {
-            if (pickModel != null && !slot.equals(catalog[pickModel.getSelectedItemPosition()].slot)) {
+            int selected = pickModel == null ? -1 : pickModel.getSelectedItemPosition();
+            if (pickModel != null && (selected < 0 || !slot.equals(catalog[selected].slot))) {
+                int match = -1;
                 for (int i = 0; i < catalog.length; i++) {
-                    if (slot.equals(catalog[i].slot)) {
-                        pickModel.setSelection(i);
-                        break;
-                    }
+                    if (!slot.equals(catalog[i].slot)) continue;
+                    if (match < 0) match = i;
+                    if ("base-q5_1".equals(catalog[i].id)) match = i;
                 }
+                if (match >= 0) pickModel.setSelection(match);
             }
             open(classicSection);
         } else {
@@ -283,7 +285,6 @@ public final class Studio extends Activity implements Session.Display {
         retry = installed.button(installed.row(), "安装内置听写模型", true, this::installStarter);
         classicSection = section(page, Kind.FILE, "下载与导入", "Whisper 语音模型和本机改写模型");
         Design center = classicSection.body;
-        welcome = center.title("经典方案可选 Whisper Base Q5，约 60 MB。", 14);
         buildCatalog(center);
         center.title("已有模型文件", 17);
         LinearLayout row = center.row();
@@ -893,7 +894,6 @@ public final class Studio extends Activity implements Session.Display {
         status.setTextColor(tone(this, session.recording() ? RED : review ? ALERT : MUTE));
         meter.setVisibility(session.busy() && !session.recording() ? View.VISIBLE : View.GONE);
         speaker.refresh(label, locked());
-        welcome.setVisibility(session.has(ASR) ? View.GONE : View.VISIBLE);
         retry.setVisibility(canUseStarter() ? View.VISIBLE : View.GONE);
         for (View v : new View[]{retry, voice, editor, applyRecognition, recognition, language,
                 mode, output, undoLearn, prompt})
