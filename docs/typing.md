@@ -1,6 +1,6 @@
-# 手机输入法 0.9
+# 手机输入法 0.10
 
-[下载 Android APK](https://github.com/Banezzz/LocalScribe/releases/download/mobile-v0.9.0-preview.1/LocalScribe-Android-arm64.apk) · [Android 安装](android.md) · [iOS 构建](../BUILD.md) · [隐私边界](../PRIVACY.md)
+[下载 Android APK](https://github.com/Banezzz/LocalScribe/releases/download/v0.10.0-preview.1/LocalScribe-Android-arm64.apk) · [Android 安装](android.md) · [iOS 构建](../BUILD.md) · [隐私边界](../PRIVACY.md)
 
 在普通输入框里可以直接打字，选好词再点听写。没有录音权限、语音模型或网络也能使用随包词库。macOS 和 Windows 继续用原来的系统输入法和听写快捷键。
 
@@ -8,13 +8,20 @@
 | --- | --- | --- |
 | [![nihao](typing-pinyin.png)](typing-pinyin.png) | [![64426](typing-nine.png)](typing-nine.png) | [![helo](typing-english.png)](typing-english.png) |
 
-图为 0.9 的 Android 15 测试界面，底部为系统导航栏预留。输入编码后，[工具栏](android-keyboard.png)原位变为候选栏，首选词突出显示，字母键位置保持不变。另见[深色窄屏](typing-dark.png)和[布局菜单](typing-layouts.png)。
+图为 0.10 的 Android 15 测试界面，底部为系统导航栏预留。输入编码后，[工具栏](android-keyboard.png)原位变为候选栏，首选词突出显示，字母键位置保持不变。另见[深色窄屏](typing-dark.png)和[布局菜单](typing-layouts.png)。
 
 ## 开启
 
 **Android** 安装「LocalScribe 输入法」。打开主应用，在「键盘」页点「启用键盘」，在系统中启用该名称，再返回点「切换键盘」。选中后点「开始试写」。本版可重新录入个人声纹，见[只听我](voice.md)。普通打字不需要开启此功能。
 
 **iOS** 自行签名安装含键盘扩展的 App。在「设置 → 通用 → 键盘 → 键盘 → 添加新键盘」中选择 LocalScribe。长按地球键切换。打字可以关闭完全访问。跨应用听写才需要完全访问、同一个 App Group、语音模型，以及主 App「键盘」页的三分钟麦克风会话。会话结束可继续打字。密码、部分电话键盘和禁止第三方键盘的 App 受 [iOS 键盘限制](https://developer.apple.com/documentation/uikit/creating-a-custom-keyboard)影响。
+
+## 空格键和混输
+
+- 正常点按空格选词或输入空格，左右滑动移光标。完成选词后，在普通文字框长按空格，看到开录提示再说话，松手转录，上滑取消。仍可直接点击工具栏麦克风。
+- Android 先在主应用授权麦克风。进入「键盘 → 按键与手势」可切换紧凑、标准和宽松高度，设置跟随系统限制的按键触感，或关闭长按听写。重新唤起键盘后检查高度。密码框和标记为私人的输入框不响应长按录音。
+- iOS 需在主应用开启三分钟会话。剩余 20 秒时停止接收新录音，最后 10 秒预留给转录和手动核对。被时限截断的内容需要明确确认。超时会清空待处理内容，键盘不会自动延长麦克风使用时间。
+- 全拼中可尝试 `github`、`zaiiosshang`、`bangworeviewyixiazhegepr`，词库可组合中文和[常用英文术语](../keyboard/mixed.h)。`ci` 仍以「此」为首选，也能点选 CI。输成 `nihoa` 时可在候选中找「你好」。明确使用分隔符、九键或五笔时不引入混输纠错。
 
 ## 切换输入方式
 
@@ -63,7 +70,7 @@ bash tests/keyboard.sh
 
 ## Android 模拟器回归
 
-使用专用 Android 15 arm64 模拟器，竖屏 720 × 1600、320 dpi、三键导航、默认字号。先安装 0.9 APK，选中它的全拼布局并保持本机选词关闭。设置 `ANDROID_SERIAL` 指向该模拟器。下面的测试只在模拟器上执行，并需要 Android SDK、Gradle 8.11.1 和 JDK 17。
+使用专用 Android 15 arm64 模拟器，竖屏 720 × 1600、320 dpi、三键导航、默认字号。先安装 0.10 APK，选中它的全拼布局并保持本机选词关闭。设置 `ANDROID_SERIAL` 指向该模拟器。下面的测试只在模拟器上执行，并需要 Android SDK、Gradle 8.11.1 和 JDK 17。
 
 ```bash
 gradle -p tests/ime assembleDebug
@@ -74,3 +81,12 @@ python3 -B tests/ime/check.py --extended
 ```
 
 独立的空白试写应用没有权限，测试会重启此应用并检查真实编辑框。覆盖重复点同一键 20 次、连续简拼与全拼、工具栏与候选栏切换、按键位置稳定、展开首选和中途换框。扩展测试还会检查本机选词、私人输入框、五笔、英文滑行和手写。测试工具不进入发布包。真人收音、不同手机的触控手感、目标应用兼容性及 iOS 真机仍需单独验证。
+
+
+使用禁用宿主音频、未装载用户数据的测试模拟器单独验证长按流程。先打开主应用确认内置模型已就绪，授予该测试安装录音权限，恢复标准高度并开启长按，再运行以下测试。
+
+```bash
+python3 -B tests/ime/check.py --hold
+```
+
+这个用例覆盖点空格、移动光标、私人框和密码框、上滑取消、随后再次长按及松手后的键盘恢复。没有真实人声，实际识别和触摸感受仍需真机验证。

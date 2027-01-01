@@ -1,6 +1,6 @@
 # 构建与验证
 
-以下操作从仓库根目录执行。构建脚本会下载固定版本的原生依赖，实际听写可完全断网。除 Android 外请使用 CMake 3.22 或更高版本。Android 0.9 只构建一个离线应用，随包提供中英文听写和声纹筛选。其他平台的构建产物不含语音权重。先查[四端平台要求和每个语音模型的最低配置](docs/hardware.md)。[下载模型](models/README.md)或手动导入自己的权重。
+以下操作从仓库根目录执行。构建脚本会下载固定版本的原生依赖，实际听写可完全断网。除 Android 外请使用 CMake 3.22 或更高版本。Android 0.10 只构建一个离线应用，随包提供中英文听写和声纹筛选。其他平台的构建产物不含语音权重。先查[四端平台要求和每个语音模型的最低配置](docs/hardware.md)。[下载模型](models/README.md)或手动导入自己的权重。
 
 ## macOS 14+
 
@@ -80,9 +80,9 @@ bash apple/build-ios.sh iphoneos
 bash apple/build-ios.sh iphonesimulator
 ```
 
-用 Xcode 打开生成的 `apple/LocalScribe.xcodeproj`，选择 LocalScribe scheme。真机需为主 App 和 ScribeKeyboard 选择相同的签名团队，将 `LS_BUNDLE` 改为自己的唯一标识，配置相同的 App Group，名称与 `LS_GROUP` 一致。修改 `apple/project.yml` 后重新生成项目。CI 只构建无签名版本，不能直接安装到手机。
+用 Xcode 打开生成的 `apple/LocalScribe.xcodeproj`，选择 LocalScribe scheme。真机需为主 App 和 ScribeKeyboard 选择相同的签名团队，将 `LS_BUNDLE` 改为自己的唯一标识，配置相同的 App Group，名称与 `LS_GROUP` 一致。修改 `apple/project.yml` 后重新生成项目。CI 同时生成未签名真机 IPA 和 Apple Silicon 模拟器 ZIP，分别检查主应用与扩展。[iOS 预览和签名](apple/RELEASE.md)
 
-在系统设置的「通用 → 键盘 → 键盘」里添加 LocalScribe。语音模式开启完全访问后，在主应用点「开启 3 分钟键盘会话」，切到原应用并选择键盘。键盘可用时点开始，录完点停止。会话关闭后，需要重新在主应用开启。
+在系统设置的「通用 → 键盘 → 键盘」里添加 LocalScribe。语音模式开启完全访问后，在主应用的「键盘」页点「开启 3 分钟会话」，切到原应用并选择键盘。键盘可用时点开始，录完点停止。会话关闭后，需要重新在主应用开启。
 
 ## 核心与服务
 

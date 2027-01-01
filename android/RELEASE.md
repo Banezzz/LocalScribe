@@ -46,3 +46,18 @@ python3 -B tests/android_packages.py --release
 ```
 
 产物位于 `android/build/outputs/apk/release/`。若在可信本机通过 Gradle 直接签名，使用路径变量 `LS_ANDROID_KEYSTORE` 指向已有 Keystore 文件，并同时提供上述两个密码变量及别名变量。不要把本机路径变量填成 Base64 内容，也不要把密钥文件或密码提交到仓库。
+
+## 0.10 起的固定预览签名
+
+CI 编译预览包使用隔离的测试签名。公开预览由维护者在受信 Mac 上使用专用的本机钥匙串身份重新签署。公钥证书指纹固定在 [preview-certificate.sha256](preview-certificate.sha256)，和每个 APK 自身的校验值不同。日常签名不会生成或替换身份。私钥不进入源码、GitHub Actions 或发布包。
+
+`tools/preview_sign.swift` 只在本地执行。准备 JDK 17 和 Android Build Tools 35.0.0，设置 JAVA_HOME 和 ANDROID_HOME。对已核实来源及 SHA 的 CI 产物签名。假定当前目录下已有 `build/preview-sign` 和输入文件 `build/LocalScribe-preview.apk`，输出目录已创建且不存在同名 APK。
+
+```bash
+pin=$(cat android/preview-certificate.sha256)
+src=build/LocalScribe-preview.apk
+dst=build/clients/LocalScribe-Android-arm64.apk
+build/preview-sign sign "$src" "$dst" "$pin"
+```
+
+可用 `swiftc tools/preview_sign.swift -o build/preview-sign` 编译工具。用 `fingerprint` 检查本机证书。签名工具找不到原钥匙串项或指纹不符时会中止。更换设备或丢失钥匙串会影响后续覆盖升级，切勿用另一把密钥静默替换。预览渠道与受保护的正式签名流程分开。
