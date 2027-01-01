@@ -52,9 +52,10 @@ struct TestTyping {
         dictionary.close()
 
         checkTraceDelivery()
+        checkGestureLayouts()
 
         var keyboard = TypingLayout()
-        keyboard.nine = true
+        keyboard.chinese = .nine
         precondition(keyboard.rows()[0][1].action == .letter("2"))
         keyboard.field = .email
         precondition(keyboard.rows().last!.contains { $0.action == .write("@") })
@@ -104,5 +105,48 @@ struct TestTyping {
         }
         state.replaceSuggestions([.init(text: "字", reading: "", consumed: drawing.input.count)], for: drawing)
         precondition(state.delimiter(" ") == nil && state.select(0) == "字" && state.ink.strokes.isEmpty)
+    }
+
+    static func checkGestureLayouts() {
+        var keyboard = TypingLayout()
+        keyboard.chinese = .wubi
+        let wubi = keyboard.rows().joined().map(\.action)
+        precondition(wubi.contains(.letter("w")) && !wubi.contains(.letter("'")))
+        keyboard.chinese = .handwriting
+        keyboard.composing = true
+        let pad = keyboard.rows().joined().map(\.action)
+        precondition(keyboard.handwriting && pad.contains(.undoStroke) && pad.contains(.discard))
+        precondition(!pad.contains(.enter) && pad.contains(.language))
+        keyboard.english = true
+        keyboard.englishMode = .glide
+        precondition(keyboard.gliding && !keyboard.handwriting)
+        precondition(keyboard.rows().last?.last?.action == .discard)
+        keyboard.field = .ascii
+        precondition(!keyboard.gliding && !keyboard.handwriting)
+        keyboard.field = .text
+        keyboard.page = .symbols(false)
+        precondition(!keyboard.gliding)
+
+        for pitch: CGFloat in [27, 42, 83] {
+            let row = Array("qwertyuiop")
+            func key(_ point: CGPoint) -> String? {
+                let column = Int(point.x / pitch)
+                return row.indices.contains(column) ? String(row[column]) : nil
+            }
+            var trace = GlideTrace(key: "Q", at: CGPoint(x: pitch / 2, y: 0), pitch: pitch)
+            trace.move(to: CGPoint(x: pitch * 0.8, y: 2), keyAt: key)
+            precondition(trace.result == .letter("Q"))
+            trace.move(to: CGPoint(x: pitch * 1.5, y: 0), keyAt: key)
+            precondition(trace.result == nil)
+            trace.move(to: CGPoint(x: pitch * 4.5, y: 0), keyAt: key)
+            precondition(trace.result == .glide("qwert"))
+            trace.move(to: CGPoint(x: pitch * 2.5, y: 0), keyAt: key)
+            precondition(trace.result == .glide("qwertre"))
+            for _ in 0..<8 {
+                trace.move(to: CGPoint(x: pitch * 9.5, y: 0), keyAt: key)
+                trace.move(to: CGPoint(x: pitch / 2, y: 0), keyAt: key)
+            }
+            precondition(trace.result == nil)
+        }
     }
 }
