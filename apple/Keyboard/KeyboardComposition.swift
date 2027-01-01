@@ -186,7 +186,7 @@ struct Handwriting {
 
     // Sample by distance along the polyline, independent of event frequency.
     static func sample(_ points: [CGPoint], limit: Int) -> [CGPoint] {
-        guard points.count > limit else { return points }
+        guard points.count > 1 else { return points }
         let lengths = zip(points, points.dropFirst()).map { a, b in hypot(b.x - a.x, b.y - a.y) }
         let total = lengths.reduce(0, +)
         guard total > 0 else { return [points[0]] }

@@ -90,6 +90,9 @@ struct TestTyping {
         let bend = (0...100).map { CGPoint(x: Double($0) / 100, y: 0) } + [CGPoint(x: 1, y: 1)]
         precondition(state.addStroke(bend))
         let first = state.request!
+        var sparse = Handwriting()
+        precondition(sparse.add([CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 0), CGPoint(x: 1, y: 1)]))
+        precondition(sparse.encoded == first.input)
         precondition(first.input.hasPrefix("aa") && first.input.hasSuffix("zz") && (first.input.contains("ya") || first.input.contains("za")))
         precondition(state.addStroke([CGPoint(x: 0, y: 0)]) && state.request!.input.hasSuffix("/aa"))
         state.replaceSuggestions([.init(text: "旧", reading: "", consumed: first.input.count)], for: first)
@@ -134,6 +137,10 @@ struct TestTyping {
                 let column = Int(point.x / pitch)
                 return row.indices.contains(column) ? String(row[column]) : nil
             }
+            var loop = GlideTrace(key: "p", at: CGPoint(x: pitch * 9.5, y: 0), pitch: pitch)
+            loop.move(to: CGPoint(x: pitch * 8.5, y: 0), keyAt: key)
+            loop.move(to: CGPoint(x: pitch * 9.5, y: 0), keyAt: key)
+            precondition(loop.result == .glide("pop"))
             var trace = GlideTrace(key: "Q", at: CGPoint(x: pitch / 2, y: 0), pitch: pitch)
             trace.move(to: CGPoint(x: pitch * 0.8, y: 2), keyAt: key)
             precondition(trace.result == .letter("Q"))
