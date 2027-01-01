@@ -168,8 +168,14 @@
                 DockPanel.Dock="Right" Padding="10,4" Margin="6,0,0,0" />
             <Button Content="恢复原文" x:Name="RestoreButton" DockPanel.Dock="Right" Click="Restore"
                 IsEnabled="False" Padding="10,4" />
-            <TextBlock x:Name="EditHint" Text="结果可直接编辑，也可选中后到「本地写作」改写。" TextWrapping="Wrap"
-                Foreground="{StaticResource Muted}" VerticalAlignment="Center" />
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="CopyDraftButton" Click="CopyDraft" Content="复制" Padding="10,5"
+                  ToolTip="复制选中内容或全文到系统剪贴板" />
+              <Button x:Name="TermButton" Click="AddSelection" Content="选词入典" Padding="10,5" Margin="6,0"
+                  ToolTip="选中一个词或短语，添加到本次词典" />
+              <Button x:Name="SaveDraftButton" Click="SaveDraft" Content="暂存" Padding="10,5"
+                  ToolTip="将当前编辑内容暂存在本次记录中" />
+            </StackPanel>
           </DockPanel>
           <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0" x:Name="LearnedBar" Visibility="Collapsed">
             <Button Content="撤销" Click="UndoCorrection" DockPanel.Dock="Right" Padding="10,4" />
@@ -368,10 +374,26 @@
           </StackPanel>
         </ScrollViewer>
       </TabItem>
-      <TabItem Header="本次记录">
+      <TabItem Header="本次记录" x:Name="HistoryTab">
         <DockPanel>
-          <CheckBox DockPanel.Dock="Top" x:Name="Keep" Margin="0,0,0,10" Unchecked="Forget"
-              Content="在内存保留最近 10 次听写，取消勾选即清除" />
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Button x:Name="RecoveryButton" Content="放回听写页" Click="Recover" DockPanel.Dock="Right"
+                ToolTip="仅恢复到本机编辑框，不重新发送或写入其他应用" />
+            <CheckBox x:Name="Keep" Content="在内存中保留本次记录" VerticalAlignment="Center" />
+          </DockPanel>
+          <TextBlock x:Name="HistoryNote" TextWrapping="Wrap" Foreground="{StaticResource Muted}" DockPanel.Dock="Top"
+              Text="默认不保留历史。启用后仅在内存暂存，关闭或退出即清除。" Margin="0,0,0,12" />
+          <ListBox x:Name="DraftList" DockPanel.Dock="Left" Width="205" Margin="0,0,10,0"
+              AutomationProperties.Name="本次记录列表" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <StackPanel Margin="5,6">
+                  <TextBlock Text="{Binding Label}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" MaxHeight="23" Margin="0,4,0,0" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
           <TextBox x:Name="History" IsReadOnly="True" AcceptsReturn="True" AutomationProperties.Name="本次听写记录" />
         </DockPanel>
       </TabItem>
