@@ -1,12 +1,28 @@
+import CoreGraphics
 import Foundation
 
 struct TypingLayout: Equatable {
     enum Field { case text, ascii, url, email, numeric, decimal, phone }
     enum Page: Equatable { case letters, symbols(Bool), emoji(Int) }
+    enum Chinese: String, CaseIterable {
+        case pinyin = "拼音", nine = "九键", wubi = "五笔", handwriting = "手写"
+        var mode: KeyboardComposition.Mode {
+            switch self {
+            case .pinyin: return .pinyin
+            case .nine: return .nine
+            case .wubi: return .wubi
+            case .handwriting: return .handwriting
+            }
+        }
+    }
+    enum English: String, CaseIterable {
+        case completion = "补全", direct = "直输", glide = "滑行"
+    }
     enum Shift { case lower, once, locked }
     enum Action: Equatable {
         case letter(String), write(String), shift, backspace, space, enter
         case language, page(Page)
+        case pen([CGPoint]), undoStroke, discard, glide(String)
     }
 
     struct Key {
@@ -26,16 +42,23 @@ struct TypingLayout: Equatable {
     var page: Page = .letters
     var shift: Shift = .lower
     var english = false
-    var nine = false
+    var chinese: Chinese = .pinyin
+    var englishMode: English = .completion
     var composing = false
     var returnLabel = "换行"
 
     var numeric: Bool { field == .numeric || field == .decimal || field == .phone }
     var latin: Bool { english || field != .text }
-    var keypad: Bool { nine && !latin }
+    var keypad: Bool { chinese == .nine && !latin }
+    var handwriting: Bool { !latin && page == .letters && chinese == .handwriting }
+    var gliding: Bool { english && field == .text && page == .letters && englishMode == .glide }
+    var name: String { english ? englishMode.rawValue : chinese.rawValue }
     private var back: Key { Key("⌫", .backspace, 1.4, spoken: "退格，长按连续删除") }
-    private var enter: Key { Key(composing ? "原样" : returnLabel, .enter, 1.65,
-                                  spoken: composing ? "插入原始拼写" : returnLabel) }
+    private var enter: Key {
+        if composing && (handwriting || gliding) { return Key("取消", .discard, 1.65) }
+        return Key(composing ? "原样" : returnLabel, .enter, 1.65,
+                   spoken: composing ? "插入原始拼写" : returnLabel)
+    }
 
     private func characters(_ text: String) -> [Key] {
         text.map { Key(String($0), .write(String($0))) }
@@ -43,14 +66,15 @@ struct TypingLayout: Equatable {
 
     private var bottom: [Key] {
         let symbols = Key("123", .page(.symbols(false)), 1.25, spoken: "数字和符号")
-        let letters = Key(latin ? "ABC" : "拼音", .page(.letters), 1.25, spoken: "返回字母键盘")
+        let letters = Key(latin ? "ABC" : chinese.rawValue, .page(.letters), 1.25, spoken: "返回字母键盘")
         var keys = [page == .letters ? symbols : letters]
         if field == .text {
             keys.append(Key(latin ? "中" : "英", .language, 1.1, spoken: latin ? "切换中文" : "切换英文"))
         }
         let left = field == .email ? "@" : field == .url ? "/" : latin ? "," : "，"
         let right = latin ? "." : "。"
-        let spaceTitle = composing && !latin ? "选词" : "空格"
+        let spaceTitle = composing && (handwriting || gliding) ? "请点候选" :
+            (composing && !latin ? "选词" : "空格")
         keys += [Key(left, .write(left)), Key(spaceTitle, .space, 3.2), Key(right, .write(right)), enter]
         return keys
     }
@@ -81,13 +105,17 @@ struct TypingLayout: Equatable {
 
     private func letterRows() -> [[Key]] {
         if keypad { return nineRows() }
+        if handwriting {
+            return [[Key("撤笔", .undoStroke)], [Key("清空", .discard)], [back], bottom]
+        }
         func row(_ value: String) -> [Key] {
             (shift == .lower || !latin ? value : value.uppercased()).map { Key(String($0), .letter(String($0))) }
         }
         let first = latin
             ? Key(shift == .locked ? "⇪" : "⇧", .shift, 1.35,
                   spoken: shift == .locked ? "关闭大写锁定" : "上档，双击锁定大写")
-            : Key("′", .letter("'"), 1.35, spoken: "拼音分隔")
+            : (chinese == .wubi ? Key("？", .write("？"), 1.35)
+                : Key("′", .letter("'"), 1.35, spoken: "拼音分隔"))
         return [row("qwertyuiop"), row("asdfghjkl"), [first] + row("zxcvbnm") + [back], bottom]
     }
 
@@ -126,5 +154,48 @@ struct TypingLayout: Equatable {
             return [groups + [Key("⌫", .backspace, spoken: "退格")],
                     Array(icons.prefix(8)), Array(icons.dropFirst(8)), bottom]
         }
+    }
+}
+
+// Sample across sparse touch events so crossing a key between two events is
+// equivalent to touching it. Small drifts stay taps, long invalid drags cancel.
+struct GlideTrace {
+    private let origin: CGPoint
+    private let pitch: CGFloat
+    private let tap: String
+    private var previous: CGPoint
+    private var distance: CGFloat = 0
+    private var letters: String
+    private var invalid = false
+
+    init(key: String, at point: CGPoint, pitch: CGFloat) {
+        tap = key
+        letters = key.lowercased()
+        origin = point
+        previous = point
+        self.pitch = max(pitch, 1)
+    }
+
+    mutating func move(to point: CGPoint, keyAt: (CGPoint) -> String?) {
+        guard !invalid else { return }
+        distance = max(distance, hypot(point.x - origin.x, point.y - origin.y) / pitch)
+        let dx = point.x - previous.x, dy = point.y - previous.y
+        let steps = max(1, Int(ceil(hypot(dx, dy) * 5 / pitch)))
+        guard steps <= 128 else { invalid = true; return }
+        for i in 1...steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            let location = CGPoint(x: previous.x + t * dx, y: previous.y + t * dy)
+            guard let letter = keyAt(location)?.lowercased(), !letters.hasSuffix(letter) else { continue }
+            guard letters.count < 64 else { invalid = true; return }
+            letters += letter
+        }
+        previous = point
+    }
+
+    var result: TypingLayout.Action? {
+        guard !invalid else { return nil }
+        if distance < 0.72 { return .letter(tap) }
+        guard distance >= 1.2, KeyboardComposition.Mode.glide.accepts(letters) else { return nil }
+        return .glide(letters)
     }
 }

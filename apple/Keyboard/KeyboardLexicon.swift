@@ -22,8 +22,7 @@ final class KeyboardLexicon {
         deinit { close() }
 
         func query(_ input: String, _ mode: Int) -> [Candidate] {
-            guard !input.isEmpty, (0...3).contains(mode), !input.utf8.contains(0),
-                  input.utf8.count <= (mode == 3 ? 256 : 64) else { return [] }
+            guard let kind = KeyboardComposition.Mode(rawValue: mode), kind.accepts(input) else { return [] }
             if mapping == nil, let path { mapping = path.withCString { ls_keys_open($0) } }
             guard let mapping,
                   let bytes = input.withCString({ ls_keys_lookup(mapping, $0, Int32(mode), 96) }),
@@ -31,8 +30,8 @@ final class KeyboardLexicon {
             return data.split(separator: "\n").compactMap { row -> Candidate? in
                 let cols = row.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
                 guard cols.count == 3, let used = Int(cols[0]), !cols[1].isEmpty,
-                      mode == 3 ? used == 0 : used > 0 && used <= input.utf8.count,
-                      mode != 2 || used == input.utf8.count else { return nil }
+                      kind == .continuation ? used == 0 : used > 0 && used <= input.utf8.count,
+                      !kind.wholeInput || used == input.utf8.count else { return nil }
                 return Candidate(text: String(cols[1]), reading: String(cols[2]), consumed: used)
             }
         }
