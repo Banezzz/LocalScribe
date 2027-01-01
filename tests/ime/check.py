@@ -2,10 +2,11 @@
 import os
 import re
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 
 HOST = "org.localscribe.fixture"
-IME = "org.localscribe.keyboard/org.localscribe.DictationKeyboard"
+SERVICE = "/org.localscribe.DictationKeyboard"
 SERIAL = os.environ.get("ANDROID_SERIAL", "")
 if not re.fullmatch(r"emulator-\d+", SERIAL):
     raise SystemExit("Set ANDROID_SERIAL to the dedicated test emulator.")
@@ -24,7 +25,7 @@ def check_target():
     require(HOST + "/" in shell("dumpsys", "activity", "top").split("ACTIVITY ")[-1].splitlines()[0],
             "Test fixture must be the top activity")
     require(shell("settings", "get", "secure", "default_input_method") == IME,
-            "Select the LocalScribe trial keyboard in full Pinyin mode")
+            "Select the LocalScribe keyboard in full Pinyin mode")
 
 
 def fields():
@@ -59,6 +60,19 @@ def restart():
 
 require(shell("getprop", "ro.kernel.qemu") == "1" and shell("getprop", "ro.build.version.sdk") == "35",
         "Use an isolated Android 15 emulator")
+IME = shell("settings", "get", "secure", "default_input_method")
+require(IME in ("org.localscribe" + SERVICE, "org.localscribe.keyboard" + SERVICE,
+                "org.localscribe/.DictationKeyboard"), "Select the offline LocalScribe keyboard")
+if sys.argv[1:] == ["--extended"]:
+    # Requires the new fixture APK, a fresh keyboard profile and the integrated
+    # engine. Unlike the old smoke run, it measures the actual keys at runtime.
+    output = shell("am", "instrument", "-w", "-r", "-e", "keyboard", IME.split("/")[0],
+                   HOST + "/.KeyboardCheck")
+    require("INSTRUMENTATION_RESULT: result=PASS keyboard" in output
+            and "INSTRUMENTATION_CODE: -1" in output, output)
+    print("PASS cross-app typing, privacy, Wubi, glide and handwriting")
+    raise SystemExit(0)
+require(len(sys.argv) == 1, "Expected no options or --extended")
 require(shell("wm", "size") == "Physical size: 720x1600"
         and shell("wm", "density") == "Physical density: 320", "Use the fixture display profile")
 n, i, h, a, o = (500, 1339), (535, 1133), (429, 1236), (76, 1236), (605, 1133)

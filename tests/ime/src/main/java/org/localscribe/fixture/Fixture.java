@@ -8,9 +8,10 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-// A separate application with no permissions. The coordinates used in the test
-// are for a 720 x 1600 px, 320 dpi API 35 emulator in portrait.
+// A separate application with no permissions. Only synthetic test editors are inspected.
 public final class Fixture extends Activity {
+    final EditText[] fields = new EditText[5];
+
     @Override public void onCreate(Bundle bundle) {
         super.onCreate(bundle);
         LinearLayout form = new LinearLayout(this);
@@ -27,6 +28,7 @@ public final class Fixture extends Activity {
         String[] hints = {"普通试写框", "私人试写框", "密码试写框", "数字试写框", "邮箱试写框"};
         for (int i = 0; i < types.length; i++) {
             EditText field = new EditText(this);
+            fields[i] = field;
             field.setSaveEnabled(false);
             field.setHint(hints[i]);
             field.setInputType(types[i]);
