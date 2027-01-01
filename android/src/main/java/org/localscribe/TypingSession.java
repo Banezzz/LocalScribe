@@ -219,8 +219,16 @@ final class TypingSession {
         readInk();
     }
 
+    void glide(String input) {
+        if (!active() || direct || !english || input.length() < 3 || input.length() > 64) return;
+        reset(false);
+        gestureLength = input.length();
+        query(input, KeyboardLexicon.GLIDE);
+    }
+
     void letter(String key) {
         if (!active() || (!english && layout == Layout.HAND)) return;
+        if (gesture()) reset(false);
         if (!afterLookup.isEmpty()) {
             if (afterLookup.size() < 64) afterLookup.addLast(() -> letter(key));
             return;
@@ -257,9 +265,9 @@ final class TypingSession {
 
     String display(Candidate candidate) {
         String text = candidate.text;
-        if (!english || raw.isEmpty() || text.isEmpty() || !Character.isUpperCase(raw.charAt(0)))
-            return text;
-        if (raw.length() > 1 && raw.equals(raw.toUpperCase(Locale.ROOT)))
+        if (!english || text.isEmpty()) return text;
+        if (gesture() ? shift == 0 : raw.isEmpty() || !Character.isUpperCase(raw.charAt(0))) return text;
+        if (gesture() ? shift == 2 : raw.length() > 1 && raw.equals(raw.toUpperCase(Locale.ROOT)))
             return text.toUpperCase(Locale.ROOT);
         return Character.toUpperCase(text.charAt(0)) + text.substring(1);
     }
@@ -270,6 +278,10 @@ final class TypingSession {
             if (candidate.consumed == gestureLength && gestureLength > 0
                     && !candidate.text.isEmpty() && write(display(candidate), false)) {
                 reset(true);
+                if (shift == 1) {
+                    shift = 0;
+                    host.drawKeys();
+                }
             }
             return;
         }
