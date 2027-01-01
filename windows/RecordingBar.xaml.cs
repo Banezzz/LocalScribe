@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Shapes;
 
 namespace LocalScribe;
 
@@ -39,13 +40,24 @@ public partial class RecordingBar : Window
     private void End(object sender, RoutedEventArgs e) => stop();
     private void Cancel(object sender, RoutedEventArgs e) => cancel();
 
-    public void Refresh(string time, double level, string status, bool listening, bool cancelled = false)
+    private bool? showingLive;
+
+    public void Refresh(string time, double level, string status, string route, bool listening, bool cancelled = false)
     {
+        if (showingLive != listening)
+        {
+            showingLive = listening;
+            Indicator.SetResourceReference(Shape.FillProperty, listening ? "Live" : "Accent");
+            Level.SetResourceReference(ForegroundProperty, listening ? "Live" : "Accent");
+        }
+        if (RouteHint.Text != route) RouteHint.Text = route;
         Clock.Text = time;
         Level.Value = level;
         EndButton.Visibility = listening ? Visibility.Visible : Visibility.Collapsed;
         CancelButton.IsEnabled = !cancelled;
         Level.IsIndeterminate = !listening;
-        Preview.Text = status.Length <= 26 ? status : "…" + status[^26..];
+        int start = Math.Max(0, status.Length - 26);
+        if (start > 0 && char.IsLowSurrogate(status[start])) start++;
+        Preview.Text = start > 0 ? "…" + status[start..] : status;
     }
 }

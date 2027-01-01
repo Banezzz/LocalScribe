@@ -429,7 +429,7 @@ public partial class MainWindow : Window
             if (ShowBar.IsChecked == true)
             {
                 overlay = new RecordingBar(Stop, Discard);
-                overlay.Refresh("00:00", 0, $"录音中 · {profileName} · {Badge.Text}", true);
+                overlay.Refresh("00:00", 0, $"录音中 · {profileName}", BarRoute, true);
                 overlay.Show();
             }
         }
@@ -442,6 +442,8 @@ public partial class MainWindow : Window
             SetStage(Stage.Ready, "无法录音", "请检查默认麦克风和 Windows 隐私设置。");
         }
     }
+
+    private string BarRoute => Badge.Text + (target == null ? "  ·  仅留在听写页" : "  ·  焦点保留时尝试写入原输入框");
 
     private void Tick(object? sender, EventArgs e)
     {
@@ -457,14 +459,14 @@ public partial class MainWindow : Window
         }
         if (stage != Stage.Listening || recording == null)
         {
-            overlay?.Refresh(Clock.Text, 0, cancelled ? "取消中…" : StateLabel.Text, false, cancelled);
+            overlay?.Refresh(Clock.Text, 0, cancelled ? "取消中…" : StateLabel.Text, BarRoute, false, cancelled);
             return;
         }
         Meter.Value = Math.Min(1, recording.Level * 3);
         var preview = recording.Preview;
         Clock.Text = time.Elapsed.ToString(@"mm\:ss");
         overlay?.Refresh(Clock.Text, Meter.Value,
-            Reveal.IsChecked == true && preview.Length > 0 ? preview : $"录音中 · {profileName} · {Badge.Text}", true);
+            Reveal.IsChecked == true && preview.Length > 0 ? preview : $"录音中 · {profileName}", BarRoute, true);
         if (recording.ShouldStop || time.Elapsed.TotalMinutes >= 30 || (holding && Target.GetAsyncKeyState(holdVirtualKey) >= 0)) Stop();
     }
 
