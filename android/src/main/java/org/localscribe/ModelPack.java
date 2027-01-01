@@ -219,18 +219,22 @@ final class ModelPack {
         build(out, source, progress, false);
     }
 
+    boolean isStarter() { return archived && tag == 3 && "x-asr-160".equals(id); }
+
+    // X160 streams its encoder directly; the other four components total under 16 MiB.
+    long starterSpace() { return bytes + 32 * MIB; }
+
     // Only APK assets can be reopened after verification. SAF providers can
     // change between reads, so user-selected archives still use a private copy.
     void buildStarter(File out, Source asset, Progress progress) throws IOException {
-        if (!archived || tag != 3 || !"x-asr-160".equals(id)) throw new IOException();
+        if (!isStarter()) throw new IOException();
         build(out, asset, progress, true);
     }
 
     private void build(File out, Source source, Progress progress, boolean starter) throws IOException {
         File root = out.getAbsoluteFile().getParentFile();
         if (root == null || !root.isDirectory() || out.exists()) throw new IOException("输出位置不可用");
-        // X160 streams its encoder directly; the other four components total under 16 MiB.
-        long required = starter ? bytes + 32 * MIB : requiredSpace();
+        long required = starter ? starterSpace() : requiredSpace();
         if (root.getUsableSpace() < required) throw new ModelCopy.Problem("本机可用空间不足，请清理存储后重试");
         progress.update(0);
         Transfer transfer = new Transfer(progress, archived ? 2 * bytes + sources[0].size : bytes);
