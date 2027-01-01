@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private CancellationTokenSource? activeRequest;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(60) };
     private readonly Stopwatch time = new();
+    private readonly Stopwatch completion = new();
     private string writer = "";
     private Target? target;
     private nint handle;
@@ -53,6 +54,8 @@ public partial class MainWindow : Window
         }
         StarterButton.IsEnabled = starter != null;
         LoadSettings();
+        App.Palette(Appearance.SelectedIndex);
+        Appearance.SelectionChanged += (_, _) => App.Palette(Appearance.SelectedIndex);
         PreviewKeyDown += OnLocalKey;
         SpeechPicker.SelectionChanged += (_, e) =>
         {
@@ -84,6 +87,7 @@ public partial class MainWindow : Window
         {
             handle = new WindowInteropHelper(this).Handle;
             HwndSource.FromHwnd(handle)?.AddHook(HotKey);
+            HwndSource.FromHwnd(handle)?.AddHook(ThemeSetting);
             if (!Bind(shortcuts, true)) Bind(Defaults, true);
         };
         Closed += (_, _) =>
@@ -108,7 +112,7 @@ public partial class MainWindow : Window
                     speech.Classic,
                     Native.IsLocal(writer, ".gguf") ? writer : "",
                     EngineChoice == Editing.Gguf, Warm.IsChecked == true, Gpu.IsChecked == true, shortcuts,
-                    AutoCheck.IsChecked == true, speech.Preview, speech.PreviewKind, speech.Small, speech.Large, Profile));
+                    AutoCheck.IsChecked == true, speech.Preview, speech.PreviewKind, speech.Small, speech.Large, Profile, Appearance.SelectedIndex));
             }
             catch { MessageBox.Show("本次偏好未能保存，请检查本机应用数据目录。", "LocalScribe"); }
         };
@@ -126,6 +130,7 @@ public partial class MainWindow : Window
                 if (prefs.Preset is >= 1 and <= 7) Preset.SelectedIndex = prefs.Preset - 1;
                 if (prefs.Preset == 7) Instruction.Clear();
                 RestoreSpeech(prefs);
+                if (prefs.Appearance is >= 0 and <= 2) Appearance.SelectedIndex = prefs.Appearance;
                 if (Native.IsLocal(prefs.EditorModel, ".gguf"))
                 {
                     writer = prefs.EditorModel;
@@ -235,6 +240,7 @@ public partial class MainWindow : Window
         if (next != Stage.Listening) Meter.Value = 0;
         if (next == Stage.Ready)
         {
+            completion.Reset();
             overlay?.Close();
             overlay = null;
             timer.Stop();
@@ -400,6 +406,7 @@ public partial class MainWindow : Window
         nint foreground = route || deliver ? Target.GetForegroundWindow() : 0;
         if (route) effectivePreset = Target.ChoosePreset(foreground, Rules.Text, effectivePreset);
         holding = hold;
+        LatencyLabel.Text = "";
         SetStage(Stage.Listening, "正在录音", "只在本机转录。");
         target = deliver ? Target.Capture(foreground) : null;
         Message.Text = (route ? $"本次预设 {effectivePreset}。" : "")
@@ -464,6 +471,7 @@ public partial class MainWindow : Window
     private void Stop()
     {
         if (stage != Stage.Listening) return;
+        if (!cancelled) completion.Restart();
         SetStage(Stage.Stopping, "正在结束录音", "");
         recorder?.StopRecording();
     }
@@ -514,6 +522,7 @@ public partial class MainWindow : Window
         finally { if (recording == session) recording = null; }
         if (result.NeedsReview)
         {
+            ReportLatency();
             ShowSpeechReview(result);
             return;
         }
@@ -560,6 +569,7 @@ public partial class MainWindow : Window
             if (closed) return;
             if (cancelled) { SetStage(Stage.Ready, "已取消", ""); return; }
             string? review = expansion == null ? Native.Review(transcript, result) : null;
+            if (!retry) ReportLatency();
             Display(transcript, result);
             if (review != null)
             {
@@ -587,6 +597,12 @@ public partial class MainWindow : Window
             activeRequest?.Dispose();
             activeRequest = null;
         }
+    }
+
+    private void ReportLatency()
+    {
+        if (completion.IsRunning)
+            LatencyLabel.Text = $"停止后 {completion.Elapsed.TotalSeconds:F2} 秒出稿";
     }
 
     private void Display(string source, string result)
@@ -649,6 +665,7 @@ public partial class MainWindow : Window
         Rules.Clear();
         Draft.Clear();
         Instruction.Clear();
+        LatencyLabel.Text = "";
         Clock.Text = "00:00";
         SetStage(Stage.Ready, "本次内容已清空", "已另存的词典和规则可在「偏好」中删除。");
         RefreshSpeech();

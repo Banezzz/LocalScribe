@@ -7,7 +7,7 @@
   <StackPanel Margin="16,12">
     <DockPanel>
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-        <Button x:Name="EndButton" Content="停止" Click="End" Focusable="False" Background="{StaticResource Recording}" Foreground="White" />
+        <Button x:Name="EndButton" Content="停止" Click="End" Focusable="False" Background="{DynamicResource Recording}" Foreground="White" />
         <Button x:Name="CancelButton" Content="取消" Click="Cancel" Focusable="False" Margin="8,0,0,0" />
       </StackPanel>
       <TextBlock x:Name="Clock" FontFamily="Consolas" Text="00:00" VerticalAlignment="Center"
