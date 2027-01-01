@@ -19,10 +19,6 @@ android {
     compileSdk 35
     ndkVersion '27.2.12479018'
 
-    androidResources {
-        noCompress += ['bz2']
-    }
-
     // Compress native libraries and let Android extract them at install time.
     // ELF LOAD segments still need to support 16 KiB pages.
     packaging {
@@ -91,7 +87,7 @@ dependencies {
 // Keep the allowlist explicit even if optional models are present on the build host.
 def voiceCatalog = file('../models/voice.json')
 def streaming = file('../models/dual.json')
-def weights = ['speaker.onnx', 'segment.onnx', 'x160.tar.bz2'].collect {
+def weights = ['speaker.onnx', 'segment.onnx', 'x-asr-160.lsasr'].collect {
     file('.gradle/offline-models/' + it)
 }
 // Keep mandatory weights in the same Sync as the catalog. Even an empty
@@ -113,8 +109,8 @@ def stageCatalog = tasks.register('stageModelCatalog', Sync) {
         def voice = new JsonSlurper().parse(voiceCatalog)
         def fast = new JsonSlurper().parse(streaming).find { it.id == 'x-asr-160' }
         weights.each { weight ->
-            def entry = weight.name == 'x160.tar.bz2' ? fast.archive : voice.find { it.file == weight.name }
-            if (!weight.isFile() || weight.length() != entry.bytes)
+            def entry = weight.name == fast.filename ? fast : voice.find { it.file == weight.name }
+            if (!entry || !weight.isFile() || weight.length() != entry.bytes)
                 throw new GradleException('Run python3 models/voice.py --android')
             def sha = MessageDigest.getInstance('SHA-256')
             weight.withInputStream { input ->

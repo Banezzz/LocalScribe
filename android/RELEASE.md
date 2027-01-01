@@ -27,17 +27,17 @@
 shasum -a 256 -c SHA256SUMS
 ```
 
-`LocalScribe-keyboard-arm64.apk` 仅需录音权限，无 `INTERNET` 权限。包内保留未压缩、可直接映射的 `mobile.lex`。原生库采用压缩打包、安装时解压，检查每个 ELF 的 LOAD 段支持 16 KiB 页。预览和签名产物的体积上限为 210,000,000 字节。
+`LocalScribe-keyboard-arm64.apk` 仅需录音权限，无 `INTERNET` 权限。词库、三个模型和原生库均压缩打包。键盘首次查询时将 `mobile.lex` 展开至私有代码缓存，按包内 `mobile.lex.sha256` 校验后只读映射。原生库安装时解压，检查每个 ELF 的 LOAD 段支持 16 KiB 页。预览和签名产物的体积上限为 210,000,000 字节。
 
 ## 模型与离线行为
 
-- 首启在前台校验内置 X-ASR 160 ms 压缩包并转换为极速听写模型。准备时请预留约 210 MB 可用空间。首启不会覆盖用户已导入的语音模型。可在「模型」中选择 X-ASR 160 ms，点「从安装包恢复」离线替换实时模型。Whisper Base Q5 等其他语音模型与本机 GGUF 仍可在「模型」中选文件导入。
+- 首启时从 APK 流式解压已组装好的 `x-asr-160.lsasr`，核验长度、SHA-256 和模型类型后安装。此模型准备时请预留约 190 MB 可用空间。首启不会覆盖用户已导入的语音模型。可在「模型」中选择 X-ASR 160 ms，点「从安装包恢复」离线替换实时模型。Whisper Base Q5 等其他语音模型与本机 GGUF 仍可在「模型」中选文件导入。
 - 内置 speaker 和 segment，录入声纹即可使用「只听我」。新录入默认跳过重叠语音。双人分离可在「偏好」中点「浏览器下载」，由外部浏览器从 Hugging Face 下载约 90.9 MB 的 `model.int8.onnx`，再返回选择本机文件。应用按 [voice.json](../models/voice.json) 校验长度与 SHA-256，成功后原子替换，勾选后启用。旧版已启用分离的用户保留该选择，文件缺失或损坏时停止受保护的听写，可重新导入或手动关闭分离。
 - 应用没有内置联网下载、遥测或同步开关。自建服务适配源码保留在 `android/reference/`，不参与 APK 构建。
 
 ## 本机打包
 
-在仓库根目录使用 JDK 17、Gradle 8.11.1、SDK 35、NDK 27.2.12479018、CMake 3.22.1。先准备经过校验的三个公开模型文件，存放在 `android/.gradle/offline-models/`。以下命令在没有签名配置时生成未签名发布包。
+在仓库根目录使用 JDK 17、Gradle 8.11.1、SDK 35、NDK 27.2.12479018、CMake 3.22.1。准备脚本在 `android/.gradle/offline-models/` 生成并校验 `x-asr-160.lsasr`、`speaker.onnx` 和 `segment.onnx`。原始 `x160.tar.bz2` 留给 Java 导入回归测试，不打入 APK。可用 `python3 -B models/voice.py --android --check` 离线复核三个成品。以下命令在没有签名配置时生成未签名发布包。
 
 ```bash
 python3 -B models/voice.py --android

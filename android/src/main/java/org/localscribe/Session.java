@@ -112,7 +112,6 @@ final class Session {
     private String ending;
     private long stoppedAt = -1;
     private boolean privateInput;
-    private static final String STARTER = "x160.tar.bz2";
     private final boolean starterPresent;
 
     Session(Context context, Display display, boolean keyboard) {
@@ -129,7 +128,7 @@ final class Session {
         if (!keyboard) {
             try {
                 String[] assets = app.getAssets().list("");
-                present = assets != null && Arrays.asList(assets).contains(STARTER);
+                present = assets != null && Arrays.asList(assets).contains(ModelPack.STARTER);
             } catch (IOException ignored) { /* Model import remains available. */ }
         }
         starterPresent = present;
@@ -708,8 +707,8 @@ final class Session {
     void restoreStarter(ModelPack pack) { installBundled(pack, Install.RESTORE); }
 
     private void installBundled(ModelPack pack, Install mode) {
-        beginInstall("准备离线听写 · 校验并展开 X-ASR", ASR, SpeechModel.X160.label, mode,
-                (file, progress) -> pack.buildStarter(file, url -> app.getAssets().open(STARTER), progress));
+        beginInstall("准备离线听写 · 复制并校验 X-ASR", ASR, SpeechModel.X160.label, mode,
+                (file, progress) -> pack.copyStarter(file, app.getAssets()::open, progress));
     }
 
     void install(Uri uri, String name, CatalogItem item) {

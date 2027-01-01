@@ -73,7 +73,7 @@ def verify_apk(apk):
                     "Unexpected model manifest " + model)
         verify_resources(pkg)
 
-        weights = {"assets/x160.tar.bz2": fast["archive"]}
+        weights = {"assets/x-asr-160.lsasr": fast}
         for filename in ("speaker.onnx", "segment.onnx"):
             weights["assets/" + filename] = next(row for row in voice if row["file"] == filename)
         extensions = (".onnx", ".onnx.data", ".bz2", ".bin", ".lsasr", ".gguf", ".pcm", ".wav",
@@ -81,6 +81,7 @@ def verify_apk(apk):
         require({f for f in files if f.lower().endswith(extensions)} == set(weights),
                 "Unexpected or missing weights or sensitive content")
         for name, record in weights.items():
+            require(pkg.getinfo(name).compress_type == zipfile.ZIP_DEFLATED, "Uncompressed model: " + name)
             with pkg.open(name) as stream:
                 verify_weight(stream, record)
         prefix = "lib/arm64-v8a/lib"
