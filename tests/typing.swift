@@ -3,7 +3,7 @@ import Foundation
 @main
 struct TestTyping {
     @MainActor
-    static func main() async {
+    static func main() async throws {
         let dictionary = KeyboardLexicon(url: URL(fileURLWithPath: CommandLine.arguments[1]))
         var state = KeyboardComposition()
         @MainActor func lookup(_ state: KeyboardComposition) async -> [KeyboardComposition.Choice] {
@@ -53,6 +53,7 @@ struct TestTyping {
 
         checkTraceDelivery()
         checkGestureLayouts()
+        try checkPreferences()
 
         var keyboard = TypingLayout()
         keyboard.chinese = .nine
@@ -64,7 +65,7 @@ struct TestTyping {
         keyboard.field = .text
         keyboard.page = .emoji(1)
         precondition(keyboard.rows().joined().contains { $0.action == .write("👍") })
-        print("Keyboard selection, field reset, typography and completion checks passed")
+        print("Keyboard selection, field reset, layouts, gesture delivery and local preference checks passed")
     }
 
     static func checkTraceDelivery() {
@@ -148,5 +149,63 @@ struct TestTyping {
             }
             precondition(trace.result == nil)
         }
+    }
+
+    static func checkPreferences() throws {
+        typealias Choice = KeyboardComposition.Choice
+        typealias Setting = LearningField.Setting
+        func allowed(_ correction: Setting?, spelling: Setting? = .standard,
+                     prediction: Setting? = .standard, secure: Bool? = false,
+                     ordinary: Bool = true, unmarked: Bool = true) -> Bool {
+            LearningField(ordinaryText: ordinary, secure: secure, unmarked: unmarked, correction: correction,
+                          spelling: spelling, prediction: prediction).permitsRanking
+        }
+        precondition(allowed(.yes) && allowed(.standard, prediction: .yes))
+        precondition(!allowed(.standard) && !allowed(nil) && !allowed(.yes, prediction: nil))
+        precondition(!allowed(.yes, spelling: .no) && !allowed(.no, prediction: .yes))
+        precondition(!allowed(.yes, prediction: .no) && !allowed(.yes, secure: nil))
+        precondition(!allowed(.yes, secure: true) && !allowed(.yes, ordinary: false) && !allowed(.yes, unmarked: false))
+
+        let root = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+            .appendingPathComponent(UUID().uuidString)
+        let files = FileManager.default
+        try files.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: root) }
+        func snapshots() throws -> [URL] { try files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) }
+        let preferences = LocalWordPreferences(directory: root)
+        let items = [Choice(text: "你好", reading: "nihao", consumed: 5),
+                     Choice(text: "你", reading: "ni", consumed: 2),
+                     Choice(text: "拟好", reading: "nihao", consumed: 5)]
+        try preferences.recordTap(items[2], allowed: true)
+        precondition(!preferences.enabled && preferences.ranked(items, allowed: true) == items)
+        try preferences.setEnabled(true)
+        try preferences.recordTap(items[2], allowed: false)
+        var state = KeyboardComposition()
+        for c in "nihao" { precondition(state.append(String(c), as: .pinyin)) }
+        state.replaceSuggestions(preferences.ranked(items, allowed: true), for: state.request!)
+        precondition(state.delimiter(" ") == "你好")
+        let beforeTap = try snapshots()
+        precondition(beforeTap.isEmpty)
+        try preferences.recordTap(items[2], allowed: true)
+        try preferences.recordTap(items[1], allowed: true)
+        try preferences.recordTap(items[1], allowed: true)
+        preferences.unload()
+        precondition(preferences.ranked(items, allowed: false) == items)
+        precondition(preferences.ranked(items, allowed: true) == [items[2], items[1], items[0]])
+        let file = try snapshots().first!
+        let data = try Data(contentsOf: file)
+        for literal in ["你", "拟好", "nihao"] { precondition(data.range(of: Data(literal.utf8)) == nil) }
+        for index in 0..<270 {
+            try preferences.recordTap(Choice(text: "word-\(index)", reading: "", consumed: 5), allowed: true)
+        }
+        let bytes = try Data(contentsOf: file)
+        let stored = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+        precondition(bytes.count <= 16384 && (stored["counts"] as! [String: Int]).count == 256)
+        try preferences.clear()
+        precondition(!files.fileExists(atPath: file.path) && preferences.ranked(items, allowed: true) == items)
+        try preferences.recordTap(items[2], allowed: true)
+        try preferences.setEnabled(false)
+        precondition(!preferences.enabled && !files.fileExists(atPath: file.path))
+        precondition(preferences.ranked(items, allowed: true) == items)
     }
 }
