@@ -51,6 +51,7 @@ public final class Studio extends Activity implements Session.Display {
     private final String[] slots = {SpeechModel.X160.slot, ASR, SpeechModel.SMALL.slot, SpeechModel.LARGE.slot, LLM};
     private ProgressBar meter;
     private TextView preview;
+    private Design transcript;
     private String previous, correctionSource, learned;
     private EditText preference;
     private TextView latest;
@@ -92,8 +93,14 @@ public final class Studio extends Activity implements Session.Display {
         cancel = dock.button(feedback, "取消", false, this::cancelTask);
         cancel.setLayoutParams(new LinearLayout.LayoutParams(dock.px(72), -2));
         meter = dock.level();
-        preview = dock.preview();
-        preview.setGravity(Gravity.CENTER);
+        preview = page.preview();
+        preview.setSingleLine(false);
+        preview.setMaxLines(6);
+        preview.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        preview.setPadding(page.px(18), page.px(16), page.px(18), page.px(16));
+        preview.setBackground(page.shape(tone(this, -1), 18));
+        preview.setTextColor(tone(this, INK));
+        preview.setLineSpacing(page.px(4), 1f);
         preview.setTextSize(17);
         controls = page.add(new LinearLayout(this), 0);
         controls.setGravity(Gravity.CENTER_VERTICAL);
@@ -111,14 +118,14 @@ public final class Studio extends Activity implements Session.Display {
             navigate(SETTINGS);
             open(voiceSection);
         }, this::beginVoice);
-        Design mic = page.add(new Design(this, 18, -1), 8);
+        Design mic = transcript = page.add(new Design(this, 18, -1), 8);
         LinearLayout row;
         comparison = new Comparison(mic, false, value -> {
             result(value);
             state("已应用选择", 0);
         });
         latency = mic.title("听写结果", 17);
-        output = mic.field("试着说「明天下午三点开会」", 4);
+        output = mic.field("试说「明天三点开会」", 4);
         output.setBackground(null);
         output.setPadding(0, mic.px(4), 0, mic.px(4));
         output.setTextSize(17);
@@ -141,34 +148,27 @@ public final class Studio extends Activity implements Session.Display {
             previous = null;
             state("已撤销替换", 0);
         });
-        clear = mic.button(row, "清空", false, () -> {
-            if (locked()) return;
-            previous = null;
-            comparison.clear();
-            correctionSource = null;
-            output.setText("");
-            prompt.setText("");
-            latency.setText("听写结果");
-            state("已清空", 0);
-        });
+        clear = mic.button(row, "清空", false, this::confirmClear);
 
         decorateAction(copy, Kind.COPY);
         decorateAction(undo, Kind.UNDO);
         decorateAction(clear, Kind.DELETE);
-        output.addTextChangedListener(new TextWatcher() {
+        TextWatcher updateActions = new TextWatcher() {
             public void beforeTextChanged(CharSequence value, int a, int b, int c) {}
             public void afterTextChanged(Editable value) { refreshActions(); }
             public void onTextChanged(CharSequence value, int a, int b, int c) {}
-        });
+        };
         keyboard = new KeyboardSetup(this, shell, this::openKeyboard, () -> navigate(KEYBOARD));
         editSection = section(page, Kind.WAND, "改写文字", "使用本机模型整理或翻译");
         Design edit = editSection.body;
         edit.title("生成结果可编辑或撤销，请核对后再使用。", 14);
         prompt = edit.field("例如，翻译成日语或整理成会议纪要", 2);
+        output.addTextChangedListener(updateActions);
+        prompt.addTextChangedListener(updateActions);
         runEdit = edit.button(edit.row(), "处理当前文字", true, () -> {
             if (!session.has(LLM)) {
                 navigate(MODELS);
-                open(classicSection);
+                showModel(LLM);
                 return;
             }
             hideIme();
@@ -181,6 +181,22 @@ public final class Studio extends Activity implements Session.Display {
             session.edit(output.getText().toString(), prompt.getText().toString());
         });
 
+    }
+
+    private void confirmClear() {
+        if (locked()) return;
+        new AlertDialog.Builder(this).setTitle("清空草稿和改写指令？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("清空", (dialog, which) -> {
+                    if (locked()) return;
+                    previous = null;
+                    comparison.clear();
+                    correctionSource = null;
+                    output.setText("");
+                    prompt.setText("");
+                    latency.setText("听写结果");
+                    state("已清空", 0);
+                }).show();
     }
 
     private void decorateAction(Button button, Kind kind) {
@@ -220,12 +236,36 @@ public final class Studio extends Activity implements Session.Display {
                 .setNegativeButton("取消", null).show();
     }
 
+    private void showModel(String slot) {
+        if (locked()) return;
+        if (ASR.equals(slot) || LLM.equals(slot)) {
+            if (pickModel != null && !slot.equals(catalog[pickModel.getSelectedItemPosition()].slot)) {
+                for (int i = 0; i < catalog.length; i++) {
+                    if (slot.equals(catalog[i].slot)) {
+                        pickModel.setSelection(i);
+                        break;
+                    }
+                }
+            }
+            open(classicSection);
+        } else {
+            advanced.select(slot.equals(SpeechModel.X160.slot) ? Recognition.FAST :
+                    slot.equals(SpeechModel.SMALL.slot) ? Recognition.BALANCED : Recognition.PRECISE);
+            open(packSection);
+        }
+    }
+
     private void buildModels(Design page) {
         Design installed = page.add(new Design(this, 16, -1), 0);
         installed.title("本机模型", 18);
         String[] names = {"实时听写", "经典听写", "均衡校对", "精准校对", "文字改写"};
         for (int i = 0; i < slots.length; i++) {
-            LinearLayout item = installed.row();
+            String slot = slots[i];
+            LinearLayout item = installed.add(new LinearLayout(this), 0);
+            item.setMinimumHeight(installed.px(48));
+            item.setFocusable(true);
+            item.setOnClickListener(v -> showModel(slot));
+            StudioLayout.selectable(item);
             item.setGravity(Gravity.CENTER_VERTICAL);
             TextView label = new TextView(this);
             label.setText(names[i]);
@@ -234,6 +274,8 @@ public final class Studio extends Activity implements Session.Display {
             item.addView(label);
             TextView value = modelNames[i] = new TextView(this);
             value.setTextSize(14);
+            value.setCompoundDrawablesRelative(null, null, shell.icon(Kind.NEXT, MUTE, 16), null);
+            value.setCompoundDrawablePadding(installed.px(5));
             value.setPadding(installed.px(12), installed.px(3), 0, installed.px(3));
             value.setGravity(Gravity.END);
             item.addView(value, new LinearLayout.LayoutParams(0, -2, 1));
@@ -529,7 +571,7 @@ public final class Studio extends Activity implements Session.Display {
             if (missing && next != Recognition.CLASSIC) {
                 advanced.select(next);
                 open(packSection);
-            } else if (missing && !canUseStarter()) open(classicSection);
+            } else if (missing && !canUseStarter()) showModel(ASR);
             else if (!missing) open(recognitionSection);
             return;
         }
@@ -826,7 +868,9 @@ public final class Studio extends Activity implements Session.Display {
         advanced.setEnabled(!locked());
         String languageLabel = LANGUAGES[session.prefs.getInt("language", 0)];
         String route = session.recognition().label + " · " + languageLabel;
-        active.setText(route);
+        android.content.res.Configuration size = getResources().getConfiguration();
+        boolean narrow = size.screenWidthDp < 350 || size.fontScale > 1.12f;
+        active.setText(narrow ? session.recognition().label : route);
         active.setContentDescription("识别方案，" + route + "，" + session.processing());
         active.setEnabled(!locked());
         controls.setVisibility(home && !locked() ? View.VISIBLE : View.GONE);
@@ -843,6 +887,7 @@ public final class Studio extends Activity implements Session.Display {
         Design.controls(record, cancel, status, meter, session, review, !session.enrolling(), action,
                 session.recognition().verifier == null ? "停止并转录" : "停止并校对");
         record.render(session.recording());
+        transcript.setVisibility(session.recording() && output.length() == 0 ? View.GONE : View.VISIBLE);
         record.setVisibility(home && !review && (!session.busy() || session.recording()) ? View.VISIBLE : View.GONE);
         cancel.setVisibility(locked() ? View.VISIBLE : View.GONE);
         status.setTextColor(tone(this, session.recording() ? RED : review ? ALERT : MUTE));
@@ -861,6 +906,7 @@ public final class Studio extends Activity implements Session.Display {
         }
         for (int i = 0; i < slots.length; i++) {
             String slot = slots[i];
+            ((View) modelNames[i].getParent()).setEnabled(!locked());
             modelNames[i].setText(session.modelName(slot));
             modelNames[i].setTextColor(tone(this, session.has(slot) ? GOOD : MUTE));
         }

@@ -5,8 +5,8 @@ import android.graphics.drawable.Drawable;
 
 // All icons share a 24-unit grid. Only the launcher mark has a solid background.
 final class StudioIcon extends Drawable {
-    enum Kind { LOGO, MIC, STOP, KEYS, MODEL, SETTINGS, SHIELD, DOWN, NEXT, CHECK,
-        COPY, DELETE, UNDO, WAND, WORDS, VOICE, LANGUAGE, FILE, TUNE, PLUS }
+    enum Kind { LOGO, MIC, STOP, KEYS, MODEL, SETTINGS, SHIELD, DOWN, NEXT,
+        COPY, DELETE, UNDO, WAND, WORDS, VOICE, LANGUAGE, FILE }
     private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Kind kind;
 
@@ -63,7 +63,7 @@ final class StudioIcon extends Drawable {
                 line(c,2,12,12,17,22,12);
                 line(c,2,16.5f,12,21.5f,22,16.5f);
                 break;
-            case SETTINGS: case TUNE:
+            case SETTINGS:
                 for (int i=0; i<3; i++) {
                     int x = i == 1 ? 16 : 8, y = 5 + i * 7;
                     c.drawCircle(x,y,2,pen);
@@ -80,7 +80,6 @@ final class StudioIcon extends Drawable {
                 break;
             case DOWN: line(c,6,9,12,15,18,9); break;
             case NEXT: line(c,9,6,15,12,9,18); break;
-            case CHECK: line(c,4,12,9.5f,17.5f,20,7); break;
             case COPY:
                 c.drawRoundRect(8,8,21,21,2.5f,2.5f,pen);
                 line(c,5,16,3,16,3,3,16,3,16,5); break;
@@ -102,7 +101,6 @@ final class StudioIcon extends Drawable {
                 c.drawCircle(12,12,9,pen); c.drawOval(8,3,16,21,pen); line(c,3,12,21,12); break;
             case FILE:
                 line(c,3,6,10,6,12,8,21,8,21,20,3,20,3,6); break;
-            case PLUS: line(c,12,5,12,19); line(c,5,12,19,12); break;
         }
         pen.setColor(color);
         pen.setStrokeWidth(1.85f);

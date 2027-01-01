@@ -39,8 +39,7 @@ final class VoicePanel {
         this.session = session;
         entry = home.button(controls, "", false, () -> {
             if (!available()) return;
-            if (session.voiceBound()) showSettings.run();
-            else begin.run();
+            showSettings.run();
         });
         entry.setTextSize(14);
         entry.setPadding(home.px(10),0,home.px(10),0);
@@ -124,10 +123,11 @@ final class VoicePanel {
         boolean bound = session.voiceBound();
         boolean enabled = bound && session.voiceEnabled();
         String state = !bound ? "未录入" : enabled ? "已开启" : "已暂停";
-        entry.setText(enabled ? "只听我 · 开" : "只听我");
+        entry.setText("只听我");
+        entry.setSelected(enabled);
         entry.setTextColor(tone(studio, enabled ? JADE : INK));
         entry.setEnabled(!locked);
-        entry.setContentDescription("只听我，" + state + (bound ? "，管理声纹" : "，开始录入向导"));
+        entry.setContentDescription("只听我，" + state + "，管理声纹");
         subtitle.setText(bound ? state + "  ·  本机声纹" : "默认关闭  ·  录入三段语音即可开启");
         configure.setText(bound ? "重新录入" : "录入我的声音");
         configure.setEnabled(!locked);

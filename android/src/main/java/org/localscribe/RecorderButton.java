@@ -23,7 +23,7 @@ final class RecorderButton extends Button {
 
     RecorderButton(Context context) {
         super(context);
-        compact = getResources().getConfiguration().screenHeightDp < 510;
+        compact = getResources().getConfiguration().screenHeightDp < 580;
         radius = px(compact ? 25 : 42);
         center = radius + px(compact ? 5 : 18);
         mic = new StudioIcon(StudioIcon.Kind.MIC, Color.WHITE, px(compact ? 25 : 38));
