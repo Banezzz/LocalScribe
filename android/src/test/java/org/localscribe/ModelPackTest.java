@@ -214,6 +214,14 @@ public class ModelPackTest {
         assertEquals(pack.bytes, file.length());
         File copy = new File(temp.getRoot(), "starter.lsasr");
         pack.copyStarter(copy, name -> new FileInputStream(file), p -> {});
-        assertEquals(-1, Files.mismatch(file.toPath(), copy.toPath()));
+        try (InputStream original = new FileInputStream(file);
+             DataInputStream copied = new DataInputStream(new FileInputStream(copy))) {
+            byte[] expected = new byte[64 * 1024], actual = new byte[expected.length];
+            for (int n; (n = original.read(expected)) != -1;) {
+                copied.readFully(actual, 0, n);
+                assertArrayEquals(expected, actual);
+            }
+            assertEquals(-1, copied.read());
+        }
     }
 }
