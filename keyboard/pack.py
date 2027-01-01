@@ -1,6 +1,8 @@
-"""Pack UTF-8 TSV (reading, word, frequency) into an immutable LSK1 lexicon."""
+"""Pack UTF-8 TSV (reading, word, frequency) into an immutable mobile lexicon."""
 
 import argparse
+import collections
+import json
 import os
 from pathlib import Path
 import re
@@ -78,7 +80,35 @@ def keys(rows, index):
             yield word, rank
 
 
-def pack(source, output):
+def wubi(rows, path):
+    # The first code is the full form. Derive phrase codes only from full
+    # forms, never from a one-key shortcut. Keep the best reading per text.
+    codes = json.loads(path.read_text(encoding="utf-8"))
+    for char, variants in codes.items():
+        if (len(char) != 1 or not 1 <= len(variants) <= 4 or len(variants[0]) < 3 or
+                not all(re.fullmatch("[a-y]{1,4}", key) for key in variants)):
+            raise ValueError("Invalid Wubi 86 input")
+    seen = set()
+    for rank, (_, word, reading) in enumerate(rows):
+        if not reading or word in seen:
+            continue
+        seen.add(word)
+        text = word.decode()
+        if len(text) == 1:
+            for code in codes.get(text, ()):
+                yield code.encode(), rank
+        elif all(c in codes for c in text):
+            full = [codes[c][0] for c in text]
+            if len(text) == 2:
+                code = full[0][:2] + full[1][:2]
+            elif len(text) == 3:
+                code = full[0][0] + full[1][0] + full[2][:2]
+            else:
+                code = full[0][0] + full[1][0] + full[2][0] + full[-1][0]
+            yield code.encode(), rank
+
+
+def pack(source, output, cache=None):
     rows = entries(source)
     pool = bytearray(b"\0")
 
@@ -114,9 +144,25 @@ def pack(source, output):
         del ids
     pool_start = output.tell()
     output.write(pool)
+    # LSK2 appends independent sections after the unchanged LSK1 string
+    # pool. The last two little-endian offsets delimit the sections.
+    magic = b"LSK1"
+    if cache is not None:
+        magic = b"LSK2"
+        wubi_start = output.tell()
+        pairs = sorted(wubi(rows, cache / "wubi_86.json"))
+        if max(collections.Counter(code[0] for code, _ in pairs).values()) > 32768:
+            raise ValueError("Wubi initial exceeds runtime scan limit")
+        for code, rank in pairs:
+            output.write(struct.pack("<4sI", code, rank))
+        print("Wubi codes:", len(pairs))
+        import strokes
+        ink_start = output.tell()
+        output.write(strokes.pack(cache / "graphics.txt"))
+        output.write(PAIR.pack(wubi_start, ink_start))
     size = output.tell()
     output.seek(0)
-    output.write(struct.pack("<4s19I", b"LSK1", size, len(rows), pool_start, *descriptors))
+    output.write(struct.pack("<4s19I", magic, size, len(rows), pool_start, *descriptors))
     return len(rows), size
 
 

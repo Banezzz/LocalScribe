@@ -22,3 +22,24 @@ The source revisions and hashes are pinned in keyboard/sources.json.
 The local index uses normalized spelling, deduplication, language-specific
 ranking and additional pronunciations and terms. All original data remains
 subject to its respective license.
+
+Wubi 86 codes from sfyc23/python-wubi (MIT, see Python-Wubi.txt).
+https://github.com/sfyc23/python-wubi/blob/42c6ac6b4d2285acc7f39594274a4644cdd358ff/pywubi/data/wubi_86.json
+We retain the full and short codes for characters in the mobile word list
+and generate phrase codes from the full forms. Ranking uses the existing
+mobile entries. The upstream license applies to the character codes.
+
+Stroke data from Make Me a Hanzi by Shaunak Kishore and contributors.
+https://github.com/skishore/makemeahanzi/tree/00a40192cc20ebf7d44fcd2978fba3a72cee798a
+Only graphics.txt is used, derived from Arphic PL KaitiM GB and Arphic
+PL UKai (Copyright 1999 Arphic Technology Co., Ltd.). On 2027-01-01 we
+selected Han characters, inverted the y axis, normalized, resampled and
+quantized the medians and grouped the templates by stroke count.
+
+The entire modified stroke section is distributed separately within
+mobile.lex under the Arphic Public License, without additional restrictions
+from the application license. It contains a modification notice and a copy
+of ARPHICPL.TXT. All recipients may extract, use, modify and redistribute
+the complete section under those terms. See keyboard/strokes.py and
+keyboard/README.md for extraction and rebuilding. Upstream license files:
+https://github.com/skishore/makemeahanzi/tree/00a40192cc20ebf7d44fcd2978fba3a72cee798a/APL

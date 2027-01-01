@@ -2,14 +2,14 @@
 
 先看[最低配置和四端选型](../docs/hardware.md)。四个平台共用 [Whisper 和文字权重](catalog.json)、[经典 ONNX 包](onnx.json) 和[流式与校对模型](dual.json)。点击表内名称可从固定版本的 Hugging Face 仓库下载模型。大小按十进制 MB 估算，运行时需要额外内存。量化主要减小权重体积，实际推理速度还受处理器、语言和录音长度影响。
 
-Android 0.6 预览 APK 另含[三款声纹相关权重](voice.json)。见[本机录入与启用要求](../docs/voice.md)，仅构建该功能时需执行 `python3 models/voice.py`。
+Android 0.8 内置 X-ASR 160 ms 以及[声纹比对与分段权重](voice.json)，双人分离按需导入。安装后即可[录入声纹](../docs/voice.md)。从源码构建时用 `python3 -B models/voice.py --android` 准备内置模型。
 
 ## 第一次选哪个
 
 | 场景 | 建议起点 |
 | --- | --- |
 | 小内存手机或先试一下 | Tiny Q5，可先关闭文字优化 |
-| 日常手机听写 | Base Q5，想要中文整理可加自托管文字服务 |
+| 日常手机听写 | Android 可直接用极速，更多语种选 Base Q5。需要润色可加本地文字模型 |
 | Mac 或 Windows，中英混说 | Small Q5，优先使用多语言版 |
 | 对识别错误更敏感，设备内存充足 | 比较 Medium Q5 和 Large v3 Turbo Q5，确认速度和准确率后选择 |
 | 实时中英预览 | 先试 X-ASR 160 ms。按需加 Qwen3-ASR 校对，见下文 |
@@ -39,7 +39,7 @@ Android 0.6 预览 APK 另含[三款声纹相关权重](voice.json)。见[本机
 
 ## 下载与自带模型
 
-在 macOS、iOS 和 Windows 的模型目录中选择下载。Android Connected 版可直接下载并校验，离线版使用系统浏览器或本地文件。试用版首次启动已包含两款语音模型，详见[手机上手指南](../docs/android.md)。目录安装会校验文件大小和 SHA-256。也可在其他电脑下载后复制给离线设备，使用「导入」选择自己的权重。自行导入时请先核对来源，尤其是目录外的文件。
+在 macOS、iOS 和 Windows 的模型目录中选择下载。Android 内置 X-ASR 160 ms。其他模型可在系统浏览器中下载，再从本地文件导入，详见[手机上手指南](../docs/android.md)。目录安装会校验文件大小和 SHA-256。也可在其他电脑下载后复制给离线设备，使用「导入」选择自己的权重。自行导入时请先核对来源，尤其是目录外的文件。
 
 在项目根目录执行以下命令可以列出所有选项，下载手机用的语音模型和一个指令模型，再离线复核。默认目录是 `server/models`。
 
@@ -65,7 +65,7 @@ python3 models/download.py --check sensevoice-int8 paraformer-int8
 | [sensevoice-int8.lsasr](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17) | 约 240 MB | 中文、英语、粤语、日语、韩语 |
 | [paraformer-int8.lsasr](https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-small-2024-03-09) | 约 82 MB | 普通话轻量听写 |
 
-在主应用选择「导入语音模型」，选择生成好的文件。手机可经本地文件传输导入，Android 离线版无需联网。当前只支持上述包，不能把任意 ONNX 文件改后缀使用。首次加载会在私有临时目录暂存公开模型和词表，校验后交给引擎，加载完成清理临时文件，需留出额外空间。两款模型不支持 Whisper 直接译英，请先转录再选 LLM 译英。
+在主应用选择「导入语音模型」，选择生成好的文件。手机可经本地文件传输导入，Android 应用无需联网。当前只支持上述包，不能把任意 ONNX 文件改后缀使用。首次加载会在私有临时目录暂存公开模型和词表，校验后交给引擎，加载完成清理临时文件，需留出额外空间。两款模型不支持 Whisper 直接译英，请先转录再选 LLM 译英。
 
 ## X-ASR 和 Qwen3-ASR
 
@@ -86,7 +86,7 @@ python3 models/download.py --check x-asr-160 qwen3-asr-0.6b
 
 在主应用模型页导入 `x-asr-160.lsasr` 和 `qwen3-asr-0.6b.lsasr`，选择「均衡」，语言选自动、中文或英语。两种 X-ASR 共用一个位置，重新导入只更换当前预览模型。经典、0.6B、1.7B 各自独立。仅导入 Qwen3-ASR 不能开录。需要翻译可在识别后选择文字预设。
 
-下载器按[固定来源与摘要](dual.json)校验源文件 SHA-256，封装后再检查文件长度和 BLAKE2b-256。离线运行 `--check` 复查成品。不能直接使用解压出来的某一个 ONNX。来源为 sherpa-onnx 的 [X-ASR](https://k2-fsa.github.io/sherpa/onnx/x-asr/index.html)、[Qwen3-ASR 0.6B](https://k2-fsa.github.io/sherpa/onnx/qwen3-asr/index.html) 与 [chinayin 转换的 1.7B 社区 INT8 权重](https://huggingface.co/chinayin/sherpa-onnx-qwen3-asr-1.7B-int8/tree/6e24129ba1b2952c1219314da388725b9a4e11ac)。模型许可随各自来源。源码中不放置模型权重，Android 试用包附带 X-ASR 160 ms 与 Whisper Base Q5。
+下载器按[固定来源与摘要](dual.json)校验源文件 SHA-256，封装后再检查文件长度和 BLAKE2b-256。离线运行 `--check` 复查成品。不能直接使用解压出来的某一个 ONNX。来源为 sherpa-onnx 的 [X-ASR](https://k2-fsa.github.io/sherpa/onnx/x-asr/index.html)、[Qwen3-ASR 0.6B](https://k2-fsa.github.io/sherpa/onnx/qwen3-asr/index.html) 与 [chinayin 转换的 1.7B 社区 INT8 权重](https://huggingface.co/chinayin/sherpa-onnx-qwen3-asr-1.7B-int8/tree/6e24129ba1b2952c1219314da388725b9a4e11ac)。模型许可随各自来源。源码中不放置模型权重。Android 可在「模型」页选择 X-ASR 160 ms，从安装包离线恢复。
 
 ## 加速
 

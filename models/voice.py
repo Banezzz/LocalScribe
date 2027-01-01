@@ -1,4 +1,4 @@
-"""Fetch only the opt-in Android voice models. Never read or upload recordings."""
+"""Fetch verified voice models or prepare the offline Android bundle. Never read or upload recordings."""
 import argparse
 import hashlib
 import json
@@ -9,8 +9,8 @@ import tarfile
 import shutil
 import urllib.request
 
-from download import HTTPSRedirects
-from dual_models import chunks, fetch
+from download import HTTPSRedirects, read_catalog
+from dual_models import assemble, chunks, extract, fetch, verify
 
 ROOT = Path(__file__).resolve().parent
 
@@ -25,7 +25,9 @@ def data_hash(path):
 
 def stage(opener, row, staged):
     if "archive" not in row:
-        if not row["url"].startswith("https://huggingface.co/"):
+        prefix = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
+                  if row["file"] == "x160.tar.bz2" else "https://huggingface.co/")
+        if not row["url"].startswith(prefix):
             raise ValueError("Invalid voice model source")
         fetch(opener, row, staged)
         return
@@ -49,12 +51,24 @@ def stage(opener, row, staged):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dest", type=Path, default=ROOT.parent / "server" / "models")
+    parser.add_argument("--dest", type=Path)
+    parser.add_argument("--android", action="store_true",
+                        help="Prepare assembled X160, speaker and segmentation for the APK")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     items = json.loads((ROOT / "voice.json").read_text(encoding="utf-8"))
     if sorted(row["file"] for row in items) != ["segment.onnx", "separate.onnx", "speaker.onnx"]:
         parser.error("Unexpected voice catalog")
+    if args.android:
+        args.dest = args.dest or ROOT.parent / "android" / ".gradle" / "offline-models"
+        fast = read_catalog()["x-asr-160"]
+        items = [dict(fast, file=fast["filename"])] + [
+            row for row in items if row["file"] != "separate.onnx"]
+        # Verify or fetch the archive once, keeping it for the Java importer regression.
+        if not args.check and not (args.dest / fast["filename"]).exists():
+            items.insert(0, dict(fast["archive"], file="x160.tar.bz2"))
+    else:
+        args.dest = args.dest or ROOT.parent / "server" / "models"
     for row in items:
         target = args.dest / row["file"]
         if args.check or target.exists():
@@ -66,7 +80,14 @@ def main():
             args.dest.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=args.dest) as temp:
                 staged = Path(temp) / row["file"]
-                stage(urllib.request.build_opener(HTTPSRedirects), row, staged)
+                if row["file"] == "x-asr-160.lsasr":
+                    extract(args.dest / "x160.tar.bz2", row, staged.parent)
+                    assemble(staged.parent, row, staged)
+                    verify(staged, row)
+                    if data_hash(staged) != row["sha256"]:
+                        parser.error("X160 SHA-256 mismatch")
+                else:
+                    stage(urllib.request.build_opener(HTTPSRedirects), row, staged)
                 os.link(staged, target)
         print(f"Verified {target}")
 

@@ -112,8 +112,6 @@ final class Session {
     private String ending;
     private long stoppedAt = -1;
     private boolean privateInput;
-    private static final String STARTER = "ggml-base-q5_1.bin";
-    private static final String FAST_STARTER = "x-asr-160.lsasr";
     private final boolean starterPresent;
 
     Session(Context context, Display display, boolean keyboard) {
@@ -122,11 +120,15 @@ final class Session {
         prefs = app.getSharedPreferences("preferences", Context.MODE_PRIVATE);
         ui = display;
         profile = new VoiceProfile(app);
+        VoiceWeight model;
+        try { model = VoiceWeight.load(app, "separate.onnx"); }
+        catch (IOException e) { model = null; }
+        separator = model;
         boolean present = false;
         if (!keyboard) {
             try {
                 String[] assets = app.getAssets().list("");
-                present = assets != null && Arrays.asList(assets).containsAll(Arrays.asList(STARTER, FAST_STARTER));
+                present = assets != null && Arrays.asList(assets).contains(ModelPack.STARTER);
             } catch (IOException ignored) { /* Model import remains available. */ }
         }
         starterPresent = present;
@@ -141,6 +143,46 @@ final class Session {
     }
 
     private final VoiceProfile profile;
+    final VoiceWeight separator;
+
+    // Older enrollments implicitly opted into separation unless explicitly disabled.
+    boolean separationEnabled() {
+        return prefs.getBoolean(VoiceEngine.SEPARATION, voiceBound());
+    }
+
+    void importSeparator(Uri uri) {
+        if (keyboard || busy || enrolling()) return;
+        if (separator == null || uri == null || !"content".equals(uri.getScheme())) {
+            ui.state("请选择本机的双人分离模型文件", 0);
+            return;
+        }
+        long task = ++generation;
+        busy = true;
+        ui.state("正在导入双人分离模型…", 0);
+        run(() -> {
+            try {
+                separator.install(() -> app.getContentResolver().openInputStream(uri), this, new ModelPack.Progress() {
+                    private int last = -1;
+                    @Override public void update(int value) throws IOException {
+                        if (task != generation) throw new InterruptedIOException();
+                        if (last == value) return;
+                        last = value;
+                        MAIN.post(() -> {
+                            if (task == generation && busy)
+                                ui.state(value == 99 ? "正在校验双人分离模型…" : "导入双人分离 · " + value + "%", value);
+                        });
+                    }
+                });
+                finish(task, separationEnabled() ? "双人分离模型已就绪" : "已校验导入，可勾选双人分离", null);
+            } catch (SecurityException e) {
+                finish(task, "无权读取文件，请重新选择本机文件", null);
+            } catch (IOException | RuntimeException e) {
+                finish(task, e instanceof VoiceGate.Problem ? e.getMessage()
+                        : "双人分离导入失败，请检查文件、权限及剩余空间后重试", null);
+            }
+        });
+    }
+
     private VoiceEnrollment enrollment;
 
     boolean voiceBound() { return profile.exists() || profile.enabled(); }
@@ -151,9 +193,11 @@ final class Session {
     void beginVoice() {
         if (busy || keyboard || enrolling()) return;
         if (!VoiceEngine.available(app)) {
-            ui.state("请安装包含声纹模型的版本", 0);
+            ui.state("声纹模型缺失，请检查安装包", 0);
             return;
         }
+        if (!voiceBound() && !prefs.contains(VoiceEngine.SEPARATION))
+            prefs.edit().putBoolean(VoiceEngine.SEPARATION, false).apply();
         enrollment = new VoiceEnrollment();
         ui.state("准备好后，点下方按钮开始朗读", 0);
     }
@@ -276,7 +320,10 @@ final class Session {
     }
 
     Recognition recognition() {
-        return Recognition.valueOf(prefs.getString("recognition", Recognition.CLASSIC.name()));
+        String selected = prefs.getString("recognition", null);
+        if (selected != null) return Recognition.valueOf(selected);
+        // A process exit can land between the first atomic install and preference persistence.
+        return !has(ASR) && has(SpeechModel.X160.slot) ? Recognition.FAST : Recognition.CLASSIC;
     }
 
     String switchTo(Recognition next) {
@@ -334,7 +381,7 @@ final class Session {
         String input = LANG[prefs.getInt("language", 0)];
         final boolean localOnly = privateInput;
         final boolean filterVoice = voiceEnabled();
-        final boolean separate = filterVoice && prefs.getBoolean(VoiceEngine.SEPARATION, true);
+        final boolean separate = filterVoice && separationEnabled();
         int mode = localOnly ? 0 : prefs.getInt("mode", 1);
         String problem = profile.unsupported(input, mode);
         if (problem == null) problem = profile.missing(this);
@@ -386,7 +433,7 @@ final class Session {
                 });
                 VoiceSession filter = filterVoice ? new VoiceSession(app, this.profile, separate, separating) : null;
                 if (filter != null) {
-                    String unavailable = filter.unavailable(profile);
+                    String unavailable = filter.unavailable(profile, separator);
                     if (unavailable != null) {
                         finish(task, unavailable, null);
                         return;
@@ -645,33 +692,30 @@ final class Session {
     void installStarter() {
         if (!starterPresent || busy || has(ASR) || has(SpeechModel.X160.slot)) return;
         try {
-            for (CatalogItem item : CatalogItem.load(app.getAssets())) {
-                if (STARTER.equals(item.filename) && ASR.equals(item.slot)) {
-                    installFile(() -> app.getAssets().open(STARTER), ASR, item, true);
+            for (ModelPack pack : ModelPack.load(app.getAssets())) {
+                if (pack.isStarter()) {
+                    installBundled(pack, Install.FIRST_RUN);
                     return;
                 }
             }
-        } catch (IOException | org.json.JSONException ignored) { /* Report a safe error below. */ }
+        } catch (IOException ignored) { /* Manual imports stay available. */ }
         ui.state("内置模型清单不可用，请选择导入文件", 0);
+    }
+
+    private enum Install { FIRST_RUN, RESTORE, IMPORT }
+
+    void restoreStarter(ModelPack pack) { installBundled(pack, Install.RESTORE); }
+
+    private void installBundled(ModelPack pack, Install mode) {
+        beginInstall("准备离线听写 · 复制并校验 X-ASR", ASR, SpeechModel.X160.label, mode,
+                (file, progress) -> pack.copyStarter(file, app.getAssets()::open, progress));
     }
 
     void install(Uri uri, String name, CatalogItem item) {
         if (uri == null || !"content".equals(uri.getScheme())) return;
-        installFile(() -> app.getContentResolver().openInputStream(uri), name, item, false);
-    }
-
-    void download(CatalogItem item) {
-        if (!ModelFetch.available()) return;
-        installFile(() -> ModelFetch.catalog(item), item.slot, item, false);
-    }
-
-    private interface FileSource { InputStream open() throws IOException; }
-
-    private void installFile(FileSource source, String name, CatalogItem item, boolean starter) {
         if (!ASR.equals(name) && !LLM.equals(name)) return;
-        beginInstall(starter ? "准备离线听写 · 校验 Base Q5" : "正在准备模型…",
-                name, item == null ? null : item.name, starter, (file, progress) -> {
-            try (InputStream src = source.open()) {
+        beginInstall("正在准备模型…", name, item == null ? null : item.name, Install.IMPORT, (file, progress) -> {
+            try (InputStream src = app.getContentResolver().openInputStream(uri)) {
                 if (src == null) throw new IOException();
                 ModelCopy.stage(src, file, item, progress);
             }
@@ -679,7 +723,7 @@ final class Session {
     }
 
     void installPack(ModelPack pack, ModelPack.Source source) {
-        beginInstall("准备 " + pack.name, ASR, pack.name, false,
+        beginInstall("准备 " + pack.name, ASR, pack.name, Install.IMPORT,
                 (file, progress) -> pack.build(file, source, progress));
     }
 
@@ -689,7 +733,7 @@ final class Session {
 
     // Only the serial worker writes staging files. Cancellation and the final rename
     // are ordered, so a failed/dismissed install cannot replace a working model.
-    private void beginInstall(String heading, String name, String display, boolean starter, Installer install) {
+    private void beginInstall(String heading, String name, String display, Install mode, Installer install) {
         if (busy || keyboard) return;
         long task = ++generation;
         busy = true;
@@ -697,10 +741,12 @@ final class Session {
         run(() -> {
             File dir = app.getNoBackupFilesDir();
             File staging = new File(dir, "model.partial");
-            File bundled = new File(dir, "streaming.partial");
             try {
                 if (task != generation) return;
                 if (staging.exists() && !staging.delete()) throw new IOException();
+                // A killed process cannot run Staging.close(). Only WORK creates these files.
+                File[] stale = dir.listFiles((root, file) -> file.startsWith("lsa-") && file.endsWith(".part"));
+                if (stale != null) for (File part : stale) if (part.isFile()) part.delete();
                 install.build(staging, new ModelPack.Progress() {
                     private int last = -1;
                     @Override public void update(int value) throws IOException {
@@ -729,45 +775,22 @@ final class Session {
                     });
                     int kind = packageKind(staging.getAbsolutePath().getBytes(UTF_8));
                     SpeechModel model = SpeechModel.verified(kind, magic);
+                    if (mode != Install.IMPORT && model != SpeechModel.X160) throw new IOException();
                     slot = model.slot;
                     if (label == null) label = model.label;
                 } else {
                     if (!"GGUF".equals(magic)) throw new IOException();
                     if (label == null) label = "自选模型";
                 }
-                boolean firstPreview = slot.equals(SpeechModel.X160.slot) && !has(ASR) && !has(slot);
-                if (starter) {
-                    MAIN.post(() -> {
-                        if (task == generation && busy) ui.state("准备离线听写 · 校验 X-ASR", 0);
-                    });
-                    try (InputStream src = app.getAssets().open(FAST_STARTER)) {
-                        ModelCopy.stage(src, bundled, null, value -> {
-                            if (generation != task) throw new InterruptedIOException();
-                        });
-                    }
-                    // Native validation checks the full package against the pinned digest.
-                    if (packageKind(bundled.getAbsolutePath().getBytes(UTF_8)) != 3)
-                        throw new IOException();
-                }
-                boolean trialFast = false;
+                boolean firstPreview = slot.equals(SpeechModel.X160.slot) && !has(ASR) && !has(slot)
+                        && recognition() == Recognition.CLASSIC;
                 synchronized (this) {
                     if (task != generation) return;
-                    if (starter && (has(ASR) || has(SpeechModel.X160.slot))) throw new IOException();
+                    if (mode == Install.FIRST_RUN && (has(ASR) || has(SpeechModel.X160.slot))) throw new IOException();
                     if (staging.length() < 1024 || !staging.renameTo(new File(dir, slot)))
                         throw new IOException();
                     SharedPreferences.Editor change = prefs.edit().putString("model." + slot, label);
-                    if (starter) {
-                        File fast = new File(dir, SpeechModel.X160.slot);
-                        if (!bundled.renameTo(fast)) {
-                            // This is a new installation. Leave the first model usable.
-                            change.apply();
-                            finish(task, "Base Q5 已就绪，极速模型未能安装", null);
-                            return;
-                        }
-                        change.putString("model." + fast.getName(), SpeechModel.X160.label);
-                        trialFast = Recognition.FAST.resourceError(app) == null;
-                        change.putString("recognition", (trialFast ? Recognition.FAST : Recognition.CLASSIC).name());
-                    } else if (firstPreview && recognition() == Recognition.CLASSIC)
+                    if (mode == Install.FIRST_RUN || firstPreview)
                         change.putString("recognition", Recognition.FAST.name());
                     change.apply();
                 }
@@ -779,13 +802,17 @@ final class Session {
                         ui.editorInstalled();
                     }
                 });
-                String ready = trialFast ? "极速已就绪 · 中英实时听写" : "经典已就绪 · 可用内存充足时可切换极速";
-                finish(task, starter ? ready : "已导入 " + label, null);
+                String ready = "已导入 " + label;
+                if (mode == Install.FIRST_RUN) {
+                    String issue = Recognition.FAST.resourceError(app);
+                    ready = issue == null ? "极速已就绪 · 中英实时听写" : issue;
+                }
+                finish(task, ready, null);
             } catch (IOException | RuntimeException e) {
                 finish(task, e instanceof ModelCopy.Problem ? e.getMessage()
-                        : starter ? "内置模型准备失败，请检查可用空间后重试"
+                        : mode != Install.IMPORT ? "内置模型准备失败，请检查可用空间后重试"
                         : "安装失败，请检查文件是否完整、来源是否可用以及剩余空间", null);
-            } finally { staging.delete(); bundled.delete(); }
+            } finally { staging.delete(); }
         });
     }
 }

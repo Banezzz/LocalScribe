@@ -47,7 +47,8 @@ final class KeyboardViewController: UIInputViewController {
     private var layout = TypingLayout()
     private var composition = KeyboardComposition()
     private let lexicon = KeyboardLexicon()
-    private var directEnglish = UserDefaults.standard.bool(forKey: "manual.directEnglish")
+    private let preferences = LocalWordPreferences(enabled: UserDefaults.standard.bool(forKey: "manual.wordPicks"))
+    private var rankingAllowed = false
     private var document: UUID?
     private var secure = false
     private var inputEpoch = UUID()
@@ -63,7 +64,11 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        layout.nine = UserDefaults.standard.bool(forKey: "manual.nine")
+        let defaults = UserDefaults.standard
+        layout.chinese = defaults.string(forKey: "manual.chinese").flatMap(TypingLayout.Chinese.init(rawValue:))
+            ?? (defaults.bool(forKey: "manual.nine") ? .nine : .pinyin)
+        layout.englishMode = defaults.string(forKey: "manual.english").flatMap(TypingLayout.English.init(rawValue:))
+            ?? (defaults.bool(forKey: "manual.directEnglish") ? .direct : .completion)
         view.backgroundColor = .secondarySystemBackground
         let body = UIView()
         let stack = UIStackView(arrangedSubviews: [bar, hint, body])
@@ -111,9 +116,13 @@ final class KeyboardViewController: UIInputViewController {
         emoji.addTarget(self, action: #selector(toggleEmoji), for: .touchUpInside)
         layoutSwitch.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
         layoutSwitch.tintColor = accent
-        layoutSwitch.addTarget(self, action: #selector(changeLayout), for: .touchUpInside)
+        layoutSwitch.titleLabel?.adjustsFontSizeToFitWidth = true
+        layoutSwitch.showsMenuAsPrimaryAction = true
         for child in [layoutSwitch, emoji, left, right] { tools.addArrangedSubview(child) }
-        tools.distribution = .fillEqually
+        for button in [emoji, left, right] { width(button, 31) }
+        let modeWidth = layoutSwitch.widthAnchor.constraint(greaterThanOrEqualToConstant: 46)
+        modeWidth.priority = .defaultHigh
+        modeWidth.isActive = true
 
         candidates.spacing = 1
         raw.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
@@ -122,10 +131,10 @@ final class KeyboardViewController: UIInputViewController {
         raw.backgroundColor = .tertiarySystemFill
         raw.layer.cornerRadius = 7
         raw.addTarget(self, action: #selector(showSpelling), for: .touchUpInside)
-        width(raw, 75)
+        width(raw, 62)
         more.tintColor = .label
         more.addTarget(self, action: #selector(toggleCandidates), for: .touchUpInside)
-        let clear = tool("xmark.circle", "取消拼写") { [weak self] in self?.discardComposition() }
+        let clear = tool("xmark.circle", "取消当前输入") { [weak self] in self?.discardComposition() }
         width(clear, 34)
         width(more, 32)
         for child in [raw, suggestions, more, clear] as [UIView] { candidates.addArrangedSubview(child) }
@@ -259,7 +268,7 @@ final class KeyboardViewController: UIInputViewController {
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
         if timer != nil && !isWriting {
-            if composition.active || job != nil { resetInput() }
+            if composition.active || job != nil || board.tracing { resetInput() }
             bindIfChanged()
         }
     }
@@ -267,7 +276,7 @@ final class KeyboardViewController: UIInputViewController {
     override func selectionDidChange(_ textInput: UITextInput?) {
         super.selectionDidChange(textInput)
         if timer != nil && !isWriting {
-            if composition.active || job != nil { resetInput() }
+            if composition.active || job != nil || board.tracing { resetInput() }
             bindIfChanged()
         }
     }
@@ -299,9 +308,31 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    // The proxy exposes traits, not a general permission to learn. Require
+    // explicit positive prediction or correction and reject missing signals.
+    private var allowsWordPicks: Bool {
+        guard preferences.enabled else { return false }
+        let proxy = textDocumentProxy
+        guard proxy.responds(to: #selector(getter: UITextInputTraits.textContentType)),
+              proxy.responds(to: #selector(getter: UITextInputTraits.passwordRules)) else { return false }
+        let content: UITextContentType? = proxy.textContentType ?? nil
+        let rules: UITextInputPasswordRules? = proxy.passwordRules ?? nil
+        func setting<T: Equatable>(_ trait: T?, yes: T, standard: T) -> LearningField.Setting? {
+            guard let trait else { return nil }
+            return trait == yes ? .yes : (trait == standard ? .standard : .no)
+        }
+        return LearningField(ordinaryText: proxy.keyboardType == .default, secure: proxy.isSecureTextEntry,
+                             unmarked: content == nil && rules == nil,
+                             correction: setting(proxy.autocorrectionType, yes: .yes, standard: .default),
+                             spelling: setting(proxy.spellCheckingType, yes: .yes, standard: .default),
+                             prediction: setting(proxy.inlinePredictionType, yes: .yes, standard: .default))
+            .permitsRanking
+    }
+
     private var sameField: Bool {
         document == textDocumentProxy.documentIdentifier && field == layout.field
             && secure == (textDocumentProxy.isSecureTextEntry == true)
+            && rankingAllowed == allowsWordPicks
     }
 
     private func bindIfChanged() {
@@ -317,6 +348,8 @@ final class KeyboardViewController: UIInputViewController {
         board.cancelScrubbing()
         document = textDocumentProxy.documentIdentifier
         secure = textDocumentProxy.isSecureTextEntry == true
+        rankingAllowed = allowsWordPicks
+        layoutSwitch.menu = nil
         layout.field = field
         layout.english = false
         layout.returnLabel = returnTitle
@@ -326,7 +359,8 @@ final class KeyboardViewController: UIInputViewController {
 
     private func resetInput() {
         inputEpoch = UUID()
-        board.cancelTouches()
+        preferences.unload()
+        layoutSwitch.menu = nil
         endJob()
         discardComposition()
         layout.shift = .lower
@@ -340,12 +374,14 @@ final class KeyboardViewController: UIInputViewController {
         timer != nil && job == nil && viewIfLoaded?.window != nil && sameField
     }
 
-    private func write(_ text: String) {
-        guard manual, !text.isEmpty else { return }
+    @discardableResult
+    private func write(_ text: String) -> Bool {
+        guard manual, !text.isEmpty else { return false }
         isWriting = true
         textDocumentProxy.insertText(text)
         isWriting = false
         bindIfChanged()
+        return true
     }
 
     private func move(_ offset: Int) {
@@ -370,26 +406,34 @@ final class KeyboardViewController: UIInputViewController {
         voicePanel.isHidden = !voice
         candidates.isHidden = !composing
         tools.isHidden = voice || composing
-        record.isHidden = secure || layout.numeric
+        record.isHidden = secure || layout.numeric || (candidateMode && view.bounds.width < 375)
         if composing || voice { presets.isHidden = true }
         layoutSwitch.isHidden = layout.field != .text
         emoji.isHidden = layout.field != .text
-        let keyTitle = layout.english ? (directEnglish ? "直输" : "补全") : (layout.nine ? "九键" : "全键")
-        layoutSwitch.setTitle(keyTitle, for: .normal)
-        layoutSwitch.accessibilityLabel = "当前" + keyTitle + "，轻点切换"
+        let keyTitle = layout.name + " ▾"
+        if layoutSwitch.currentTitle != keyTitle || layoutSwitch.menu == nil {
+            layoutSwitch.setTitle(keyTitle, for: .normal)
+            layoutSwitch.accessibilityLabel = "当前" + layout.name + "，切换输入方式"
+            configureModes()
+        }
         raw.isHidden = !candidateMode
-        raw.setTitle(composition.raw, for: .normal)
-        raw.accessibilityLabel = "查看拼写 " + composition.raw
+        let label = composition.mode.requiresTap
+            ? (composition.mode == .glide ? "滑行" : "\(composition.ink.strokes.count) 笔") : composition.raw
+        raw.setTitle(label, for: .normal)
+        raw.accessibilityLabel = composition.mode.requiresTap ? label + "，请点选候选" : "查看拼写 " + label
         more.isEnabled = !composition.choices.isEmpty
         more.setImage(UIImage(systemName: isExpanded ? "chevron.up" : "chevron.down"), for: .normal)
         more.accessibilityLabel = isExpanded ? "收起候选" : "展开候选"
         board.isHidden = voice || isExpanded
         expanded.isHidden = voice || !isExpanded
         layout.composing = candidateMode
-        board.display(layout)
+        board.display(layout, ink: composition.ink)
     }
 
     private func discardComposition() {
+        board.cancelTouches()
+        hint.text = nil
+        hint.isHidden = true
         composition.clear()
         updateCandidates()
     }
@@ -412,13 +456,18 @@ final class KeyboardViewController: UIInputViewController {
             guard let self, self.queryID == id, self.manual,
                   ProcessInfo.processInfo.systemUptime < self.deadline else { return }
             self.fetching = false
-            self.composition.replaceSuggestions(result.map {
-                .init(text: $0.text, reading: $0.reading, consumed: $0.consumed)
-            }, for: query)
+            let items = result.map {
+                KeyboardComposition.Choice(text: $0.text, reading: $0.reading, consumed: $0.consumed)
+            }
+            self.composition.replaceSuggestions(self.preferences.ranked(items, allowed: self.rankingAllowed),
+                                                for: query)
             self.suggestions.display(self.composition.choices, reading: query.mode == .nine) { [weak self] index in
                 self?.select(index, query: id)
             }
             self.refreshKeyboard()
+            if query.mode.requiresTap && self.composition.choices.isEmpty {
+                self.notice(query.mode == .glide ? "没有匹配，请取消后重滑" : "没有匹配，可继续写或撤笔")
+            }
             if let key = self.pendingKey {
                 let epoch = self.inputEpoch
                 let queued = self.following
@@ -436,13 +485,23 @@ final class KeyboardViewController: UIInputViewController {
 
     private func select(_ index: Int, query: UUID) {
         guard query == queryID, manual, ProcessInfo.processInfo.systemUptime < deadline,
-              let text = composition.select(index) else { return }
-        write(text)
+              composition.choices.indices.contains(index) else { return }
+        let item = composition.choices[index]
+        let epoch = inputEpoch
+        guard let text = composition.select(index) else { return }
+        if board.tracing { board.cancelTouches() }
+        // Only an explicit tap that survived delivery to the same field learns.
+        // Space, punctuation, literal insertion and dictation never enter here.
+        if write(text), epoch == inputEpoch, manual {
+            do { try preferences.recordTap(item, allowed: rankingAllowed) }
+            catch { notice("未能保存本次选词偏好") }
+        }
         updateCandidates()
     }
 
     @objc private func toggleCandidates() {
         guard manual, !composition.choices.isEmpty else { return }
+        board.cancelTouches()
         isExpanded.toggle()
         if isExpanded {
             let id = queryID
@@ -455,7 +514,8 @@ final class KeyboardViewController: UIInputViewController {
 
     @objc private func showSpelling() {
         guard manual else { return }
-        notice(composition.raw + " · 点「原样」插入拼写")
+        if composition.mode.requiresTap { notice("请轻点候选，或点 × 取消") }
+        else { notice(composition.raw + " · 点「原样」插入拼写") }
     }
 
     private func commitRaw() {
@@ -467,6 +527,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func delimit(_ key: String) {
+        guard !composition.mode.requiresTap else { notice("请先点选候选或取消"); return }
         if fetching && !composition.raw.isEmpty && composition.mode != .english {
             pendingKey = key
             return
@@ -479,19 +540,73 @@ final class KeyboardViewController: UIInputViewController {
         updateCandidates()
     }
 
-    @objc private func changeLayout() {
-        guard manual, layout.field == .text, !composition.active else { return }
-        layout.page = .letters
-        if layout.english {
-            directEnglish.toggle()
-            UserDefaults.standard.set(directEnglish, forKey: "manual.directEnglish")
-            notice(directEnglish ? "英文直接输入" : "英文补全 · 空格保留拼写，点候选才替换")
-        } else {
-            layout.nine.toggle()
-            UserDefaults.standard.set(layout.nine, forKey: "manual.nine")
-            notice(layout.nine ? "九宫格拼音" : "全拼和简拼均可")
+    private func configureModes() {
+        let epoch = inputEpoch
+        let chinese = TypingLayout.Chinese.allCases.map { kind in
+            UIAction(title: kind == .wubi ? "五笔 86" : kind.rawValue,
+                     state: !layout.english && layout.chinese == kind ? .on : .off) { [weak self] _ in
+                guard let self, self.inputEpoch == epoch, self.canChangeMode else { return }
+                self.layout.english = false
+                self.layout.chinese = kind
+                UserDefaults.standard.set(kind.rawValue, forKey: "manual.chinese")
+                self.changedMode()
+            }
         }
+        let english = TypingLayout.English.allCases.map { kind in
+            UIAction(title: "英文" + kind.rawValue,
+                     state: layout.english && layout.englishMode == kind ? .on : .off) { [weak self] _ in
+                guard let self, self.inputEpoch == epoch, self.canChangeMode else { return }
+                self.layout.english = true
+                self.layout.englishMode = kind
+                UserDefaults.standard.set(kind.rawValue, forKey: "manual.english")
+                self.changedMode()
+            }
+        }
+        let enabled = preferences.enabled
+        let status = enabled ? (rankingAllowed ? "已开" : "此处暂停") : "已关"
+        let toggle = UIAction(title: enabled ? "停用并清除" : "开启本机选词排序") { [weak self] _ in
+            guard let self, self.inputEpoch == epoch, self.canChangeMode else { return }
+            self.changePreferences(!enabled)
+        }
+        let clear = UIAction(title: "清除选词偏好", attributes: .destructive) { [weak self] _ in
+            guard let self, self.inputEpoch == epoch, self.canChangeMode else { return }
+            self.changePreferences(nil)
+        }
+        toggle.subtitle = "只统计点选候选的标识和次数，不保存原文"
+        layoutSwitch.menu = UIMenu(children: [
+            UIMenu(options: .displayInline, children: chinese),
+            UIMenu(options: .displayInline, children: english),
+            UIMenu(title: "本机选词 · " + status, children: [toggle, clear])
+        ])
+    }
+
+    private func changePreferences(_ value: Bool?) {
+        discardComposition()
+        do {
+            if let value { try preferences.setEnabled(value) }
+            else { try preferences.clear() }
+            if value == true {
+                notice(allowsWordPicks ? "本机选词排序已开启" : "已开启，当前输入框不使用或记录选词偏好")
+            } else { notice(value == false ? "本机选词已停用并清除" : "已清除选词偏好") }
+        } catch { notice("清除失败，请稍后重试") }
+        UserDefaults.standard.set(preferences.enabled, forKey: "manual.wordPicks")
+        rankingAllowed = allowsWordPicks
+        configureModes()
+    }
+
+    private var canChangeMode: Bool {
+        manual && layout.field == .text && !composition.active && !secure
+    }
+
+    private func changedMode() {
+        discardComposition()
+        layout.page = .letters
+        layout.shift = .lower
+        lastShift = 0
         refreshKeyboard()
+        if layout.gliding { notice("滑过字母再点选词，轻点直接输入") }
+        else if layout.english { notice(layout.englishMode == .direct ? "英文直输" : "英文补全 · 空格保留拼写") }
+        else if layout.chinese == .wubi { notice("五笔 86 · 每次输入 1 至 4 码") }
     }
 
     @objc private func toggleEmoji() {
@@ -520,15 +635,34 @@ final class KeyboardViewController: UIInputViewController {
                 return
             }
         }
+        if composition.mode.requiresTap {
+            switch action {
+            case .pen, .undoStroke, .discard, .backspace: break
+            default: notice("请先点选候选或取消"); return
+            }
+        }
         switch action {
+        case .discard:
+            discardComposition()
+        case .undoStroke:
+            guard composition.mode == .handwriting else { return }
+            eraseOne()
+        case .pen(let stroke):
+            guard layout.handwriting else { return }
+            guard composition.addStroke(stroke) else { notice("最多 40 笔，请选字或撤笔"); return }
+            updateCandidates()
+        case .glide(let letters):
+            guard layout.gliding, composition.glide(letters, shift: layout.shift) else { return }
+            if layout.shift == .once { layout.shift = .lower }
+            updateCandidates()
         case .letter(let value):
             if layout.shift == .once { layout.shift = .lower }
-            if layout.field != .text || (layout.english && directEnglish) {
+            if layout.field != .text || (layout.english && layout.englishMode != .completion) {
                 write(value)
             } else if value == "'" && composition.raw.isEmpty {
                 delimit(value)
             } else {
-                let mode: KeyboardComposition.Mode = layout.english ? .english : (layout.nine ? .nine : .pinyin)
+                let mode: KeyboardComposition.Mode = layout.english ? .english : layout.chinese.mode
                 guard composition.append(value, as: mode) else { notice("请先选词或点「原样」"); return }
                 updateCandidates()
             }
@@ -546,11 +680,8 @@ final class KeyboardViewController: UIInputViewController {
         case .space: delimit(" ")
         case .language:
             guard composition.raw.isEmpty else { notice("请先选词，或点 × 取消拼写"); return }
-            discardComposition()
             layout.english.toggle()
-            layout.shift = .lower
-            layout.page = .letters
-            notice(layout.english ? (directEnglish ? "英文直输" : "英文补全 · 点左上角「补全」切换直输") : "中文拼音")
+            changedMode()
         case .page(let page):
             if composition.raw.isEmpty { discardComposition() }
             layout.page = page
@@ -560,8 +691,9 @@ final class KeyboardViewController: UIInputViewController {
             lastShift = now
         case .backspace:
             let epoch = inputEpoch
+            let gesture = composition.mode.requiresTap
             eraseOne()
-            if epoch == inputEpoch && manual { beginDeletion() }
+            if !gesture && epoch == inputEpoch && manual { beginDeletion() }
         }
         refreshKeyboard()
     }
@@ -603,7 +735,7 @@ final class KeyboardViewController: UIInputViewController {
     @objc private func toggle() {
         guard sameField, !secure, !layout.numeric else { return }
         guard composition.raw.isEmpty else {
-            notice("请先选词、点「原样」或取消拼写，再开始听写")
+            notice("请先选词或取消输入，再开始听写")
             return
         }
         guard eligible, let status = bridge?.readStatus(), status.menu.remaining() > 0 else {
@@ -623,8 +755,8 @@ final class KeyboardViewController: UIInputViewController {
                 notice("主 App 仍在处理，请稍后再试")
                 return
             }
-            board.cancelTouches()
             board.cancelScrubbing()
+            preferences.unload()
             discardComposition()
             hint.isHidden = true
             job = Job(document: textDocumentProxy.documentIdentifier, ticket: status.ticket, preset: preset)
@@ -692,10 +824,11 @@ final class KeyboardViewController: UIInputViewController {
         guard timer != nil else { return }
         bindIfChanged()
         if composition.active && ProcessInfo.processInfo.systemUptime >= deadline {
-            if !composition.raw.isEmpty { notice("拼写已超时，本次未插入") }
+            let pending = !composition.raw.isEmpty
             discardComposition()
+            if pending { notice("输入已超时，本次未插入") }
         }
-        if !hint.isHidden && Date() >= messageUntil { hint.isHidden = true; hint.text = nil }
+        if !hint.isHidden && !board.tracing && Date() >= messageUntil { hint.isHidden = true; hint.text = nil }
         let status = eligible ? bridge?.readStatus().flatMap { $0.menu.remaining() > 0 ? $0 : nil } : nil
         guard let active = job else { render(status); return }
         if !compare.isHidden && (status?.responseSeconds() ?? 0) == 0 {

@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <instrumentation android:name=".KeyboardCheck" android:targetPackage="org.localscribe.fixture"/>
     <application android:label="LocalScribe Fixture" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
-        <activity android:name=".Fixture" android:exported="true"/>
+        <activity android:name=".Fixture" android:exported="true"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize"/>
     </application>
 </manifest>

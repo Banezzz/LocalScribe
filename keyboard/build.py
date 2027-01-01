@@ -27,7 +27,7 @@ def inputs(cache, fetch):
             if not fetch:
                 raise ValueError(f"{name} missing. Use --fetch to download the public inputs.")
             with urllib.request.urlopen(url, timeout=100) as response:
-                data = response.read(12 << 20)
+                data = response.read(32 << 20)
         else:
             data = dest.read_bytes()
         if hashlib.sha256(data).hexdigest() != entry["sha256"]:
@@ -159,7 +159,7 @@ def main():
             import pack
             with tempfile.NamedTemporaryFile(dir=args.output.parent, delete=False) as target:
                 try:
-                    print(pack.pack(source, target))
+                    print(pack.pack(source, target, args.cache))
                     target.close()
                     os.replace(target.name, args.output)
                     args.output.chmod(0o644)

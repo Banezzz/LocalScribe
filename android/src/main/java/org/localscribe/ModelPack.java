@@ -12,11 +12,12 @@ import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
 import org.json.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** Fixed catalog only. Sources can be SAF streams or the connected build's public downloader. */
+/** Fixed catalog only. Sources are SAF streams or immutable APK assets. */
 final class ModelPack {
     interface Source { InputStream open(String url) throws IOException; }
     interface Progress { void update(int percent) throws IOException; }
 
+    static final String STARTER = "x-asr-160.lsasr";
     final String id, name;
     final long bytes;
     final int tag;
@@ -25,11 +26,21 @@ final class ModelPack {
     private final Part[] sources;
     private final String[] members;
     private final boolean archived;
+    private final byte[] starterDigest;
+
+    private static byte[] sha256(JSONObject item) throws IOException, JSONException {
+        String hex = item.getString("sha256");
+        if (!hex.matches("[0-9a-f]{64}")) throw new IOException("模型校验值无效");
+        byte[] digest = new byte[32];
+        for (int i = 0; i < digest.length; i++)
+            digest[i] = (byte)Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+        return digest;
+    }
 
     private static final class Part {
         final String url, filename;
         final long size;
-        final byte[] digest = new byte[32];
+        final byte[] digest;
 
         Part(JSONObject item, boolean archive) throws IOException, JSONException {
             url = item.getString("url");
@@ -44,12 +55,10 @@ final class ModelPack {
                 throw new IOException("模型来源无效");
             filename = url.substring(url.lastIndexOf('/') + 1);
             size = item.has("size") ? item.getLong("size") : item.getLong("bytes");
-            String hex = item.getString("sha256");
-            if (size <= 0 || size > 3 * 1024 * MIB || !hex.matches("[0-9a-f]{64}")
+            if (size <= 0 || size > 3 * 1024 * MIB
                     || !filename.matches("[a-zA-Z0-9._-]+") || (archive && !filename.endsWith(".tar.bz2")))
                 throw new IOException("模型来源无效");
-            for (int i = 0; i < digest.length; i++)
-                digest[i] = (byte)Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+            digest = sha256(item);
         }
     }
 
@@ -89,6 +98,8 @@ final class ModelPack {
                 || !item.getString("filename").equals(id + ".lsasr")
                 || bytes < 13 || bytes > 3 * 1024 * MIB || archived == item.has("parts"))
             throw new IOException("模型清单无效");
+        starterDigest = archived && tag == 3 && STARTER.equals(item.getString("filename"))
+                ? sha256(item) : null;
 
         JSONArray files = tag <= 2 ? null : item.getJSONArray("files");
         members = new String[files == null ? 2 : files.length()];
@@ -152,7 +163,7 @@ final class ModelPack {
     private static final class Transfer {
         private final byte[] buffer = new byte[256 * 1024];
         private final Progress progress;
-        private final long total;
+        private long total;
         private long done, reported, lastReport;
 
         Transfer(Progress progress, long total) {
@@ -172,10 +183,8 @@ final class ModelPack {
                 int count = input.read(buffer, 0, (int)Math.min(buffer.length, remaining));
                 if (count <= 0) throw new EOFException("模型文件不完整");
                 if (hash != null) hash.update(buffer, 0, count);
-                if (out != null) {
-                    out.write(buffer, 0, count);
-                    done += count;
-                }
+                if (out != null) out.write(buffer, 0, count);
+                if (out != null) done += count;
                 remaining -= count;
                 long now = System.nanoTime();
                 if (remaining == 0 || done - reported >= MIB || now - lastReport >= 150_000_000L) {
@@ -217,10 +226,35 @@ final class ModelPack {
         }
     }
 
-    void build(File out, Source source, Progress progress) throws IOException {
+    boolean isStarter() { return starterDigest != null; }
+
+    long starterSpace() { return bytes + 16 * MIB; }
+
+    private static File prepare(File out, long required) throws IOException {
         File root = out.getAbsoluteFile().getParentFile();
         if (root == null || !root.isDirectory() || out.exists()) throw new IOException("输出位置不可用");
-        if (root.getUsableSpace() < requiredSpace()) throw new IOException("本机可用空间不足");
+        if (root.getUsableSpace() < required) throw new ModelCopy.Problem("本机可用空间不足，请清理存储后重试");
+        return root;
+    }
+
+    // AssetManager inflates the assembled model once. Publish only the verified file.
+    void copyStarter(File out, Source asset, Progress progress) throws IOException {
+        if (!isStarter()) throw new IOException("内置模型无效");
+        try (Staging stage = new Staging(prepare(out, starterSpace()))) {
+            progress.update(0);
+            File result = stage.create();
+            try (InputStream input = asset.open(STARTER);
+                 OutputStream payload = new FileOutputStream(result)) {
+                if (input == null) throw new IOException("无法打开内置模型");
+                new Transfer(progress, bytes).copy(input, payload, bytes, starterDigest);
+            }
+            progress.update(100);
+            Files.move(result.toPath(), out.toPath());
+        }
+    }
+
+    void build(File out, Source source, Progress progress) throws IOException {
+        File root = prepare(out, requiredSpace());
         progress.update(0);
         Transfer transfer = new Transfer(progress, archived ? 2 * bytes + sources[0].size : bytes);
         try (Staging stage = new Staging(root)) {
@@ -233,7 +267,7 @@ final class ModelPack {
                     try (OutputStream compressed = new BufferedOutputStream(new FileOutputStream(archive))) {
                         transfer.fetch(source, sources[0], compressed);
                     }
-                    File[] files = extract(archive, transfer, stage);
+                    File[] files = extract(new FileInputStream(archive), transfer, stage, payload);
                     Files.delete(archive.toPath());
                     for (File file : files) {
                         littleEndian(payload, file.length(), 8);
@@ -256,15 +290,17 @@ final class ModelPack {
         }
     }
 
-    private File[] extract(File archive, Transfer transfer, Staging stage) throws IOException {
+    private File[] extract(InputStream raw, Transfer transfer, Staging stage, OutputStream payload)
+            throws IOException {
         String filename = sources[0].filename;
         String base = filename.substring(0, filename.length() - ".tar.bz2".length());
-        File[] output = new File[members.length];
+        File[] output = new File[members.length - 1];
+        boolean first = false;
         long pending = bytes - 5 - 8L * members.length;
         long extras = 256 * MIB;
         int count = 0;
         // Never start the archive parser until the compressed data is verified.
-        try (InputStream input = new BufferedInputStream(new FileInputStream(archive), 256 * 1024);
+        try (InputStream input = new BufferedInputStream(raw, 256 * 1024);
              BZip2CompressorInputStream bz = new BZip2CompressorInputStream(input);
              TarArchiveInputStream tar = new TarArchiveInputStream(bz)) {
             TarArchiveEntry entry;
@@ -291,16 +327,25 @@ final class ModelPack {
                     transfer.copy(tar, null, size, null);
                     continue;
                 }
-                if (output[index] != null || size == 0 || size > pending)
+                if ((index == 0 ? first : output[index - 1] != null) || size == 0 || size > pending)
                     throw new IOException("重复或超长的模型组件");
                 pending -= size;
-                output[index] = stage.create();
-                try (OutputStream part = new BufferedOutputStream(new FileOutputStream(output[index]))) {
+                // The first component can go straight into the ordered package,
+                // even if later components appeared earlier in the tar stream.
+                if (index == 0) {
+                    first = true;
+                    transfer.total -= size;
+                    littleEndian(payload, size, 8);
+                    transfer.copy(tar, payload, size, null);
+                    continue;
+                }
+                output[index - 1] = stage.create();
+                try (OutputStream part = new BufferedOutputStream(new FileOutputStream(output[index - 1]))) {
                     transfer.copy(tar, part, size, null);
                 }
             }
         }
-        if (pending != 0 || Arrays.asList(output).contains(null))
+        if (!first || pending != 0 || Arrays.asList(output).contains(null))
             throw new IOException("缺少模型组件或尺寸不匹配");
         return output;
     }

@@ -2,6 +2,9 @@ package org.localscribe;
 
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.net.Uri;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.view.Gravity;
@@ -25,7 +28,8 @@ final class VoicePanel {
     private final Button entry, configure, toggle, erase;
     private final LinearLayout manage;
     private final CheckBox separation;
-    private final TextView subtitle;
+    private final TextView subtitle, modelState;
+    private final Button download, choose;
     private AlertDialog confirmation;
     private Wizard wizard;
 
@@ -43,14 +47,19 @@ final class VoicePanel {
         subtitle = card.title("", 15);
         subtitle.setTextColor(tone(studio, JADE));
         card.title("主应用和键盘共用。先核对声纹，再转录，首段预览可能要等约 3 秒。请说完整短句。噪声和重叠讲话仍可能导致漏听或误收。", 14);
-        card.title("声纹不参与同步，不可用于身份验证。暂停后保留模板，听写不再筛选说话人。", 13);
+        card.title("声纹仅保存在本机，不可用于身份验证。暂停后保留模板，听写不再筛选说话人。", 13);
         separation = card.add(new CheckBox(studio), 6);
         separation.setText("双人分离 · 两人同时说话时使用");
-        separation.setChecked(session.prefs.getBoolean(VoiceEngine.SEPARATION, true));
         separation.setOnClickListener(v -> {
             if (available()) session.prefs.edit().putBoolean(VoiceEngine.SEPARATION, separation.isChecked()).apply();
+            refreshModel(false);
         });
-        card.title("检测到多人时才分离，可能多等十几秒，需要人工核对。关闭分离后跳过检测到的混音。开启「只听我」时暂停自托管改写。", 13);
+        card.title("未开启分离时会跳过检测到的混音。开启后仅在多人同时说话时分离，可能多等十几秒，请核对结果。", 13);
+        modelState = card.title("", 14);
+        card.title("可选。浏览器将访问 Hugging Face。下载 model.int8.onnx 后返回，选择本机文件校验导入，即可勾选分离。", 13);
+        LinearLayout model = card.row();
+        download = card.button(model, "浏览器下载", false, this::download);
+        choose = card.button(model, "校验导入", false, studio::chooseSeparator);
         LinearLayout row = card.row();
         toggle = card.button(row, "", true, () -> {
             if (available() && session.voiceBound()) session.changeVoice(!session.voiceEnabled());
@@ -60,6 +69,31 @@ final class VoicePanel {
         erase = card.button(manage, "删除本机声纹", false, this::confirmErase);
         erase.setTextColor(tone(studio, RED));
         erase.setBackground(card.shape(tone(studio, WARNING), 14));
+    }
+
+    private void download() {
+        if (!available() || session.separator == null) return;
+        try {
+            studio.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(session.separator.url))
+                    .addCategory(Intent.CATEGORY_BROWSABLE));
+        } catch (ActivityNotFoundException | SecurityException ex) {
+            Toast.makeText(studio, "无法打开浏览器，可直接导入本机文件", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void refreshModel(boolean locked) {
+        VoiceWeight weight = session.separator;
+        boolean enabled = session.separationEnabled();
+        boolean installed = weight != null && weight.present();
+        String status = weight == null ? "清单不可用" : String.format(Locale.ROOT, "%.1f MB · %s",
+                weight.bytes / 1e6, installed ? "已安装，使用前校验" : "待导入");
+        if (enabled && !installed) status += " · 已开启分离，使用「只听我」前请重新导入或手动关闭分离";
+        modelState.setText("双人分离模型 · " + status);
+        download.setEnabled(!locked && weight != null);
+        choose.setEnabled(!locked && weight != null);
+        separation.setVisibility(enabled || installed ? View.VISIBLE : View.GONE);
+        separation.setEnabled(!locked);
+        separation.setChecked(enabled);
     }
 
     private boolean available() {
@@ -95,8 +129,7 @@ final class VoicePanel {
         toggle.setVisibility(bound ? View.VISIBLE : View.GONE);
         toggle.setText(enabled ? "暂停筛选" : "开启筛选");
         toggle.setEnabled(!locked);
-        separation.setEnabled(!locked);
-        separation.setChecked(session.prefs.getBoolean(VoiceEngine.SEPARATION, true));
+        refreshModel(locked);
         manage.setVisibility(bound ? View.VISIBLE : View.GONE);
         erase.setEnabled(!locked);
         if (!session.enrolling()) {

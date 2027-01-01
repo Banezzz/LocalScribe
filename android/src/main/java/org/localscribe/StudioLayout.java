@@ -35,7 +35,7 @@ final class StudioLayout {
         brand.setCompoundDrawablePadding(window.px(8));
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
         TextView edition = new TextView(studio);
-        edition.setText(Transport.AVAILABLE ? "Connect" : "离线版");
+        edition.setText("完全离线");
         edition.setTextSize(13);
         edition.setTextColor(tone(studio, JADE));
         edition.setBackground(window.shape(tone(studio, FOAM), 14));

@@ -2,6 +2,34 @@ import UIKit
 
 @MainActor
 private final class LetterKey: UIButton {
+    // Keep the original touch even as it leaves this key. A glide never also
+    // fires UIButton's tap action. VoiceOver still activates ordinary keys.
+    var trace: ((UITouch, UIEvent?) -> Void)?
+    private var tracing = false
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let trace, let touch = touches.first else { super.touchesBegan(touches, with: event); return }
+        tracing = true
+        trace(touch, event)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard tracing else { super.touchesMoved(touches, with: event); return }
+        if let touch = touches.first { trace?(touch, event) }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard tracing else { super.touchesEnded(touches, with: event); return }
+        tracing = false
+        if let touch = touches.first { trace?(touch, event) }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard tracing else { super.touchesCancelled(touches, with: event); return }
+        tracing = false
+        if let touch = touches.first { trace?(touch, event) }
+    }
+
     var accessiblePress: (() -> Void)?
     override func accessibilityActivate() -> Bool {
         guard isEnabled, let accessiblePress else { return false }
@@ -14,7 +42,20 @@ private final class LetterKey: UIButton {
 final class TypingBoard: UIView {
     typealias Action = TypingLayout.Action
     private var grid: [[TypingLayout.Key]] = []
-    private var buttons: [[UIButton]] = []
+    private var buttons: [[LetterKey]] = []
+    private var traces: [ObjectIdentifier: GlideTrace] = [:]
+    private let trail = CAShapeLayer()
+    private var trailPoints: [CGPoint] = []
+    private lazy var pad: WritingPad = {
+        let pad = WritingPad(frame: .zero)
+        pad.isExclusiveTouch = true
+        pad.backgroundColor = .secondarySystemGroupedBackground
+        pad.layer.cornerRadius = 8
+        pad.clipsToBounds = true
+        pad.onAction = { [weak self] in self?.onAction?($0) }
+        addSubview(pad)
+        return pad
+    }()
     private var held: [ObjectIdentifier: (Action, String)] = [:]
     private var layout: TypingLayout?
     var onAction: ((Action) -> Void)?
@@ -37,12 +78,18 @@ final class TypingBoard: UIView {
         scrub.isEnabled = layout?.composing == false
     }
 
+    var tracing: Bool { !traces.isEmpty || pad.tracing }
+
     func cancelTouches() {
         held.removeAll()
+        traces.removeAll()
+        clearTrail()
+        pad.cancel()
+        buttons.joined().forEach { $0.alpha = 1 }
         stopDeleting?()
     }
 
-    private func makeKey() -> UIButton {
+    private func makeKey() -> LetterKey {
         let button = LetterKey(frame: .zero)
         button.layer.cornerRadius = 6
         button.layer.cornerCurve = .continuous
@@ -64,7 +111,9 @@ final class TypingBoard: UIView {
         return button
     }
 
-    func display(_ state: TypingLayout) {
+    func display(_ state: TypingLayout, ink: Handwriting) {
+        pad.isHidden = !state.handwriting
+        pad.display(ink.strokes)
         guard layout != state else { return }
         layout = state
         grid = state.rows()
@@ -81,6 +130,14 @@ final class TypingBoard: UIView {
                 button.tag = r * 100 + c
                 button.accessibilityLabel = key.label
                 button.accessibilityHint = nil
+                button.trace = nil
+                if state.gliding, case .letter = key.action {
+                    button.accessibilityHint = "轻点输入字母，连续滑动拼词"
+                    button.trace = { [weak self, weak button] touch, event in
+                        guard let self, let button else { return }
+                        self.track(touch, event: event, from: button)
+                    }
+                }
                 if key.action == .space {
                     if scrub.view !== button { button.addGestureRecognizer(scrub) }
                     if !state.composing { button.accessibilityHint = "左右滑动移动光标" }
@@ -108,11 +165,16 @@ final class TypingBoard: UIView {
         super.layoutSubviews()
         guard !grid.isEmpty else { return }
         let h = bounds.height / CGFloat(grid.count)
+        let side = min(78, max(48, bounds.width * 0.18))
+        if !pad.isHidden {
+            pad.frame = CGRect(x: 2, y: 2, width: max(0, bounds.width - side - 4), height: max(0, h * 3 - 4))
+        }
         for r in grid.indices {
             let row = grid[r]
             let inset: CGFloat = r == 1 && row.count == 9 ? bounds.width * 0.05 : 0
-            let unit = (bounds.width - 2 * inset) / CGFloat(row.reduce(0.0) { $0 + $1.weight })
-            var x = inset
+            let penTool = !pad.isHidden && r < 3
+            let unit = (penTool ? side : bounds.width - 2 * inset) / CGFloat(row.reduce(0.0) { $0 + $1.weight })
+            var x = penTool ? bounds.width - side : inset
             for c in row.indices {
                 let width = CGFloat(row[c].weight) * unit
                 let button = buttons[r][c]
@@ -128,6 +190,67 @@ final class TypingBoard: UIView {
         let r = button.tag / 100, c = button.tag % 100
         guard buttons.indices.contains(r), buttons[r].indices.contains(c), buttons[r][c] === button else { return nil }
         return grid[r][c].action
+    }
+
+    private func letter(at point: CGPoint) -> String? {
+        for row in buttons.prefix(3) {
+            for key in row where key.frame.insetBy(dx: -3, dy: -3).contains(point) {
+                if case .letter(let value) = action(key) { return value }
+            }
+        }
+        return nil
+    }
+
+    private func clearTrail() {
+        trail.removeFromSuperlayer()
+        trail.path = nil
+        trailPoints.removeAll()
+    }
+
+    private func track(_ touch: UITouch, event: UIEvent?, from button: UIButton) {
+        let id = ObjectIdentifier(touch)
+        let point = touch.location(in: self)
+        if touch.phase == .began {
+            guard case .letter(let key) = action(button) else { return }
+            traces[id] = GlideTrace(key: key, at: point, pitch: bounds.width / 10)
+            button.alpha = 0.56
+            clearTrail()
+            trailPoints.append(point)
+            return
+        }
+        guard var trace = traces[id] else { return }
+        if touch.phase == .cancelled {
+            cancelTouches()
+            onAction?(.discard)
+            return
+        }
+        for sample in event?.coalescedTouches(for: touch) ?? [touch] {
+            let location = sample.location(in: self)
+            trace.move(to: location, keyAt: letter(at:))
+            trailPoints.append(location)
+        }
+        trace.move(to: point, keyAt: letter(at:))
+        if touch.phase == .ended {
+            button.alpha = 1
+            traces.removeValue(forKey: id)
+            clearTrail()
+            guard bounds.contains(point), let result = trace.result else { return }
+            if case .glide = result, letter(at: point) == nil { return }
+            onAction?(result)
+        } else {
+            traces[id] = trace
+            if trailPoints.count > 96 { trailPoints.removeFirst(trailPoints.count - 96) }
+            let path = UIBezierPath()
+            if let first = trailPoints.first { path.move(to: first) }
+            for point in trailPoints.dropFirst() { path.addLine(to: point) }
+            trail.fillColor = nil
+            trail.strokeColor = UIColor.systemTeal.withAlphaComponent(0.65).cgColor
+            trail.lineWidth = 5
+            trail.lineCap = .round
+            trail.lineJoin = .round
+            trail.path = path.cgPath
+            if trail.superlayer == nil { layer.addSublayer(trail) }
+        }
     }
 
     @objc private func start(_ button: UIButton) {
@@ -217,5 +340,96 @@ final class CandidateFlow: UIScrollView {
         }
         let size = CGSize(width: wrap ? bounds.width : x, height: wrap ? y + line : bounds.height)
         if contentSize != size { contentSize = size }
+    }
+}
+
+@MainActor
+private final class WritingPad: UIView {
+    var onAction: ((TypingLayout.Action) -> Void)?
+    private var strokes: [[CGPoint]] = []
+    private var pending: [CGPoint] = []
+    private var active: UITouch?
+    var tracing: Bool { active != nil }
+
+    func display(_ value: [[CGPoint]]) {
+        guard strokes != value else { return }
+        strokes = value
+        setNeedsDisplay()
+    }
+
+    func cancel() {
+        active = nil
+        pending.removeAll()
+        setNeedsDisplay()
+    }
+
+    private func add(_ touch: UITouch) {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let p = touch.location(in: self)
+        let point = CGPoint(x: min(1, max(0, p.x / bounds.width)), y: min(1, max(0, p.y / bounds.height)))
+        guard pending.last != point else { return }
+        if pending.count == 512 { pending = Handwriting.sample(pending, limit: 256) }
+        pending.append(point)
+        setNeedsDisplay()
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard active == nil, let touch = touches.first else { return }
+        active = touch
+        add(touch)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let active, touches.contains(active) else { return }
+        for touch in event?.coalescedTouches(for: active) ?? [active] { add(touch) }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let active, touches.contains(active) else { return }
+        touchesMoved(touches, with: event)
+        add(active)
+        let stroke = pending
+        cancel()
+        onAction?(.pen(stroke))
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard active != nil else { return }
+        cancel()
+        onAction?(.discard)
+    }
+
+    override func draw(_ rect: CGRect) {
+        let grid = UIBezierPath()
+        grid.move(to: CGPoint(x: bounds.midX, y: 0))
+        grid.addLine(to: CGPoint(x: bounds.midX, y: bounds.height))
+        grid.move(to: CGPoint(x: 0, y: bounds.midY))
+        grid.addLine(to: CGPoint(x: bounds.width, y: bounds.midY))
+        grid.setLineDash([4, 4], count: 2, phase: 0)
+        UIColor.separator.setStroke()
+        grid.stroke()
+        if strokes.isEmpty && pending.isEmpty {
+            let label = NSAttributedString(string: "按笔顺写一个字", attributes: [
+                .font: UIFont.systemFont(ofSize: 17), .foregroundColor: UIColor.secondaryLabel
+            ])
+            let size = label.size()
+            label.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
+        }
+        UIColor.label.setStroke()
+        UIColor.label.setFill()
+        for stroke in strokes + [pending] where !stroke.isEmpty {
+            let path = UIBezierPath()
+            path.lineWidth = 3.5
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            for (index, point) in stroke.enumerated() {
+                let p = CGPoint(x: point.x * bounds.width, y: point.y * bounds.height)
+                if stroke.count == 1 {
+                    UIBezierPath(ovalIn: CGRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4)).fill()
+                } else if index == 0 { path.move(to: p) }
+                else { path.addLine(to: p) }
+            }
+            path.stroke()
+        }
     }
 }
