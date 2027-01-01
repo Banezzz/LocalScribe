@@ -113,6 +113,80 @@ void offer(Paths& paths, const Path& prior, Word next, double score, int consume
     if (paths.size() > beam) paths.pop_back();
 }
 
+// Match a word to ordered visits. Crossing a row of intermediate keys on a
+// straight segment is cheap. Skipping a turn or doubling back is expensive.
+struct Glide {
+    std::string visits;
+    float skip[64][64];
+
+    struct Point { float x, y; };
+    static Point center(char letter) {
+        constexpr Str keys = "qwertyuiopasdfghjklzxcvbnm";
+        size_t i = keys.find(letter);
+        if (i < 10) return {float(i), 0};
+        if (i < 19) return {float(i - 10) + .5f, 1};
+        return {float(i - 19) + 1.5f, 2};
+    }
+
+    bool parse(Str raw) {
+        for (char c : raw) {
+            if (c < 'a' || c > 'z') return false;
+            if (visits.empty() || c != visits.back()) visits += c;
+        }
+        if (visits.size() < 3) return false;
+        std::array<Point, 64> points;
+        std::transform(visits.begin(), visits.end(), points.begin(), center);
+        for (size_t i = 0; i + 1 < visits.size(); ++i) {
+            skip[i][i + 1] = 0;
+            for (size_t j = i + 2; j < visits.size(); ++j) {
+                float dx = points[j].x - points[i].x, dy = points[j].y - points[i].y;
+                float norm = std::max(.01f, dx * dx + dy * dy);
+                float error = 0, progress = 0;
+                for (size_t k = i + 1; k < j; ++k) {
+                    float x = points[k].x - points[i].x, y = points[k].y - points[i].y;
+                    float t = std::clamp((x * dx + y * dy) / norm, progress, 1.f);
+                    progress = t;
+                    x -= t * dx;
+                    y -= t * dy;
+                    error += x * x + y * y;
+                }
+                skip[i][j] = .32f * (j - i - 1) + 1.5f * error;
+            }
+        }
+        return true;
+    }
+
+    float cost(Str spelling) const {
+        constexpr float miss = 1e6f;
+        const size_t n = visits.size();
+        if (spelling.empty() || spelling.front() != visits.front() ||
+            spelling.back() != visits.back()) return miss;
+        // Descending positions keep each visit available to only one letter.
+        std::array<float, 64> costs;
+        costs.fill(miss);
+        costs[0] = 0;
+        size_t matched = 1;
+        char previous = spelling.front();
+        for (char c : spelling.substr(1)) {
+            if (c == '\'' || c == previous) continue;
+            previous = c;
+            bool found = false;
+            for (size_t j = n - 1; j >= matched; --j) {
+                float best = miss;
+                if (visits[j] == c) {
+                    for (size_t i = matched - 1; i < j; ++i)
+                        if (costs[i] < miss) best = std::min(best, costs[i] + skip[i][j]);
+                }
+                costs[j] = best;
+                found |= best < miss;
+            }
+            if (!found) return miss;
+            ++matched;
+        }
+        return matched >= 3 ? costs[n - 1] : miss;
+    }
+};
+
 struct Invalid {};
 
 class Lexicon {
@@ -355,6 +429,30 @@ class Lexicon {
         for (Id id : candidates) emit(id);
     }
 
+    void glide(Output& out, Str raw) const {
+        Glide trace;
+        if (!trace.parse(raw)) return;
+        const Index ix = index[2];
+        Str initial = raw.substr(0, 1);
+        size_t start = lower(ix, initial);
+        size_t end = lower(ix, std::string(initial) + '\xff');
+        if (end - start > 16384) throw Invalid{};
+        std::vector<std::pair<float, Id>> matches;
+        for (size_t i = start; i < end; ++i) {
+            float cost = trace.cost(key(ix, i));
+            if (cost > 1.f + .85f * trace.visits.size()) continue;
+            Id id = entry(ix, i);
+            float score = .45f * std::log1p(float(word(id).frequency)) - cost;
+            matches.emplace_back(-score, id);
+        }
+        std::sort(matches.begin(), matches.end());
+        for (auto match : matches) {
+            Str text = word(match.second).text;
+            out.add(static_cast<int>(raw.size()), text, text);
+            if (out.full()) break;
+        }
+    }
+
     bool map(int fd, long long start, long long length, const struct stat& st) {
         if (!S_ISREG(st.st_mode) || start < 0 || length < static_cast<long long>(header) ||
             length > UINT32_MAX || start > st.st_size || length > st.st_size - start) return false;
@@ -405,13 +503,14 @@ public:
 
     void lookup(const char* input, int mode, int limit) {
         result.clear();
-        if (!input || !*input || mode < 0 || mode > 3 || limit < 1 || limit > 96) return;
+        if (!input || !*input || mode < 0 || mode > 5 || mode == 4 || limit < 1 || limit > 96) return;
         size_t maxBytes = mode == 3 ? 256 : 64;
         size_t n = strnlen(input, maxBytes + 1);
         if (n > maxBytes) return;
         Output out{limit, result, {}};
         Str raw(input, n);
-        if (mode == 3) continuation(out, raw);
+        if (mode == 5) glide(out, raw);
+        else if (mode == 3) continuation(out, raw);
         else if (mode == 2) english(out, raw);
         else chinese(out, raw, mode == 1);
     }

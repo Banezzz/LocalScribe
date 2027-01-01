@@ -30,7 +30,7 @@ std::vector<Choice> query(void* db, std::string raw, int mode, int limit = 96) {
         require(!c.reading.empty() && !c.word.empty() && seen.insert(c.word).second, "duplicate or empty candidate");
         require(mode == 3 ? c.consumed == 0 : (c.consumed > 0 && static_cast<size_t>(c.consumed) <= raw.size()),
                 "incorrect consumption");
-        if (mode == 2) require(c.reading == c.word && c.consumed == static_cast<int>(raw.size()), "English contract");
+        if (mode == 2 || mode == 5) require(c.reading == c.word && c.consumed == static_cast<int>(raw.size()), "English contract");
         choices.push_back(std::move(c));
     }
     require(static_cast<int>(choices.size()) <= limit, "limit exceeded");
@@ -63,7 +63,10 @@ void fixture() {
 void region(const char* path) {
     std::ifstream in(path, std::ios::binary);
     const std::string data{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    FILE* container = std::tmpfile();
+    std::string name = std::string(path) + ".asset.XXXXXX";
+    int asset = mkstemp(name.data());
+    require(asset >= 0 && !unlink(name.c_str()), "temporary asset");
+    FILE* container = fdopen(asset, "wb+");
     require(container && !data.empty(), "create asset fixture");
     const long long offset = sysconf(_SC_PAGESIZE) + 37;
     const auto length = static_cast<long long>(data.size());
@@ -79,6 +82,7 @@ void region(const char* path) {
     auto* mapped = ls_keys_open_region(fd, offset, length);
     require(mapped && !std::fclose(container), "caller retains file descriptor");
     first(mapped, "nihao", 0, "你好");
+    first(mapped, "hgfedfgjklo", 5, "hello");
     ls_keys_close(mapped);
 }
 
@@ -93,6 +97,19 @@ void production(void* db) {
     first(db, "64426", 1, "你好");
     first(db, "962464", 1, "我爱你");
     first(db, "helo", 2, "hello");
+    for (auto q : {"helo", "heeelllo", "hgtfrertyhjklo", "hgfedfgjklo"})
+        first(db, q, 5, "hello");
+    first(db, "wertyuioiuytrtyhujklkjhgfd", 5, "world");
+    first(db, "swertyuiopoiuytre", 5, "swipe");
+    first(db, "tyuiopoijnbhg", 5, "typing");
+    first(db, "asdfgyuioplkjhytre", 5, "apple");
+    first(db, "cxsasdfcvbnbhgt", 5, "can't");
+    first(db, "github", 5, "GitHub");
+    first(db, "keyboard", 5, "keyboard");
+    for (auto q : {"", "he", "hhee", "Hello", "h e", "he/o", "h'l", "qzq"})
+        require(query(db, q, 5).empty(), "invalid or unrelated glide");
+    require(query(db, std::string(61, 'h') + "elo", 5, 1).size() == 1 &&
+            query(db, std::string(62, 'h') + "elo", 5).empty(), "glide bounds");
     first(db, "teh", 2, "the");
     first(db, "你", 3, "好");
 }
