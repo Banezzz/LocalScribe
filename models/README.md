@@ -39,7 +39,7 @@ Android 0.6 预览 APK 另含[三款声纹相关权重](voice.json)。见[本机
 
 ## 下载与自带模型
 
-在 macOS、iOS 和 Windows 的模型目录中选择下载。Android Connected 版可直接下载并校验，离线版使用系统浏览器或本地文件。试用版首次启动已包含两款语音模型，详见[手机上手指南](../docs/android.md)。目录安装会校验文件大小和 SHA-256。也可在其他电脑下载后复制给离线设备，使用「导入」选择自己的权重。自行导入时请先核对来源，尤其是目录外的文件。
+在 macOS、iOS 和 Windows 的模型目录中选择下载。Android 内置 X-ASR 160 ms。其他模型可在系统浏览器中下载，再从本地文件导入，详见[手机上手指南](../docs/android.md)。目录安装会校验文件大小和 SHA-256。也可在其他电脑下载后复制给离线设备，使用「导入」选择自己的权重。自行导入时请先核对来源，尤其是目录外的文件。
 
 在项目根目录执行以下命令可以列出所有选项，下载手机用的语音模型和一个指令模型，再离线复核。默认目录是 `server/models`。
 
@@ -65,7 +65,7 @@ python3 models/download.py --check sensevoice-int8 paraformer-int8
 | [sensevoice-int8.lsasr](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17) | 约 240 MB | 中文、英语、粤语、日语、韩语 |
 | [paraformer-int8.lsasr](https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-small-2024-03-09) | 约 82 MB | 普通话轻量听写 |
 
-在主应用选择「导入语音模型」，选择生成好的文件。手机可经本地文件传输导入，Android 离线版无需联网。当前只支持上述包，不能把任意 ONNX 文件改后缀使用。首次加载会在私有临时目录暂存公开模型和词表，校验后交给引擎，加载完成清理临时文件，需留出额外空间。两款模型不支持 Whisper 直接译英，请先转录再选 LLM 译英。
+在主应用选择「导入语音模型」，选择生成好的文件。手机可经本地文件传输导入，Android 应用无需联网。当前只支持上述包，不能把任意 ONNX 文件改后缀使用。首次加载会在私有临时目录暂存公开模型和词表，校验后交给引擎，加载完成清理临时文件，需留出额外空间。两款模型不支持 Whisper 直接译英，请先转录再选 LLM 译英。
 
 ## X-ASR 和 Qwen3-ASR
 

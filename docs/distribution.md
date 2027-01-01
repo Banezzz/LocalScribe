@@ -1,6 +1,6 @@
 # 更新与发行
 
-应用内版本检查默认关闭。开启后，Mac、Windows、iOS 和 Android Connect 查询此公开仓库的 GitHub Releases，按数字比较版本及预览序号，提供手动下载入口。此请求不带语音、草稿、词典和自托管凭据。Android Offline 仍然没有联网权限。
+应用内版本检查默认关闭。开启后，Mac、Windows 和 iOS 查询此公开仓库的 GitHub Releases，按数字比较版本及预览序号，提供手动下载入口。此请求不带语音、草稿、词典和自托管凭据。Android 0.8 只提供一个无联网权限的 APK，请在浏览器中查看[发布页](https://github.com/Banezzz/LocalScribe/releases)。
 
 ## 桌面正式版的受管更新
 

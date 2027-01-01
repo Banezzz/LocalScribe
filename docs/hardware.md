@@ -1,13 +1,13 @@
 # 各 ASR 模型最低配置与选型
 
-适用桌面 0.4 和移动端 0.7 预览版。覆盖 [12 个 Whisper 权重](../models/catalog.json)、[2 个经典 ONNX 包](../models/onnx.json) 和 [4 个流式与校对包](../models/dual.json)。[Android 试用包](android.md)已内置 X-ASR 160 ms 和 Whisper Base Q5。其他包不含 ASR 权重，[下载和离线导入](../models/README.md)只需选一套。
+适用桌面 0.4 和移动端 0.8 预览版。覆盖 [12 个 Whisper 权重](../models/catalog.json)、[2 个经典 ONNX 包](../models/onnx.json) 和 [4 个流式与校对包](../models/dual.json)。[Android APK](android.md) 内置 X-ASR 160 ms，其他语音模型可按需[下载和离线导入](../models/README.md)。
 
-- **第一次用**，手机从 Whisper Base Q5 开始。只说普通话也可试 Paraformer Small。若不需要语音之外的润色，选择「仅转录」。
-- **只打字**，手机键盘包含 35,178,780 字节的[只读词库](typing.md)，按需映射。此数字是文件大小，运行峰值未实测。打字无需 ASR 或 LLM。
-- **想边说边看中英文字**，选极速，先下 X-ASR 160 ms。再根据可用内存添加 0.6B 或 1.7B 校对。两种校对包不用同时安装。
+- **第一次用**，Android 可直接使用内置极速模式，其他手机可从 Whisper Base Q5 开始。只说普通话也可试 Paraformer Small。若不需要语音之外的润色，选择「仅转录」。
+- **只打字**，手机键盘按需映射[只读词库](typing.md)。Android 首次查词时需要本机空间展开词库。打字无需 ASR 或 LLM。
+- **想边说边看中英文字**，选极速，未内置时先下载 X-ASR 160 ms。再根据可用内存添加 0.6B 或 1.7B 校对。两种校对包不用同时安装。
 - **日语、韩语或粤语**，先试 SenseVoice。更多语种优先用多语言 Whisper。文件名含 `.en` 的权重只适合英语。
 
-[Android 只听我](voice.md)的三份通用权重合计约 136.5 MB。启用时需在下表之外再预留 0.32 GB 可用内存，开双人分离时改为 1.05 GB。表内基础峰值均未启用此功能。
+[Android 只听我](voice.md)内置约 45.6 MB 的两份筛选权重，另外可选约 90.9 MB 的双人分离权重。启用时需在下表之外再预留 0.32 GB 可用内存，开双人分离时改为 1.05 GB。表内基础峰值均未启用此功能。
 
 ## 先看设备
 
@@ -16,7 +16,7 @@
 | macOS | 14+，预览包为 Apple Silicon arm64，麦克风权限。跨应用写回另需辅助功能 | 8 GB 先试经典或极速，16 GB 以上适合同时打开其他应用和双模型 |
 | Windows | x64，预览包自带 .NET 8，需匹配的 Visual C++ 运行库 | 建议 Windows 11、支持 AVX2/FMA/BMI2 的现代处理器和 8 GB 内存。双模型优先 16 GB。未验证最老系统或 CPU |
 | iOS | 17+，arm64，真机需自行签名。键盘听写需同一 App Group、完全访问和主 App 麦克风会话 | 从经典小模型或极速试起。内存以主 App 当前预算为准，先测试主 App 再试键盘 |
-| Android | 8.0+（API 26），64 位 arm64-v8a 系统，听写需麦克风权限 | 4 GB 手机先试经典小模型。低内存设备禁用双模型校对。Offline 版可本地导入 |
+| Android | 8.0+（API 26），64 位 arm64-v8a 系统，听写需麦克风权限 | 4 GB 手机先试经典小模型。低内存设备禁用双模型校对。小模型可从本地导入 |
 | Linux / Docker | x86_64 或 arm64，单次离线 WAV 命令 | 在进程预算之外给容器的临时文件系统留内存，见[自部署](../server/README.md) |
 
 全部语音方案可以用 CPU，无独显或专用 NPU 要求。X-ASR 和 Qwen3-ASR 在本项目用 ONNX Runtime CPU，分别配置 2 和 3 个推理线程，可重叠运行。建议从近几代四核及以上设备试用。线程配置不构成硬性核心数要求。Apple 的 Metal 和可选 Core ML 编码器适用于对应的 Whisper 路径。Windows 预览包使用 CPU。
