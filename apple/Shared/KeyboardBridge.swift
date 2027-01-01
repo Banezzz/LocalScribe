@@ -43,6 +43,15 @@ struct KeyboardBridge {
         let verifies: Bool
         let deadline: TimeInterval
 
+        // Never renew the microphone lease from the extension. A new take
+        // must have room both for speaking and for local processing/review.
+        static let minimumStart = 20
+        static let finishReserve = 10
+
+        func canStart(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+            remaining(at: uptime) > Self.minimumStart
+        }
+
         func remaining(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Int {
             Int(ceil(min(180, max(0, deadline - uptime))))
         }
@@ -180,4 +189,21 @@ final class BridgePulse {
         if result != 0 { token = -1 }
     }
     deinit { if token >= 0 { notify_cancel(token) } }
+}
+
+// Local input policy only. A touch ending before the host acknowledged
+// Start must cancel, never trigger an independent Start on a later poll.
+struct SpaceDictation {
+    enum Outcome { case wait, cancel, stop, collect }
+    let startY: CGFloat
+
+    func outcome(y: CGFloat, released: Bool, phase: KeyboardBridge.Phase) -> Outcome {
+        if startY - y >= 40 { return .cancel }
+        guard released else { return .wait }
+        switch phase {
+        case .idle, .failed: return .cancel
+        case .listening: return .stop
+        case .processing, .finished: return .collect
+        }
+    }
 }

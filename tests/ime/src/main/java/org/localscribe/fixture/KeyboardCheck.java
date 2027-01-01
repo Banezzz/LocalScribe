@@ -24,10 +24,12 @@ public final class KeyboardCheck extends Instrumentation {
     private Fixture fixture;
     private String phase = "launch";
     private int touches;
+    private boolean hold, preparing;
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         keyboard = args.getString("keyboard");
+        hold = "true".equals(args.getString("hold"));
         start();
     }
 
@@ -43,17 +45,21 @@ public final class KeyboardCheck extends Instrumentation {
             fixture = (Fixture) startActivitySync(new Intent(getTargetContext(), Fixture.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
             awaitKeyboard(0);
-            phase = "legacy";
-            legacy();
-            phase = "privacy";
-            privacy();
-            phase = "gestures";
-            gestures();
+            if (hold) {
+                holdToTalk();
+            } else {
+                phase = "legacy";
+                legacy();
+                phase = "privacy";
+                privacy();
+                phase = "gestures";
+                gestures();
+            }
             result.putString("result", "PASS keyboard");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable failure) {
             String reason = failure instanceof AssertionError ? failure.getMessage() : failure.getClass().getSimpleName();
-            result.putString("failure", phase + ", touch " + touches + ": " + reason);
+            result.putString("failure", phase + ", touch " + touches + ", preparing=" + preparing + ": " + reason);
             finish(Activity.RESULT_CANCELED, result);
         }
     }
@@ -97,14 +103,31 @@ public final class KeyboardCheck extends Instrumentation {
         return null;
     }
 
+    private boolean waitingForWorker(AccessibilityNodeInfo node) {
+        if (node == null) return false;
+        String status = String.valueOf(node.getText());
+        if (status.contains("上一个任务仍在结束")) return true;
+        if (status.contains("语音仍在准备")) throw new AssertionError("Hold reached readiness deadline");
+        if (status.contains("正在准备，松手取消")) preparing = true;
+        for (int i = 0; i < node.getChildCount(); i++)
+            if (waitingForWorker(node.getChild(i))) return true;
+        return false;
+    }
+
     private Rect key(String name) {
         Rect rect = new Rect();
         await(() -> {
             AccessibilityNodeInfo hit = find(name);
+            if (hit == null && RELEASE.equals(name)) {
+                for (AccessibilityWindowInfo window : ui.getWindows())
+                    if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD)
+                        require(!waitingForWorker(window.getRoot()), "Previous task still draining on hold");
+            }
             if (hit != null) hit.getBoundsInScreen(rect);
             return !rect.isEmpty();
         }, "Missing " + (name.startsWith("保留原文") ? "preedit" :
-                name.startsWith("候选 ") ? "candidate" : "key"));
+                name.startsWith("候选 ") ? "candidate" : RELEASE.equals(name) ? "hold state" :
+                "空格".equals(name) ? "space" : "key"));
         return rect;
     }
 
@@ -172,6 +195,80 @@ public final class KeyboardCheck extends Instrumentation {
         focus(1);
         runOnMainSync(() -> fixture.fields[0].setText(""));
         focus(0);
+    }
+
+    private static final String RELEASE = "松手输入，上滑取消";
+
+    // Only run on a dedicated silent emulator. Inject the actual motion stream
+    // into the IME, including releases outside the key after the board hides.
+    private void holdToTalk() {
+        phase = "tap versus cursor";
+        fresh();
+        key("开始听写");
+        tap("空格", "空格");
+        expect(0, "  ");
+        Rect bar = key("空格");
+        Rect left = new Rect(bar);
+        left.offset(-Math.round(22 * fixture.getResources().getDisplayMetrics().density), 0);
+        touch(bar, left);
+        boolean[] moved = {false};
+        await(() -> {
+            runOnMainSync(() -> moved[0] = fixture.fields[0].getSelectionStart() == 1);
+            return moved[0];
+        }, "Horizontal drag did not move the cursor by one");
+        expect(0, "  ");
+        for (int index : new int[]{1, 2}) {
+            phase = "restricted editor " + index;
+            focus(index);
+            holdWithoutRecording(index);
+        }
+        fresh();
+        phase = "swipe up cancellation";
+        pressAndRelease(true);
+        expect(0, "");
+        phase = "hold and release";
+        pressAndRelease(false);
+        expect(0, "");
+        phase = "tap after release";
+        tap("空格");
+        expect(0, " ");
+    }
+
+    private void holdWithoutRecording(int index) {
+        Rect bar = key("空格");
+        int x = bar.centerX(), y = bar.centerY();
+        long start = SystemClock.uptimeMillis();
+        event(start, MotionEvent.ACTION_DOWN, x, y);
+        try {
+            int timeout = Math.max(350, android.view.ViewConfiguration.getLongPressTimeout());
+            await(() -> {
+                require(find(RELEASE) == null, "Unexpected microphone activation");
+                return SystemClock.uptimeMillis() - start > timeout + 250;
+            }, "Restricted hold did not settle", timeout + 3000);
+        } finally {
+            event(start, MotionEvent.ACTION_UP, x, y);
+        }
+        key("空格");
+        expect(index, "");
+    }
+
+    private void pressAndRelease(boolean cancel) {
+        Rect bar = key("空格");
+        int x = bar.centerX(), y = bar.centerY();
+        long start = SystemClock.uptimeMillis();
+        event(start, MotionEvent.ACTION_DOWN, x, y);
+        try {
+            key(RELEASE);
+            if (cancel) {
+                y -= Math.round(65 * fixture.getResources().getDisplayMetrics().density);
+                event(start, MotionEvent.ACTION_MOVE, x, y);
+                key("空格");
+            }
+        } finally {
+            event(start, MotionEvent.ACTION_UP, x, y);
+        }
+        await(() -> find(RELEASE) == null && find("空格") != null,
+                "Release did not restore the keyboard", 20000);
     }
 
     private void legacy() {

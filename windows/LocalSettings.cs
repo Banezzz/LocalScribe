@@ -8,7 +8,7 @@ namespace LocalScribe;
 internal sealed record Preferences(string Language, int Mode, int Preset, string SpeechModel,
     string EditorModel, bool UseLocalEditor, bool KeepWarm, bool Gpu = false, string[]? Shortcuts = null, bool CheckReleases = false,
     string XModel = "", int XKind = 0, string SmallVerifier = "", string LargeVerifier = "",
-    SpeechProfile Profile = SpeechProfile.Classic);
+    SpeechProfile Profile = SpeechProfile.Classic, int Appearance = 0);
 internal sealed record Vocabulary(string Terms, string Rules, string Style = "");
 
 internal static class LocalSettings

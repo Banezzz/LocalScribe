@@ -313,7 +313,10 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         b.setAutoSizeTextTypeUniformWithConfiguration(10, size, 1, TypedValue.COMPLEX_UNIT_DIP);
         int generation = keyGeneration;
         b.setOnClickListener(v -> {
-            if (generation == keyGeneration && b.isAttachedToWindow() && typing.active()) tap.run();
+            if (generation == keyGeneration && b.isAttachedToWindow() && typing.active()) {
+                ime.feedback(v);
+                tap.run();
+            }
         });
         LayoutParams params = row.getOrientation() == VERTICAL
                 ? new LayoutParams(-1, 0, weight) : new LayoutParams(0, -1, weight);
@@ -471,6 +474,11 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         });
     }
 
+    boolean readyForHold() {
+        return page == Page.LETTERS && typing.active() && !typing.direct
+                && typing.buffer().isEmpty() && !typing.gesture();
+    }
+
     private void space(LinearLayout row, String label, float weight) {
         Button bar = key(row, label, "空格", weight, -1, () -> typing.literal(" "));
         bar.setTooltipText("左右滑动移动光标");
@@ -483,6 +491,8 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
             @Override public boolean onTouch(View view, MotionEvent event) {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
+                        if (page == Page.LETTERS && typing.buffer().isEmpty() && !typing.gesture())
+                            ime.armSpaceHold();
                         x = event.getX();
                         dropped = sliding = false;
                         view.setPressed(true);
@@ -707,7 +717,10 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         chip.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
         chip.setSaveEnabled(false);
         chip.setBackground(new RippleDrawable(ColorStateList.valueOf(ImeKey.ripple(ime)), null, null));
-        chip.setOnClickListener(v -> typing.choose(request, word));
+        chip.setOnClickListener(v -> {
+            ime.feedback(v);
+            typing.choose(request, word);
+        });
         return chip;
     }
 

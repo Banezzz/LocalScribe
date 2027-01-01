@@ -102,6 +102,24 @@ int main() {
     CHECK(hintsForSpeech.segmentHints("推送到 Git Hub") == "GitHub");
     CHECK(hintsForSpeech.segmentHints("我今天不写代码").empty());
     CHECK(hintsForSpeech.segmentHints("地址 private").empty());
+    ls::Dictionary tech("API\nGitHub\nPython\nBTC\n::demo=>HiddenWord");
+    CHECK(ls::edit("用 github 看 A P I 和 B T C", LS_CLEAN, tech) == "用 GitHub 看 API 和 BTC");
+    CHECK(ls::edit("github A P I", LS_VERBATIM, tech) == "github A P I");
+    CHECK(ls::edit("x/api github.dev api_name api2 x@github.com", LS_CLEAN, tech)
+          == "x/api github.dev api_name api2 x@github.com");
+    CHECK(ls::edit("api", LS_CLEAN, ls::Dictionary("API\napi=>endpoint")) == "endpoint");
+    CHECK(ls::edit("Pyson", LS_CLEAN, tech) == "Pyson");
+    CHECK(tech.segmentHints("Pyson") == "Python");
+    CHECK(tech.segmentHints("Pyton") == "Python");
+    CHECK(tech.segmentHints("Pytron") == "Python");
+    CHECK(tech.segmentHints("Pyxend").empty());
+    CHECK(tech.segmentHints("HiddenWord").empty());
+    CHECK(ls::Dictionary("React\nReach").segmentHints("Reack").empty());
+    std::string many;
+    for (int i = 0; i < 100; ++i) many += "Unrelated" + std::to_string(i) + "\n";
+    ls::Dictionary longList(many + "LocalScribe\n::a=>SecretPhrase");
+    CHECK(longList.prompt.size() <= 384 && longList.segmentHints("用 LocalScribe") == "LocalScribe");
+    CHECK(longList.segmentHints("SecretPhrase").empty());
     CHECK(ls::changedTerms("与 always always", "与 O S O S 什么意思"));
     CHECK(ls::changedTerms("改成 BTC", "改成 E T H"));
     CHECK(!ls::changedTerms("查看 API", "查看 A P I"));

@@ -2,7 +2,7 @@
 
 先看[最低配置和四端选型](../docs/hardware.md)。四个平台共用 [Whisper 和文字权重](catalog.json)、[经典 ONNX 包](onnx.json) 和[流式与校对模型](dual.json)。点击表内名称可从固定版本的 Hugging Face 仓库下载模型。大小按十进制 MB 估算，运行时需要额外内存。量化主要减小权重体积，实际推理速度还受处理器、语言和录音长度影响。
 
-Android 0.9 内置 X-ASR 160 ms 以及[声纹比对与分段权重](voice.json)，双人分离按需导入。安装后即可[录入声纹](../docs/voice.md)。从源码构建时用 `python3 -B models/voice.py --android` 准备内置模型。
+Android 0.10 内置 X-ASR 160 ms 以及[声纹比对与分段权重](voice.json)，双人分离按需导入。安装后即可[录入声纹](../docs/voice.md)。从源码构建时用 `python3 -B models/voice.py --android` 准备内置模型。
 
 ## 第一次选哪个
 

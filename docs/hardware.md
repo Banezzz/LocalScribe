@@ -1,6 +1,6 @@
 # 各 ASR 模型最低配置与选型
 
-适用桌面 0.4 和移动端 0.9 预览版。覆盖 [12 个 Whisper 权重](../models/catalog.json)、[2 个经典 ONNX 包](../models/onnx.json) 和 [4 个流式与校对包](../models/dual.json)。[Android APK](android.md) 内置 X-ASR 160 ms，其他语音模型可按需[下载和离线导入](../models/README.md)。
+适用四端 0.10 预览版。覆盖 [12 个 Whisper 权重](../models/catalog.json)、[2 个经典 ONNX 包](../models/onnx.json) 和 [4 个流式与校对包](../models/dual.json)。[Android APK](android.md) 内置 X-ASR 160 ms，其他语音模型可按需[下载和离线导入](../models/README.md)。
 
 - **第一次用**，Android 可直接使用内置极速模式，其他手机可从 Whisper Base Q5 开始。只说普通话也可试 Paraformer Small。若不需要语音之外的润色，选择「仅转录」。
 - **只打字**，手机键盘按需映射[只读词库](typing.md)。Android 首次查词时需要本机空间展开词库。打字无需 ASR 或 LLM。

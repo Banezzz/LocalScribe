@@ -11,19 +11,7 @@ cd "$(dirname "$0")/../.."
 out="$PWD/build/ios-$LS_BUILD_NUMBER"
 mkdir -p build
 mkdir "$out"
-assets=apple/build/Release.xcassets
-icon="$assets/AppIcon.appiconset"
-mkdir -p "$icon"
-echo '{"info":{"author":"xcode","version":1}}' > "$assets/Contents.json"
-cat > "$icon/Contents.json" <<'JSON'
-{
-  "info":{"author":"xcode","version":1},
-  "images":[{"filename":"Icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}]
-}
-JSON
-swift apple/Icon.swift "$out/art"
-swift apple/release/iOS-icon.swift "$out/art/icon_512x512@2x.png" "$icon/Icon.png"
-sips -g hasAlpha "$icon/Icon.png" | grep -q 'hasAlpha: no'
+bash apple/release/ios-assets.sh "$out"
 bash apple/build-ios.sh iphoneos
 archive="$out/LocalScribe.xcarchive"
 xcodebuild -project apple/LocalScribe.xcodeproj -scheme LocalScribe \

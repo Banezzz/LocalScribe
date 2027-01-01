@@ -1,6 +1,6 @@
 # Android「只听我」
 
-[Android 0.9 预览版](https://github.com/Banezzz/LocalScribe/releases/tag/mobile-v0.9.0-preview.1) · [Android 安装与键盘](android.md) · [隐私](../PRIVACY.md)
+[Android 0.10 预览版](https://github.com/Banezzz/LocalScribe/releases/tag/v0.10.0-preview.1) · [Android 安装与键盘](android.md) · [隐私](../PRIVACY.md)
 
 这是一项自愿开启的本机听写功能。适合身边有人说话时减少误输入。声纹匹配可能漏掉本人，也可能把他人或录音当作本人，请勿用于认证、支付或解锁。
 
@@ -37,7 +37,7 @@
 | [pyannote segmentation 3.0](https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/models.html) | 检查单人、多人和重叠语音 | 6.0 MB |
 | [MossFormer2 SS 16K INT8](https://huggingface.co/ipsilondev/MossFormer2-SS-16K-ONNX) | 按需分离两路人声 | 90.9 MB |
 
-0.9 内置前两项，第三项按需导入。公开权重和个人声纹分开保存。建议至少预留 1.5 GB 可用存储，系统安装还可能需要临时空间。详见[固定来源和校验值](../models/voice.json)、[模型许可](../licenses/Voice-models.txt)和 [MIT 许可](../licenses/Pyannote.txt)。
+0.10 内置前两项，第三项按需导入。公开权重和个人声纹分开保存。建议至少预留 1.5 GB 可用存储，系统安装还可能需要临时空间。详见[固定来源和校验值](../models/voice.json)、[模型许可](../licenses/Voice-models.txt)和 [MIT 许可](../licenses/Pyannote.txt)。
 
 开启后，Android 在原有 ASR 和系统保留量之上，另留 0.32 GB 的筛选预算，开双人分离时改为 1.05 GB。经典模型按 0.5 GB 或文件大小的两倍取较高值。以极速模式为例，计入声纹后需约 1.12 GB 或 1.85 GB 可用内存，再加系统保留量。这里是预检值，未测出真机物理最低内存。低 RAM 设备会阻止双人分离。
 

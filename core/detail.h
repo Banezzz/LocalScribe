@@ -1,6 +1,7 @@
 #pragma once
 #include "localscribe.h"
 #include <mutex>
+#include <map>
 #include <string>
 #include <vector>
 #include <utility>
@@ -9,7 +10,8 @@ namespace ls {
 bool changedTerms(const std::string &a, const std::string &b);
 struct Dictionary {
     std::string prompt;
-    std::vector<std::pair<std::string,std::string>> rules;
+    std::vector<std::pair<std::string,std::string>> rules, hints;
+    std::map<std::string, std::string> spellings;
     explicit Dictionary(const std::string &lines);
     std::string segmentHints(const std::string &initial) const;
 };

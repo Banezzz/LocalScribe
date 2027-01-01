@@ -76,8 +76,12 @@ final class Session {
     static final String ASR = "voice.bin", LLM = "editor.gguf";
     // Cancelling invalidates delivery, but native inference can still be draining.
     // Reject concurrent requests so a stale mic start can never wait in a queue.
-    private static final ExecutorService WORK = new ThreadPoolExecutor(0, 1, 30,
+    private static final ThreadPoolExecutor WORK = new ThreadPoolExecutor(0, 1, 30,
             TimeUnit.SECONDS, new SynchronousQueue<>());
+    // UI readiness hint only. The synchronous executor is still the sole
+    // authority for accepting work and never queues a microphone start.
+    static boolean workerOccupied() { return WORK.getActiveCount() != 0; }
+
     private void run(Runnable task) {
         try {
             WORK.execute(task);

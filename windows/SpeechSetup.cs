@@ -103,9 +103,15 @@ public partial class MainWindow
                 StateLabel.Text = firstRun ? "首次使用 · 设置语音模型" : "请检查听写设置";
             }
         }
-        ModelLabel.Foreground = speechReady ? (System.Windows.Media.Brush)FindResource("Muted")
-            : System.Windows.Media.Brushes.SaddleBrown;
+        ModelLabel.SetResourceReference(TextBlock.ForegroundProperty, speechReady ? "Muted" : "Warning");
         ModelLabel.ToolTip = ModelLabel.Text;
+        ModelTip.Text = Profile switch
+        {
+            SpeechProfile.Fast => "极速 · 适合中英即时输入。导入 X-ASR，建议可用内存 0.8 GB。",
+            SpeechProfile.Balanced => "均衡 · 中英文实时预览和二次识别。需 X-ASR 与 Qwen3-ASR 0.6B，建议可用 3 GB。",
+            SpeechProfile.Accurate => "精准 · 适合术语与复杂口述。需 X-ASR 与 Qwen3-ASR 1.7B，建议可用 4.5 GB。",
+            _ => "经典 · 多语言可用 Whisper，按需选择大小。中文轻量听写也可导入 Paraformer。"
+        };
         if (stage == Stage.Ready) StatusControls();
     }
 

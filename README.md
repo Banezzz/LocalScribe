@@ -2,11 +2,22 @@
 
 按一下录音，再按一下停止。LocalScribe 在设备上识别语音，按你选的预设整理文字，再写回原来的输入框。你可以只用语音模型，也可以再配一个本地或自托管的指令模型。
 
-**[下载 Android APK](https://github.com/Banezzz/LocalScribe/releases/download/mobile-v0.9.0-preview.1/LocalScribe-Android-arm64.apk)** · **[手机输入法 0.9](docs/typing.md)** · **[Android 安装](docs/android.md)** · **[只听我](docs/voice.md)** · **桌面 0.4 预览版** · [下载安装包](https://github.com/Banezzz/LocalScribe/releases) · [ASR 最低配置与内存实测](docs/hardware.md) · [模型下载](models/README.md) · [各端构建](BUILD.md) · [自部署](server/README.md) · [隐私边界](PRIVACY.md) · [MITNC-1.0](LICENSE)
+## 四端下载 · 0.10.0 预览版
+
+| 平台 | 客户端 | 使用说明 |
+| --- | --- | --- |
+| Android 8+ | [arm64 APK](https://github.com/Banezzz/LocalScribe/releases/download/v0.10.0-preview.1/LocalScribe-Android-arm64.apk) | 一份离线安装包，内置中英听写和声纹。升级前先看[词典迁移](docs/android.md) |
+| macOS 14+ | [Apple Silicon ZIP](https://github.com/Banezzz/LocalScribe/releases/download/v0.10.0-preview.1/LocalScribe-macOS-arm64.zip) | 本地临时签名，未经公证 |
+| Windows | [x64 ZIP](https://github.com/Banezzz/LocalScribe/releases/download/v0.10.0-preview.1/LocalScribe-windows-x64.zip) | 解压整个目录，启动 LocalScribe.Windows.exe。含 .NET 运行时，未做发行签名 |
+| iOS 17+ | [真机 arm64 IPA，未签名](https://github.com/Banezzz/LocalScribe/releases/download/v0.10.0-preview.1/LocalScribe-iOS-arm64-unsigned.ipa) · [Apple Silicon 模拟器 ZIP](https://github.com/Banezzz/LocalScribe/releases/download/v0.10.0-preview.1/LocalScribe-iOS-Simulator-arm64.zip) | 均含键盘扩展。真机需为两个目标配置签名和 App Group。模拟器可直接试用，见[安装指南](apple/RELEASE.md) |
+
+[下载校验清单](https://github.com/Banezzz/LocalScribe/releases/download/v0.10.0-preview.1/SHA256SUMS) · [发布记录](https://github.com/Banezzz/LocalScribe/releases) · [键盘手势](docs/typing.md) · [只听我](docs/voice.md) · [设备要求](docs/hardware.md) · [模型下载](models/README.md) · [四端构建](BUILD.md) · [自部署](server/README.md) · [隐私](PRIVACY.md) · [MITNC-1.0](LICENSE)
+
+首次使用 Mac、Windows 或 iOS 时，请从应用选择语音模型或自行导入。Android 的 0.9 测试签名与 0.10 固定预览签名不同，旧版无法直接覆盖。请先手动保存词典、短语和配置。
 
 ### 手机输入法
 
-在「键盘」页启用输入法后，可以直接试打。点麦克风开始听写，原位再点一次结束。拼写时工具栏让位给候选词，按键留在原处。
+在「键盘」页启用输入法后，可以直接试打。点麦克风开始听写，原位再点一次结束。也可以在普通输入框长按空格说话，松手转录，上滑取消。全拼可直接输入 `bangworeviewyixiazhegepr`，选择「帮我 review 一下这个 PR」。
 
 | 听写 | 键盘 | 模型 | 设置 |
 | --- | --- | --- | --- |
@@ -16,9 +27,12 @@
 | --- | --- | --- |
 | [![工具栏](docs/android-keyboard.png)](docs/android-keyboard.png) | [![拼音选词](docs/typing-pinyin.png)](docs/typing-pinyin.png) | [![深色键盘](docs/typing-dark.png)](docs/typing-dark.png) |
 
-以上为 Android 15 模拟器渲染。iOS 主应用也分四页，键盘听写需要在「键盘」页开启限时会话。[使用与设置](docs/typing.md) · [界面设计对照](docs/dictation.md)
+以上为 0.9 的 Android 15 模拟器示意。iOS 主应用也分四页，键盘听写需要在「键盘」页开启限时会话。[使用与设置](docs/typing.md) · [界面设计对照](docs/dictation.md)
 
 ### 桌面听写
+
+Mac 支持 ⌘1、⌘2、⌘3 切页，浮窗显示最终写回状态。Windows 支持浅色、深色和跟随系统，选中草稿里的词可加入词典。Mac、iOS 和 Windows 可选择在本次运行中保留最近 10 条草稿，恢复只放回编辑框。下图为早期版本。
+
 
 | 首次打开 | 实时转录 | 校对差异 |
 | --- | --- | --- |
@@ -42,7 +56,7 @@ Android 支持可选的[本机声纹筛选](docs/voice.md)。录入三段自己�
 这里的可用内存指运行时余量。iOS、Android 会在启用 X-ASR 前检查内存。系统要求、手机额外限制和全部 18 个语音包的实测见[配置指南](docs/hardware.md)。首次安装可从轻量模型开始，也可在电脑上[下载并校验语音包](models/README.md)，再离线导入。
 
 - 极速、均衡和精准先用 X-ASR 实时预览。后两档还会在本机用语音模型分段校对，之后才按需执行文字优化。数字、缩写和否定词等重要差异可能触发人工核对。待核对时暂停自动写回与外发，校对失败可保留初稿。
-- 每个客户端都提供这四档。当前预览包支持 Apple Silicon Mac、Windows x64 和 Android arm64。iOS 需要自行签名，键盘语音仍需先在主 App 打开限时会话。
+- 每个客户端都提供这四档。当前预览覆盖 Apple Silicon Mac、Windows x64、Android arm64 和 iOS。iOS 真机需要自行签名，键盘语音仍需先在主 App 打开限时会话。
 
 ## 听写与隐私
 
