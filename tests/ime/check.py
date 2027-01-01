@@ -3,6 +3,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
 
 HOST = "org.localscribe.fixture"
@@ -28,20 +29,35 @@ def check_target():
             "Select the LocalScribe keyboard in full Pinyin mode")
 
 
-def fields():
+def snapshot():
     check_target()
     filename = "/data/local/tmp/localscribe-ime-fixture.xml"
     shell("uiautomator", "dump", filename)
     tree = ET.fromstring(shell("cat", filename))
-    return [n for n in tree.iter("node") if n.get("package") == HOST
-            and n.get("class") == "android.widget.EditText"]
+    return [n for n in tree.iter("node") if n.get("package") == HOST]
+
+
+def fields():
+    return [n for n in snapshot() if n.get("class") == "android.widget.EditText"]
+
+
+def await_editor(index):
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        nodes = snapshot()
+        editors = [n for n in nodes if n.get("class") == "android.widget.EditText"]
+        if (len(editors) > index and editors[index].get("focused") == "true"
+                and any(n.get("content-desc") == f"fixture-ime-ready-{index}" for n in nodes)
+                and "mInputShown=true" in shell("dumpsys", "input_method")):
+            return
+    raise SystemExit(f"Waiting for editor {index} focus and settled IME insets")
 
 
 def expect(value):
     active = [n for n in fields() if n.get("focused") == "true"]
     require(len(active) == 1 and active[0].get("text") == value,
-            "Typing mismatch, expected " + value)
-    print("PASS", value)
+            "Typing mismatch in synthetic editor")
+    print("PASS editor content")
 
 
 def taps(*positions):
@@ -51,11 +67,11 @@ def taps(*positions):
 
 def restart():
     shell("am", "start", "-S", "-W", "-n", HOST + "/.Fixture")
+    await_editor(0)
     taps((140, 352))
-    fields()
+    await_editor(1)
     taps((140, 214))
-    require(fields()[0].get("focused") == "true", "Cannot focus first editor")
-    require("mInputShown=true" in shell("dumpsys", "input_method"), "IME not shown")
+    await_editor(0)
 
 
 require(shell("getprop", "ro.kernel.qemu") == "1" and shell("getprop", "ro.build.version.sdk") == "35",
@@ -96,7 +112,7 @@ expect("你好")
 taps(n, i, h, a, o)
 fields()
 taps((140, 352))
-fields()
+await_editor(1)
 taps(n, h, space)
 expect("你好")
 require(fields()[0].get("text") == "你好", "Old editor changed after switching focus")
