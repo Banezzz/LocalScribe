@@ -75,7 +75,7 @@ jobs:
           path: LocalScribe-windows-x64.zip
           if-no-files-found: error
   android:
-    name: Android trial, offline and connected
+    name: Android offline keyboard
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -92,61 +92,37 @@ jobs:
         with:
           gradle-version: '8.11.1'
       - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
-      - name: Prepare the trial model and real import fixture
-        run: |
-          python3 -B models/download.py base-q5_1
-          python3 -B models/voice.py
-          python3 -B - <<'PY'
-          import pathlib, os, sys, urllib.request
-          sys.path.insert(0, "models")
-          import download
-          item = download.read_catalog()["x-asr-160"]["archive"]
-          path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "x160.tar.bz2"
-          opener = urllib.request.build_opener(download.HTTPSRedirects)
-          download.dual_models.fetch(opener, item, path)
-          pack = download.read_catalog()["x-asr-160"]
-          work = path.parent / "trial-x"
-          work.mkdir()
-          target = pathlib.Path("server/models") / pack["filename"]
-          download.dual_models.extract(path, pack, work)
-          download.dual_models.assemble(work, pack, target)
-          download.dual_models.verify(target, pack)
-          PY
-      - name: Build non-debuggable preview APKs and test on-device model conversion
-        run: |
-          export LS_X160_ARCHIVE="$RUNNER_TEMP/x160.tar.bz2"
-          export LS_X160_OUTPUT="$RUNNER_TEMP/x160.lsasr"
-          gradle -p android --no-daemon --max-workers=3 -PwithStarter=true -PwithVoice=true assemblePreview testConnectedPreviewUnitTest
-          python3 -B - <<'PY'
-          import os, sys
-          from pathlib import Path
-          sys.path.insert(0, "models")
-          import download
-          download.dual_models.verify(Path(os.environ["LS_X160_OUTPUT"]), download.read_catalog()["x-asr-160"])
-          PY
-      - name: Check APK signatures, permissions, native alignment and bundled model
+      - name: Prepare verified speech and speaker assets
+        run: python3 -B models/voice.py --android
+      - name: Build one preview, run unit tests and verify real X160 conversion
         run: |
           set -euo pipefail
-          python3 -B tests/android_packages.py --voice
+          export LS_X160_ARCHIVE="$PWD/android/.gradle/offline-models/x160.tar.bz2"
+          export LS_X160_OUTPUT="$RUNNER_TEMP/x160.lsasr"
+          gradle -p android --no-daemon --max-workers=3 assemblePreview testPreviewUnitTest
+          python3 -B tests/android_packages.py --x160 "$LS_X160_OUTPUT"
+      - name: Check preview signature, application identity, permissions and alignment
+        run: |
+          set -euo pipefail
           tools="$ANDROID_HOME/build-tools/35.0.0"
-          for type in offline connected trial; do
-            apks=(android/build/outputs/apk/"$type"/preview/*.apk)
-            test "${#apks[@]}" -eq 1
-            apk=${apks[0]}
-            "$tools/apksigner" verify "$apk"
-            "$tools/zipalign" -c -P 16 4 "$apk"
-            "$tools/aapt" dump permissions "$apk" > "$RUNNER_TEMP/$type"
-            grep -q android.permission.RECORD_AUDIO "$RUNNER_TEMP/$type"
-            "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/$type.badge"
-            if grep -q 'application-debuggable' "$RUNNER_TEMP/$type.badge"; then exit 1; fi
-          done
-          if grep -q android.permission.INTERNET "$RUNNER_TEMP/offline" "$RUNNER_TEMP/trial"; then exit 1; fi
-          grep -q android.permission.INTERNET "$RUNNER_TEMP/connected"
-          grep -Fq "name='org.localscribe.keyboard'" "$RUNNER_TEMP/trial.badge"
+          apks=(android/build/outputs/apk/preview/*.apk)
+          test "${#apks[@]}" -eq 1
+          apk=${apks[0]}
+          "$tools/apksigner" verify "$apk"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/aapt" dump permissions "$apk" > "$RUNNER_TEMP/permissions"
+          grep -Fq android.permission.RECORD_AUDIO "$RUNNER_TEMP/permissions"
+          if grep -Fq android.permission.INTERNET "$RUNNER_TEMP/permissions"; then exit 1; fi
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badge"
+          grep -Fq "package: name='org.localscribe.keyboard' versionCode='8' versionName='0.8.0-preview.1'" "$RUNNER_TEMP/badge"
+          grep -Fq "sdkVersion:'26'" "$RUNNER_TEMP/badge"
+          grep -Eq "^application(-label:|: label=)'LocalScribe 输入法'" "$RUNNER_TEMP/badge"
+          if grep -Fq application-debuggable "$RUNNER_TEMP/badge"; then exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Android-arm64-preview
-          path: android/build/outputs/apk/*/preview/*.apk
+          path: android/build/outputs/apk/preview/*.apk
+          compression-level: 0
           if-no-files-found: error
   mac:
     name: macOS and keyboard handoff

@@ -1,15 +1,15 @@
-from pathlib import Path
+"""Check the single APK and optional output of the real Android X160 importer."""
+import argparse
 import hashlib
 import json
-import sys
+from pathlib import Path
+import struct
 import zipfile
 
 root = Path(__file__).resolve().parents[1]
-folder = root / 'android/build/outputs/apk'
-catalog = json.loads((root / 'models/catalog.json').read_text(encoding="utf-8"))
-voice = json.loads((root / 'models/voice.json').read_text(encoding='utf-8'))
-base = next(item for item in catalog if item["id"] == "base-q5_1")
-streaming = json.loads((root / 'models/dual.json').read_text(encoding="utf-8"))
+folder = root / "android/build/outputs/apk"
+voice = json.loads((root / "models/voice.json").read_text(encoding="utf-8"))
+streaming = json.loads((root / "models/dual.json").read_text(encoding="utf-8"))
 fast = next(item for item in streaming if item["id"] == "x-asr-160")
 
 
@@ -18,59 +18,94 @@ def require(ok, message):
         raise SystemExit(message)
 
 
-for flavor in ("offline", "connected", "trial"):
-    apk, = (folder / flavor / "preview").glob("*.apk")
+def verify_weight(stream, record):
+    sha = hashlib.sha256()
+    blake = hashlib.blake2b(digest_size=32)
+    size = 0
+    for part in iter(lambda: stream.read(1 << 20), b""):
+        size += len(part)
+        sha.update(part)
+        if "blake2b" in record:
+            blake.update(part)
+    require(size == record["bytes"], "Wrong model size")
+    require(sha.hexdigest() == record["sha256"], "Wrong model SHA-256")
+    if "blake2b" in record:
+        require(blake.hexdigest() == record["blake2b"], "Wrong converted model BLAKE2b")
+
+
+def verify_elf(data, name):
+    # zipalign alone cannot validate the ELF segments of compressed libraries.
+    require(data[:6] == b"\x7fELF\x02\x01" and struct.unpack_from("<H", data, 18)[0] == 183,
+            "Not a little-endian arm64 library: " + name)
+    offset, = struct.unpack_from("<Q", data, 32)
+    stride, count = struct.unpack_from("<HH", data, 54)
+    require(stride >= 56 and offset + count * stride <= len(data), "Invalid ELF header: " + name)
+    loads = 0
+    for index in range(count):
+        kind, _, pos, address, _, _, _, alignment = struct.unpack_from("<II6Q", data, offset + index * stride)
+        if kind == 1:
+            loads += 1
+            require(alignment >= 16384 and (address - pos) % 16384 == 0,
+                    "ELF segment incompatible with 16 KiB pages: " + name)
+    require(loads > 0, "No ELF load segments: " + name)
+
+
+def verify_apk(apk):
     with zipfile.ZipFile(apk) as pkg:
         files = set(pkg.namelist())
         require(len(files) == len(pkg.namelist()), "Duplicate package member")
         for model in ("catalog.json", "onnx.json", "dual.json", "voice.json", "professional.txt"):
             require(pkg.read("assets/" + model) == (root / "models" / model).read_bytes(),
                     "Unexpected model manifest " + model)
-        for lib in ("localscribe", "sherpa-onnx-c-api", "onnxruntime"):
-            require("lib/arm64-v8a/lib" + lib + ".so" in files, "Missing " + lib)
         lexicon = pkg.getinfo("assets/mobile.lex")
         require(lexicon.compress_type == zipfile.ZIP_STORED, "Dictionary must support openFd")
         require(pkg.read(lexicon) == (root / "keyboard/mobile.lex").read_bytes(),
                 "Wrong mobile dictionary")
-        for attribution in ["Jieba", "Keyboard-words", "Pinyin-data", "Pinyin-phrases", "Unicode"]:
-            filename = "licenses/" + attribution + ".txt"
-            require(pkg.read("assets/" + filename) == (root / filename).read_bytes(),
-                    "Wrong keyboard attribution " + attribution)
-        lib = pkg.read("lib/arm64-v8a/liblocalscribe.so")
-        for method in ["mapAsset", "candidates", "release"]:
-            require(("Java_org_localscribe_KeyboardLexicon_" + method).encode() in lib,
-                    "Missing keyboard binding " + method)
-        model_files = {f for f in files if f.endswith(".onnx")}
-        if "--voice" in sys.argv:
-            require(model_files == {"assets/" + m["file"] for m in voice}, "Missing voice weights")
-            for m in voice:
-                digest = hashlib.sha256()
-                with pkg.open("assets/" + m["file"]) as data:
-                    for part in iter(lambda: data.read(1 << 20), b""):
-                        digest.update(part)
-                require(digest.hexdigest() == m["sha256"], "Unexpected voice model digest")
-            require("assets/licenses/Voice-models.txt" in files, "Missing attribution")
-            for method in ["open", "embed", "segments", "split", "close"]:
-                require(("Java_org_localscribe_VoiceEngine_" + method).encode() in lib,
-                        "Missing voice engine binding")
-        else:
-            require(not model_files, "Unexpected voice models in lightweight build")
-        assets = [s for s in files if s.startswith("assets/") and
-                  s.lower().endswith((".bin",".lsasr",".gguf",".pcm",".wav",".p12",".jks",".key",".token"))]
-        if flavor == "trial":
-            require(len(assets) == 2, "Expected exactly two trial weights")
-            for item in (base, fast):
-                key = "assets/" + item["filename"]
-                require(key in assets and pkg.getinfo(key).file_size == item["bytes"],
-                        "Unexpected trial model size")
-                digest = hashlib.sha256()
-                with pkg.open(key) as data:
-                    for block in iter(lambda: data.read(1 << 20), b""):
-                        digest.update(block)
-                require(digest.hexdigest() == item["sha256"], "Unexpected trial model digest")
-            require("assets/licenses/X-ASR.txt" in files, "Missing model notice")
-            require(pkg.read("assets/licenses/Whisper-weights.txt") ==
-                    (root / 'licenses/Whisper-weights.txt').read_bytes(), "Missing upstream license")
-        else:
-            require(not assets, "Standard build must not bundle weights or sensitive content")
-        print(flavor, apk.name, apk.stat().st_size, "bytes, models and libraries verified")
+        for attribution in (root / "licenses").glob("*.txt"):
+            require(pkg.read("assets/licenses/" + attribution.name) == attribution.read_bytes(),
+                    "Wrong attribution " + attribution.name)
+
+        weights = {"assets/x160.tar.bz2": fast["archive"]}
+        for filename in ("speaker.onnx", "segment.onnx"):
+            weights["assets/" + filename] = next(row for row in voice if row["file"] == filename)
+        extensions = (".onnx", ".onnx.data", ".bz2", ".bin", ".lsasr", ".gguf", ".pcm", ".wav",
+                      ".p12", ".jks", ".keystore", ".key", ".token")
+        require({f for f in files if f.lower().endswith(extensions)} == set(weights),
+                "Unexpected or missing weights or sensitive content")
+        for name, record in weights.items():
+            with pkg.open(name) as stream:
+                verify_weight(stream, record)
+        prefix = "lib/arm64-v8a/lib"
+        for name in ("localscribe", "sherpa-onnx-c-api", "onnxruntime"):
+            require(prefix + name + ".so" in files, "Missing " + name)
+        for name in files:
+            if not name.endswith(".so"):
+                continue
+            require(name.startswith(prefix), "Unexpected native library: " + name)
+            require(pkg.getinfo(name).compress_type == zipfile.ZIP_DEFLATED, "Uncompressed library: " + name)
+            data = pkg.read(name)
+            verify_elf(data, name)
+            if name == prefix + "localscribe.so":
+                for owner, methods in (("KeyboardLexicon", ("mapAsset", "candidates", "release")),
+                                       ("VoiceEngine", ("open", "embed", "segments", "split", "close")),
+                                       ("Session", ("packageKind",))):
+                    for method in methods:
+                        symbol = "Java_org_localscribe_" + owner + "_" + method
+                        require(symbol.encode() in data, "Missing JNI binding " + symbol)
+        size = apk.stat().st_size
+        print(apk.name, size, "bytes, models and libraries verified")
+        require(size <= 210_000_000, "APK exceeds 210 MB")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release", action="store_true")
+    parser.add_argument("--x160", type=Path, help="Verify the Java conversion result")
+    args = parser.parse_args()
+    if args.x160:
+        with args.x160.open("rb") as result:
+            verify_weight(result, fast)
+    variant = "release" if args.release else "preview"
+    apks = list((folder / variant).glob("*.apk"))
+    require(len(apks) == 1, "Expected a single " + variant + " APK")
+    verify_apk(apks[0])
