@@ -1,7 +1,9 @@
 <resources>
     <style name="LocalScribeTheme" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:colorAccent">#81DDC8</item>
-        <item name="android:windowBackground">#0E1918</item>
+        <item name="android:colorAccent">#B7B5FF</item>
+        <item name="android:windowBackground">#101119</item>
+        <item name="android:statusBarColor">#101119</item>
+        <item name="android:navigationBarColor">#1C1E2A</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>

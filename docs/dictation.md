@@ -1,5 +1,17 @@
 # 从打开应用到写回文字
 
+## 手机输入法 0.9
+
+打开主应用可直接进入「听写」。打字请到「键盘」页启用和试写，暂时不用给麦克风权限。另两页分别负责本机模型和偏好设置。[Android 界面](android.md) · [输入与手势](typing.md)
+
+| 场景 | 参考的公开操作 | LocalScribe 的处理 |
+| --- | --- | --- |
+| 说完就输入 | [Typeless](https://www.typeless.com/help/quickstart/dictate) 在键盘上点一次说话，再点一次停止 | 同一位置开始和停止。录音中显示电平、计时和取消，出现重要差异时先核对 |
+| 从打字切换到听写 | [Gboard](https://support.google.com/gboard/answer/2781851?co=GENIE.Platform%3DAndroid) 在键盘上方放麦克风，[候选词](https://support.google.com/gboard/answer/7068415)也在按键上方 | 拼写时显示候选词，确认后可以继续听写。Android 用同一行切换两种状态，保留字母键位置 |
+| 跨应用发起 | [Wispr Flow Android](https://wisprflow.ai/android) 提供随输入框出现的语音浮窗 | 保留输入法内的麦克风按钮，在键盘页引导启用，不需要悬浮窗权限。iOS 键盘页单独显示会话倒计时和结束按钮 |
+
+## 桌面与早期版本
+
 以下对照以公开操作指南和 LocalScribe 0.4 预览版为准。没有在同一台设备上测过三款竞品的识别耗时。示例图片由 macOS 的实际 SwiftUI 视图和虚构句子离屏生成，不包含用户语音或会话。
 
 | 阶段 | 竞品做法 | LocalScribe 之前的障碍 | 0.4 中的操作 |

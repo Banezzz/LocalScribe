@@ -21,6 +21,9 @@ import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import java.util.Locale;
+import org.localscribe.ImeKey.Face;
+import org.localscribe.ImeKey.Icon;
+import org.localscribe.TypingPanel.Bar;
 
 public final class DictationKeyboard extends InputMethodService implements Session.Display {
     private Session session;
@@ -28,7 +31,11 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     private KeyboardLexicon lexicon;
     private TypingPanel typing;
     private ScrollView voicePane;
-    private Button record, secondary, layout, emoji, previous;
+    private ImeKey record, secondary, menu, layout, emoji, previous;
+    private LinearLayout strip;
+    private TextView heading, presetTitle;
+    private String notice = "";
+    private boolean setupNeeded;
     private final Button[] presetButtons = new Button[Session.PRESETS.length + 1];
     private SpeechSwitch modes;
     private TextView status, route, latency, preview, seconds;
@@ -41,6 +48,10 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     private InputConnection connection;
     private final Handler timer = new Handler(Looper.getMainLooper());
     private long deadline;
+    private final Runnable resetNotice = () -> {
+        notice = "";
+        if (typing != null && shown != null && !locked() && !expanded) typing.drawChoices();
+    };
     private final Runnable expire = () -> {
         discard();
         state("等待超时，本次未插入。请重新听写", 0);
@@ -89,21 +100,27 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         return view;
     }
 
-    private Button key(LinearLayout row, String name, float weight, Runnable action) {
-        Button b = root.button(row, name, false, action);
-        b.setSingleLine();
-        b.setMinWidth(0);
-        b.setMinimumWidth(0);
-        b.setMinHeight(0);
-        b.setMinimumHeight(0);
-        b.setPadding(root.px(3), 0, root.px(3), 0);
-        b.setAutoSizeTextTypeUniformWithConfiguration(11, 15, 1, TypedValue.COMPLEX_UNIT_SP);
-        b.setContentDescription(name);
-        LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) b.getLayoutParams();
-        p.height = root.px(compact ? 40 : 48);
-        p.weight = weight;
-        p.leftMargin = row.getChildCount() == 1 ? 0 : root.px(5);
-        return b;
+    private ImeKey tool(LinearLayout row, String name, Icon icon, Runnable action) {
+        ImeKey key = new ImeKey(this);
+        key.face(Face.TOOL, true, compact);
+        key.setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, TypedValue.COMPLEX_UNIT_SP);
+        key.setContentDescription(name);
+        key.setTooltipText(name);
+        key.symbol(icon, 22);
+        key.setOnClickListener(v -> action.run());
+        row.addView(key, new LinearLayout.LayoutParams(0, -1, 1));
+        return key;
+    }
+
+    private void position(View view, boolean visible, int width, float weight) {
+        view.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (!visible) return;
+        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) view.getLayoutParams();
+        if (params.width != root.px(width) || params.weight != weight) {
+            params.width = root.px(width);
+            params.weight = weight;
+            view.setLayoutParams(params);
+        }
     }
 
     @Override public View onCreateInputView() {
@@ -115,6 +132,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         session = new Session(this, this, true);
         root = new Design(this, compact ? 3 : 5, Design.PAPER);
         root.setSaveFromParentEnabled(false);
+        root.setBackgroundColor(ImeKey.tray(this));
         // A bottom-anchored IME can draw behind the navigation bar on API 35.
         // Consume only the space this window still needs, once per insets update.
         int padding = root.getPaddingBottom();
@@ -135,33 +153,41 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
             view.setPadding(padding + left, padding, padding + right, padding + bottom);
             return insets;
         });
-        // The same toolbar stays in place while speech replaces the typing surface.
+        // Swap tools and candidates in a single fixed-height row. Switching
+        // between them must not move the letters under a fast typist's fingers.
         LinearLayout tools = row(root, 0);
-        previous = key(tools, "原键盘", 1.24f, this::back);
-        previous.setContentDescription("切回上个输入法，长按选择键盘");
+        tools.getLayoutParams().height = root.px(compact ? 40 : 48);
+        previous = tool(tools, "切回上个输入法，长按选择键盘", Icon.GLOBE, this::back);
         previous.setOnLongClickListener(v -> { picker(); return true; });
-        layout = key(tools, "九键", 1, () -> {
-            typing.switchLayout();
-        });
-        emoji = key(tools, "☺", .81f, () -> typing.emoji());
-        emoji.setContentDescription("表情键盘");
-        secondary = key(tools, "模式", 1, () -> {
+        menu = tool(tools, "键盘布局", Icon.GRID, () -> typing.showLayouts());
+        layout = tool(tools, "切换九键", null, () -> typing.switchLayout());
+        emoji = tool(tools, "表情键盘", Icon.SMILE, () -> typing.emoji());
+        strip = new LinearLayout(this);
+        strip.setGravity(Gravity.CENTER_VERTICAL);
+        tools.addView(strip, new LinearLayout.LayoutParams(0, -1, 1));
+        secondary = tool(tools, "模式与预设", Icon.TUNE, () -> {
             if (locked()) { discard(); return; }
             if (!typing.prepareSwitch()) return;
             expanded = !expanded;
             idle();
         });
-        record = key(tools, "开始听写", 1.96f, this::toggle);
-        FrameLayout surface = root.add(new FrameLayout(this), compact ? 2 : 4);
+        heading = label(tools, 14, 1);
+        heading.setGravity(Gravity.CENTER);
+        heading.setMaxLines(2);
+        heading.setEllipsize(TextUtils.TruncateAt.END);
+        heading.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        heading.setOnClickListener(v -> resetNotice.run());
+        record = tool(tools, "开始听写", Icon.MIC, this::toggle);
+        FrameLayout surface = root.add(new FrameLayout(this), compact ? 0 : 2);
         int height = getResources().getConfiguration().screenHeightDp;
         surface.getLayoutParams().height = root.px(compact
-                ? Math.max(154, Math.min(196, height - 157)) : height < 610 ? 224 : 248);
-        typing = new TypingPanel(this, lexicon, compact);
+                ? Math.max(128, Math.min(165, height - 154)) : height < 610 ? 182 : 206);
+        typing = new TypingPanel(this, lexicon, compact, strip);
         surface.addView(typing, new FrameLayout.LayoutParams(-1, -1));
         voicePane = new ScrollView(this);
         voicePane.setFillViewport(true);
         voicePane.setVisibility(View.GONE);
-        Design speech = new Design(this, compact ? 1 : 7, Design.PAPER);
+        Design speech = new Design(this, compact ? 6 : 12, -1);
         voicePane.addView(speech);
         surface.addView(voicePane, new FrameLayout.LayoutParams(-1, -1));
         info = row(speech, 0);
@@ -170,10 +196,13 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         route.setEllipsize(TextUtils.TruncateAt.END);
         route.setTypeface(Typeface.DEFAULT_BOLD);
         latency = label(info, 12, 0);
-        options = speech.add(new Design(this, 0, Design.PAPER), 0);
+        options = speech.add(new Design(this, 0, -1), 0);
         options.setVisibility(View.GONE);
         modes = new SpeechSwitch(options, session, this::mode);
+        presetTitle = options.title("文字处理", 12);
         shortcuts = options.add(new HorizontalScrollView(this), 4);
+        shortcuts.setHorizontalScrollBarEnabled(false);
+        shortcuts.setHorizontalFadingEdgeEnabled(true);
         LinearLayout items = new LinearLayout(this);
         shortcuts.addView(items);
         for (int i = 0; i < presetButtons.length; i++) {
@@ -193,9 +222,12 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         seconds = label(feedback, 14, 0);
         seconds.setTextColor(Design.tone(this, Design.ALERT));
         seconds.setTypeface(Typeface.DEFAULT_BOLD);
-        meter = new ImeLevel(this);
-        feedback.addView(meter, new LinearLayout.LayoutParams(root.px(72), root.px(20)));
+        meter = speech.add(new ImeLevel(this), compact ? 4 : 10);
+        meter.getLayoutParams().height = root.px(compact ? 30 : 48);
         preview = speech.preview();
+        preview.setTextColor(Design.tone(this, Design.INK));
+        preview.setTextSize(compact ? 15 : 17);
+        preview.setLineSpacing(root.px(2), 1f);
         preview.setSingleLine(false);
         preview.setMaxLines(compact ? 2 : 4);
         preview.setEllipsize(TextUtils.TruncateAt.END);
@@ -248,10 +280,73 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
                 && getCurrentInputConnection() == input;
     }
 
-    void layoutLabel() {
-        String name = typing.nine() ? "全拼" : "九键";
-        layout.setText(name);
-        layout.setContentDescription("切换" + name);
+    // While spelling, keep the full width for candidates. A continuation
+    // after selection still offers layout changes and one-tap dictation.
+    void tools(Bar bar) {
+        if (locked() || expanded) return;
+        boolean layouts = bar == Bar.LAYOUTS;
+        boolean idle = bar == Bar.IDLE;
+        boolean follow = bar == Bar.SUGGESTIONS;
+        boolean direct = !typing.canSwitch();
+        if (!idle && !notice.isEmpty()) {
+            notice = "";
+            timer.removeCallbacks(resetNotice);
+        }
+        boolean message = idle && !notice.isEmpty();
+        boolean normal = idle && !message;
+        boolean showLayout = !direct && (normal || follow);
+        boolean small = getResources().getConfiguration().screenWidthDp < 340
+                || getResources().getConfiguration().fontScale > 1.12f;
+        position(previous, normal, direct ? 44 : 0, direct ? 0 : 1);
+        position(menu, showLayout || layouts, layouts ? 72 : follow ? 44 : 0,
+                follow || layouts ? 0 : small ? 1 : 1.25f);
+        position(layout, showLayout, follow ? 44 : 0, follow ? 0 : 1);
+        position(emoji, normal && typing.canEmoji(), direct ? 44 : 0, direct ? 0 : 1);
+        position(strip, !idle && !layouts, 0, 1);
+        position(secondary, normal && allowed(shown) || bar == Bar.GESTURE,
+                direct || !idle ? 44 : 0, direct || !idle ? 0 : 1);
+        position(heading, layouts || message || normal && direct, 0, 1);
+        position(record, idle || follow || layouts, follow ? 48 : layouts ? 72 : small ? 84 : 94, 0);
+        if (menu.getVisibility() == View.VISIBLE) {
+            String title = layouts ? "返回键盘" : "键盘布局";
+            menu.setText(layouts ? "返回" : follow || small ? "" : "布局");
+            menu.symbol(layouts ? Icon.BACK : Icon.GRID, layouts || follow || small ? 21 : 17);
+            menu.setContentDescription(title);
+            menu.setTooltipText(title);
+        }
+        if (showLayout) {
+            String name = typing.nine() ? "全拼" : "九键";
+            layout.setText(name);
+            layout.setContentDescription("切换" + name);
+            layout.setTooltipText("切换" + name);
+        }
+        if (heading.getVisibility() == View.VISIBLE) {
+            heading.setText(layouts ? "键盘布局" : message ? notice : typing.directHint());
+            heading.setClickable(message);
+        }
+        if (record.getVisibility() == View.VISIBLE) {
+            boolean enable = allowed(shown);
+            record.setText(follow ? "" : !enable ? "仅手输" : setupNeeded && !layouts ? "启用" : "听写");
+            record.symbol(enable ? Icon.MIC : Icon.LOCK, follow ? 20 : 18);
+        }
+    }
+
+    private void speechTools(boolean live, boolean review, boolean busy, String control, String action) {
+        position(previous, false, 0, 0);
+        position(menu, false, 0, 0);
+        position(layout, false, 0, 0);
+        position(emoji, false, 0, 0);
+        position(strip, false, 0, 0);
+        position(secondary, true, 72, 0);
+        position(heading, true, 0, 1);
+        position(record, !review, live ? 120 : 96, 0);
+        secondary.setText(control);
+        secondary.symbol(expanded ? Icon.BACK : Icon.CLOSE, 18);
+        heading.setClickable(false);
+        heading.setText(review ? "核对后输入" : expanded ? "模式与预设" : live ? "听写中" : "听写");
+        boolean large = getResources().getConfiguration().fontScale > 1.12f;
+        record.setText(live && large ? "停止" : setupNeeded ? "启用" : action);
+        record.symbol(live ? Icon.STOP : busy ? null : Icon.MIC, 18);
     }
 
     private void back() {
@@ -321,8 +416,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     }
 
     private void idle() {
-        String issue = allowed(shown) ? setupIssue() : null;
-        state(issue == null ? "点一次录音，再点停止" : issue, 0);
+        state("", 0);
     }
 
     @Override public void state(String label, int level) {
@@ -332,13 +426,16 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         boolean review = comparison.pending();
         if (busy || review || !enabled) expanded = false;
         String setup = enabled && !busy && !review ? setupIssue() : null;
+        setupNeeded = setup != null;
         String description = enabled ? session.processing() : "LocalScribe · 仅手动输入";
         if (enabled && privateInput && session.voiceEnabled()) description = "只听我 · 私人输入 · 仅本机原文";
         route.setText(description);
         route.setTextColor(Design.tone(this, enabled && !privateInput && session.engine() == 2
                 ? Design.ALERT : Design.JADE));
-        info.setVisibility(compact && (review || expanded) ? View.GONE : View.VISIBLE);
-        status.setText(enabled ? label : "此输入框仅支持手动输入");
+        info.setVisibility(review || compact && expanded ? View.GONE : View.VISIBLE);
+        String message = label.isEmpty() && setup != null ? setup : label;
+        status.setText(enabled ? message : "此输入框仅支持手动输入");
+        status.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
         status.setTextColor(Design.tone(this, live ? Design.RED : (review || setup != null) ? Design.ALERT : Design.INK));
         status.setAccessibilityLiveRegion(live || review ? View.ACCESSIBILITY_LIVE_REGION_NONE : View.ACCESSIBILITY_LIVE_REGION_POLITE);
         meter.setVisibility(live ? View.VISIBLE : View.GONE);
@@ -346,6 +443,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         modes.update(review);
         options.setVisibility(expanded ? View.VISIBLE : View.GONE);
         shortcuts.setVisibility(privateInput ? View.GONE : View.VISIBLE);
+        presetTitle.setVisibility(shortcuts.getVisibility());
         if (expanded && !privateInput) {
             int preset = session.prefs.getInt("shortcut", -1);
             if (session.engine() == 0) preset = 0;
@@ -359,27 +457,30 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         typing.setVisibility(speaking ? View.GONE : View.VISIBLE);
         voicePane.setVisibility(speaking ? View.VISIBLE : View.GONE);
         if (speaking) voicePane.scrollTo(0, 0);
-        layoutLabel();
-        layout.setEnabled(!speaking && typing.canSwitch());
-        emoji.setEnabled(!speaking && typing.canEmoji());
-        layout.setAlpha(layout.isEnabled() ? 1f : .45f);
-        emoji.setAlpha(emoji.isEnabled() ? 1f : .45f);
         String action = !enabled ? "仅手输" : review ? "待核对" : live ? "停止并输入"
                 : busy ? "处理中…" : setup != null ? "打开主应用" : "开始听写";
-        record.setText(action);
         record.setContentDescription(action);
+        record.setTooltipText(setup != null ? setup : action);
         record.setEnabled(enabled && !review && (!busy || live));
         record.setKeepScreenOn(live);
-        Design.paint(record, true, live);
-        record.setAlpha(record.isEnabled() ? 1f : .54f);
+        record.face(live ? Face.STOP : enabled ? Face.ACTION : Face.TOOL, true, compact);
+        record.setAlpha(record.isEnabled() ? 1f : .65f);
         String control = review ? "放弃" : busy ? "取消" : expanded ? "收起" : "模式";
-        secondary.setText(control);
         secondary.setContentDescription(!locked() && !expanded && !privateInput ? "模式与预设" : control);
+        secondary.setTooltipText(secondary.getContentDescription());
         secondary.setEnabled(enabled || locked());
-        secondary.setAlpha(secondary.isEnabled() ? 1f : .45f);
-        if (!speaking) {
-            boolean prompt = label.equals("点一次录音，再点停止");
-            typing.hint(prompt ? description : label + latency.getText(), prompt && !privateInput);
+        timer.removeCallbacks(resetNotice);
+        notice = "";
+        if (speaking) {
+            speechTools(live, review, busy, control, action);
+        } else {
+            secondary.setText("");
+            secondary.symbol(Icon.TUNE, 22);
+            if (enabled && !label.isEmpty() && !label.equals("已取消")) {
+                notice = label + latency.getText();
+                timer.postDelayed(resetNotice, 4000);
+            }
+            typing.drawChoices();
         }
         if (!busy && !review && target != null) {
             // Session.finish emits state before its synchronous result callback.
@@ -445,6 +546,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     private void endField() {
         discard();
         if (typing != null) typing.detach();
+        timer.removeCallbacks(resetNotice);
         shown = null;
     }
 

@@ -28,7 +28,10 @@ final class KeyboardViewController: UIInputViewController {
     private var pulse: BridgePulse?
     private var heartbeat = Date.distantPast
     private var messageUntil = Date.distantPast
-    private let accent = UIColor(red: 0.02, green: 0.42, blue: 0.38, alpha: 1)
+    private let accent = MobilePalette.accent
+    private let voiceMark = UIImageView()
+    private let voiceClock = UILabel()
+    private var microphoneWidth: NSLayoutConstraint?
 
     private let board = TypingBoard()
     private let voicePanel = UIStackView()
@@ -69,7 +72,7 @@ final class KeyboardViewController: UIInputViewController {
             ?? (defaults.bool(forKey: "manual.nine") ? .nine : .pinyin)
         layout.englishMode = defaults.string(forKey: "manual.english").flatMap(TypingLayout.English.init(rawValue:))
             ?? (defaults.bool(forKey: "manual.directEnglish") ? .direct : .completion)
-        view.backgroundColor = .secondarySystemBackground
+        view.backgroundColor = MobilePalette.keyboard
         let body = UIView()
         let stack = UIStackView(arrangedSubviews: [bar, hint, body])
         stack.axis = .vertical
@@ -95,77 +98,107 @@ final class KeyboardViewController: UIInputViewController {
                 child.trailingAnchor.constraint(equalTo: body.trailingAnchor)
             ])
         }
-        let strip = bar.heightAnchor.constraint(equalToConstant: 41)
+        let strip = bar.heightAnchor.constraint(equalToConstant: 44)
         strip.priority = .defaultHigh
         strip.isActive = true
-        bar.spacing = 3
+        bar.spacing = 2
         bar.semanticContentAttribute = .forceLeftToRight
         for child in [globe, tools, candidates, presets, cancel, record] as [UIView] { bar.addArrangedSubview(child) }
         globe.setImage(UIImage(systemName: "globe"), for: .normal)
         globe.accessibilityLabel = "切换系统键盘"
-        globe.tintColor = .label
+        globe.tintColor = MobilePalette.ink
         globe.addTarget(self, action: #selector(cancelTapped), for: .touchDown)
         globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
-        width(globe, 34)
+        width(globe, 39)
         tools.spacing = 1
         let left = tool("chevron.left", "光标左移") { [weak self] in self?.move(-1) }
         let right = tool("chevron.right", "光标右移") { [weak self] in self?.move(1) }
         emoji.setImage(UIImage(systemName: "face.smiling"), for: .normal)
-        emoji.tintColor = .label
+        emoji.tintColor = MobilePalette.ink
         emoji.accessibilityLabel = "表情键盘"
         emoji.addTarget(self, action: #selector(toggleEmoji), for: .touchUpInside)
         layoutSwitch.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
-        layoutSwitch.tintColor = accent
+        layoutSwitch.tintColor = MobilePalette.ink
+        layoutSwitch.setImage(UIImage(systemName: "chevron.down", withConfiguration:
+            UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)), for: .normal)
+        layoutSwitch.semanticContentAttribute = .forceRightToLeft
         layoutSwitch.titleLabel?.adjustsFontSizeToFitWidth = true
         layoutSwitch.showsMenuAsPrimaryAction = true
         for child in [layoutSwitch, emoji, left, right] { tools.addArrangedSubview(child) }
-        for button in [emoji, left, right] { width(button, 31) }
-        let modeWidth = layoutSwitch.widthAnchor.constraint(greaterThanOrEqualToConstant: 46)
+        for button in [emoji, left, right] {
+            let size = button.widthAnchor.constraint(greaterThanOrEqualToConstant: 38)
+            size.priority = .defaultHigh
+            size.isActive = true
+            button.setContentHuggingPriority(UILayoutPriority(200), for: .horizontal)
+        }
+        left.widthAnchor.constraint(equalTo: right.widthAnchor).isActive = true
+        // The emoji switch disappears for URL, numeric and secure fields.
+        let equalEmoji = emoji.widthAnchor.constraint(equalTo: left.widthAnchor)
+        equalEmoji.priority = UILayoutPriority(740)
+        equalEmoji.isActive = true
+        let modeWidth = layoutSwitch.widthAnchor.constraint(greaterThanOrEqualToConstant: 54)
         modeWidth.priority = .defaultHigh
         modeWidth.isActive = true
 
         candidates.spacing = 1
         raw.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
         raw.titleLabel?.lineBreakMode = .byTruncatingHead
-        raw.tintColor = .label
-        raw.backgroundColor = .tertiarySystemFill
-        raw.layer.cornerRadius = 7
+        raw.tintColor = MobilePalette.ink
+        raw.backgroundColor = MobilePalette.tool
+        raw.layer.cornerRadius = 10
         raw.addTarget(self, action: #selector(showSpelling), for: .touchUpInside)
-        width(raw, 62)
-        more.tintColor = .label
+        width(raw, 60)
+        more.tintColor = MobilePalette.ink
         more.addTarget(self, action: #selector(toggleCandidates), for: .touchUpInside)
         let clear = tool("xmark.circle", "取消当前输入") { [weak self] in self?.discardComposition() }
-        width(clear, 34)
-        width(more, 32)
+        width(clear, 36)
+        width(more, 36)
         for child in [raw, suggestions, more, clear] as [UIView] { candidates.addArrangedSubview(child) }
         hint.font = .systemFont(ofSize: 12, weight: .medium)
         hint.textAlignment = .center
-        hint.textColor = .secondaryLabel
+        hint.textColor = MobilePalette.ink
         hint.numberOfLines = 2
         hint.isHidden = true
 
         presets.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
         presets.titleLabel?.adjustsFontSizeToFitWidth = true
         presets.showsMenuAsPrimaryAction = true
-        width(presets, 59)
-        record.layer.cornerRadius = 10
+        presets.tintColor = accent
+        presets.titleLabel?.numberOfLines = 2
+        presets.titleLabel?.textAlignment = .center
+        width(presets, 68)
+        record.layer.cornerRadius = 20
+        record.layer.cornerCurve = .continuous
+        record.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold), forImageIn: .normal)
         record.setTitleColor(.white, for: .normal)
         record.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
         record.titleLabel?.adjustsFontSizeToFitWidth = true
         record.addTarget(self, action: #selector(toggle), for: .touchUpInside)
         cancel.setTitle("取消", for: .normal)
-        cancel.tintColor = .label
+        cancel.tintColor = MobilePalette.ink
         cancel.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
         width(cancel, 60)
-        let minimum = record.widthAnchor.constraint(greaterThanOrEqualToConstant: 68)
-        minimum.priority = .defaultHigh
-        minimum.isActive = true
+        let compact = record.widthAnchor.constraint(equalToConstant: 54)
+        compact.priority = UILayoutPriority(998)
+        microphoneWidth = compact
         record.setContentHuggingPriority(.defaultLow, for: .horizontal)
         tools.setContentHuggingPriority(UILayoutPriority(100), for: .horizontal)
         voicePanel.axis = .vertical
-        voicePanel.spacing = 4
+        voicePanel.spacing = 6
+        voicePanel.isLayoutMarginsRelativeArrangement = true
+        voicePanel.directionalLayoutMargins = .init(top: 6, leading: 10, bottom: 6, trailing: 10)
+        voicePanel.backgroundColor = MobilePalette.surface
+        voicePanel.layer.cornerRadius = 16
+        voiceMark.contentMode = .center
+        voiceMark.isAccessibilityElement = false
+        voiceMark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 25, weight: .medium)
+        voiceClock.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+        voiceClock.textColor = MobilePalette.muted
+        voiceClock.textAlignment = .center
+        voicePanel.addArrangedSubview(voiceMark)
+        voicePanel.addArrangedSubview(voiceClock)
         titleLabel.textAlignment = .center
-        titleLabel.textColor = .secondaryLabel
+        titleLabel.textColor = MobilePalette.ink
         titleLabel.font = .systemFont(ofSize: 15, weight: .medium)
         titleLabel.numberOfLines = 3
         titleLabel.adjustsFontSizeToFitWidth = true
@@ -178,12 +211,24 @@ final class KeyboardViewController: UIInputViewController {
         preview.isEditable = false
         preview.isSelectable = false
         preview.font = .systemFont(ofSize: 15)
-        preview.layer.cornerRadius = 8
+        preview.backgroundColor = MobilePalette.paper
+        preview.textColor = MobilePalette.ink
+        preview.layer.cornerRadius = 10
         compare.addArrangedSubview(preview)
         keep.addTarget(self, action: #selector(choose(_:)), for: .touchUpInside)
         accept.addTarget(self, action: #selector(choose(_:)), for: .touchUpInside)
         let options = UIStackView(arrangedSubviews: [keep, accept])
         options.distribution = .fillEqually
+        options.spacing = 8
+        for button in [keep, accept] {
+            button.backgroundColor = MobilePalette.selection
+            button.layer.cornerRadius = 10
+            button.tintColor = accent
+            button.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+        }
+        let optionHeight = options.heightAnchor.constraint(equalToConstant: 42)
+        optionHeight.priority = .defaultHigh
+        optionHeight.isActive = true
         compare.addArrangedSubview(options)
         voicePanel.addArrangedSubview(compare)
         let panel = compare.heightAnchor.constraint(equalTo: body.heightAnchor, multiplier: 0.74)
@@ -200,7 +245,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         let wide = traitCollection.verticalSizeClass == .compact
-        let ideal: CGFloat = wide ? 202 : (traitCollection.userInterfaceIdiom == .pad ? 306 : 266)
+        let ideal: CGFloat = wide ? 206 : (traitCollection.userInterfaceIdiom == .pad ? 306 : 270)
         if height?.constant != ideal { height?.constant = ideal }
     }
 
@@ -212,7 +257,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func tool(_ symbol: String, _ label: String, _ handler: @escaping () -> Void) -> UIButton {
         let button = UIButton(type: .system)
-        button.tintColor = .label
+        button.tintColor = MobilePalette.ink
         button.setImage(UIImage(systemName: symbol), for: .normal)
         button.accessibilityLabel = label
         button.addAction(UIAction { _ in handler() }, for: .touchUpInside)
@@ -393,10 +438,12 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: - Local typing
 
-    private func notice(_ text: String) {
+    private func notice(_ text: String, guidance: Bool = false) {
         hint.text = text
+        hint.numberOfLines = guidance ? 0 : 2
         hint.isHidden = false
-        messageUntil = Date().addingTimeInterval(3)
+        messageUntil = Date().addingTimeInterval(guidance ? 8 : 3)
+        if guidance { UIAccessibility.post(notification: .announcement, argument: text) }
     }
 
     private func refreshKeyboard() {
@@ -406,11 +453,14 @@ final class KeyboardViewController: UIInputViewController {
         voicePanel.isHidden = !voice
         candidates.isHidden = !composing
         tools.isHidden = voice || composing
-        record.isHidden = secure || layout.numeric || (candidateMode && view.bounds.width < 375)
+        // A pending spelling cannot be dictated over. Give those pixels back
+        // to the candidates, keeping the mic for idle and follow-up words.
+        record.isHidden = secure || layout.numeric || candidateMode
+        microphoneWidth?.isActive = !voice && !record.isHidden
         if composing || voice { presets.isHidden = true }
         layoutSwitch.isHidden = layout.field != .text
         emoji.isHidden = layout.field != .text
-        let keyTitle = layout.name + " ▾"
+        let keyTitle = layout.name + " "
         if layoutSwitch.currentTitle != keyTitle || layoutSwitch.menu == nil {
             layoutSwitch.setTitle(keyTitle, for: .normal)
             layoutSwitch.accessibilityLabel = "当前" + layout.name + "，切换输入方式"
@@ -741,8 +791,9 @@ final class KeyboardViewController: UIInputViewController {
         guard eligible, let status = bridge?.readStatus(), status.menu.remaining() > 0 else {
             if job != nil { endJob("会话已结束") }
             else {
-                notice(hasFullAccess ? "请先在 LocalScribe 开启键盘会话，再返回输入框" :
-                       "本地键入无需完全访问。跨应用听写需先允许完全访问，并在主 App 开启会话。")
+                let help = hasFullAccess ? "打开 LocalScribe 的「键盘」页，开启 3 分钟会话后返回。" :
+                    "打字无需完全访问。听写需在系统设置允许完全访问，再到 LocalScribe 的「键盘」页开启会话。"
+                notice(help, guidance: true)
             }
             return
         }
@@ -858,7 +909,7 @@ final class KeyboardViewController: UIInputViewController {
             case .verification, .review:
                 guard let choices = reply.choices else { endJob(); return }
                 titleLabel.text = choices.reason + " · 未自动写入"
-                titleLabel.textColor = .systemOrange
+                titleLabel.textColor = MobilePalette.warning
                 let firstLabel = choices.speech ? "X-ASR 初稿" : "原文"
                 let secondLabel = choices.speech ? "Qwen3-ASR 校对" : "建议"
                 preview.text = firstLabel + "\n" + (choices.first.isEmpty ? "未识别" : choices.first)
@@ -881,7 +932,9 @@ final class KeyboardViewController: UIInputViewController {
 
     private func configure(_ menu: KeyboardBridge.Menu) {
         guard menu.labels.indices.contains(preset) else { return }
-        presets.setTitle(menu.labels[preset] + (menu.labels.count > 1 ? " ▾" : ""), for: .normal)
+        let label = menu.labels[preset]
+        presets.setTitle(label.replacingOccurrences(of: " · ", with: "\n") + (menu.labels.count > 1 ? " ▾" : ""), for: .normal)
+        presets.accessibilityLabel = "当前听写预设，" + label
         presets.menu = UIMenu(children: menu.labels.enumerated().map { index, label in
             UIAction(title: label, state: preset == index ? .on : .off) { [weak self] _ in
                 guard let self, self.job == nil, self.menu == menu else { return }
@@ -901,43 +954,55 @@ final class KeyboardViewController: UIInputViewController {
         presets.isEnabled = (menu?.labels.count ?? 0) > 1
         cancel.isHidden = job == nil
         refreshKeyboard()
+        voiceClock.isHidden = job == nil || !compare.isHidden
+        voiceMark.isHidden = voiceClock.isHidden
         if !compare.isHidden {
             record.isEnabled = false
             record.accessibilityLabel = nil
-            record.backgroundColor = .systemOrange.withAlphaComponent(0.14)
-            record.setTitleColor(.label, for: .disabled)
-            record.setTitle("请核对后选择 · \(status?.responseSeconds() ?? 0) 秒", for: .normal)
+            record.setImage(nil, for: .normal)
+            record.backgroundColor = MobilePalette.warning.withAlphaComponent(0.12)
+            record.setTitleColor(MobilePalette.warning, for: .disabled)
+            record.setTitle("请选择要插入的文字 · 剩余 \(status?.responseSeconds() ?? 0) 秒", for: .normal)
             return
         }
         let listening = job?.action == .start && status?.phase == .listening
         record.setTitleColor(.white, for: .disabled)
-        let ready = status?.phase == .idle && job == nil
-        let waiting = job != nil && !listening
-        record.isEnabled = job == nil || listening
-        record.backgroundColor = listening ? .systemRed : (ready ? accent : .systemGray)
-        let buttonLabel = listening ? "停止并转录" : (waiting ? "处理中…" : (ready ? "开始听写" : "听写说明"))
-        record.setTitle(buttonLabel, for: .normal)
-        guard job != nil else {
+        guard let active = job else {
+            let ready = status?.phase == .idle
+            record.isEnabled = true
+            record.backgroundColor = ready ? MobilePalette.action : MobilePalette.selection
+            record.tintColor = ready ? .white : accent
+            record.setImage(UIImage(systemName: ready ? "mic.fill" : "mic"), for: .normal)
+            record.setTitle(nil, for: .normal)
             record.accessibilityLabel = ready ? "开始听写，主 App 会话剩余 \(status?.menu.remaining() ?? 0) 秒" : "如何开启听写"
             return
         }
         record.accessibilityLabel = nil
+        record.isEnabled = listening
+        record.backgroundColor = listening ? MobilePalette.recording : MobilePalette.action
+        record.tintColor = .white
+        record.setImage(UIImage(systemName: listening ? "stop.fill" : "waveform"), for: .normal)
+        record.setTitle(listening ? "  停止并转录" : "  处理中", for: .normal)
         let left = status?.menu.remaining() ?? 0
         let clock = String(format: "%02d:%02d", left / 60, left % 60)
-        titleLabel.textColor = left > 0 && left <= 20 ? .systemOrange : .secondaryLabel
-        if let active = job, listening {
+        voiceClock.textColor = left <= 20 ? MobilePalette.warning : MobilePalette.muted
+        voiceMark.tintColor = listening ? MobilePalette.recording : accent
+        voiceMark.image = UIImage(systemName: listening ? "waveform" : "text.alignleft")
+        titleLabel.textColor = MobilePalette.ink
+        if listening {
             let seconds = Int(Date().timeIntervalSince(active.started))
-            let label = status?.menu.labels[active.preset] ?? "本机录音"
+            voiceClock.text = "已录 \(seconds) 秒  ·  会话剩余 " + clock
             if let envelope = status?.response,
                case let .preview(text)? = try? KeyboardBridge.decrypt(envelope, key: active.key,
                     request: active.request, ticket: active.ticket) {
-                titleLabel.text = (left <= 20 ? "剩余 " + clock : "\(seconds) 秒") + "  ·  " + text
+                titleLabel.text = String(text.suffix(100))
             } else {
-                titleLabel.text = label + "  ·  已录 \(seconds) 秒  ·  会话剩余 " + clock
+                titleLabel.text = "正在听  ·  " + (status?.menu.labels[active.preset] ?? "本机录音")
             }
         } else {
             let processing = status?.menu.verifies == true ? "正在本机校对" : "正在本机转录"
-            titleLabel.text = job?.action == .stop ? processing + " · 剩余 " + clock : "正在连接主 App"
+            voiceClock.text = "会话剩余 " + clock
+            titleLabel.text = job?.action == .stop ? processing : "正在连接主 App"
         }
     }
 }

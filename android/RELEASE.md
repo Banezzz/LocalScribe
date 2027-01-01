@@ -1,6 +1,6 @@
 # Android 发布候选签名
 
-[Sign Android release candidates](../.github/workflows/sign-android.yml) 仅接受在 `Banezzz/LocalScribe` 上手动选择 `main` 的运行。工作流仅构建一个离线 Release APK，验签后保留供人工核对。应用名为 LocalScribe 输入法，包名为 `org.localscribe.keyboard`，版本为 `0.8.0-preview.1`（versionCode 8），支持 Android 8.0 及以上的 arm64-v8a 设备。它不会创建 GitHub Release、提交应用商店、生成签名密钥或修改仓库内容。
+[Sign Android release candidates](../.github/workflows/sign-android.yml) 仅接受在 `Banezzz/LocalScribe` 上手动选择 `main` 的运行。工作流仅构建一个离线 Release APK，验签后保留供人工核对。应用名为 LocalScribe 输入法，包名为 `org.localscribe.keyboard`，版本为 `0.9.0-preview.1`（versionCode 9），支持 Android 8.0 及以上的 arm64-v8a 设备。它不会创建 GitHub Release、提交应用商店、生成签名密钥或修改仓库内容。
 
 ## 一次性配置
 

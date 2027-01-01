@@ -2,7 +2,23 @@
 
 按一下录音，再按一下停止。LocalScribe 在设备上识别语音，按你选的预设整理文字，再写回原来的输入框。你可以只用语音模型，也可以再配一个本地或自托管的指令模型。
 
-**[下载 Android APK](https://github.com/Banezzz/LocalScribe/releases/download/mobile-v0.8.0-preview.1/LocalScribe-Android-arm64.apk)** · **[手机输入法 0.8](docs/typing.md)** · **[Android 安装](docs/android.md)** · **[只听我](docs/voice.md)** · **桌面 0.4 预览版** · [下载安装包](https://github.com/Banezzz/LocalScribe/releases) · [ASR 最低配置与内存实测](docs/hardware.md) · [模型下载](models/README.md) · [各端构建](BUILD.md) · [自部署](server/README.md) · [隐私边界](PRIVACY.md) · [MITNC-1.0](LICENSE)
+**[下载 Android APK](https://github.com/Banezzz/LocalScribe/releases/download/mobile-v0.9.0-preview.1/LocalScribe-Android-arm64.apk)** · **[手机输入法 0.9](docs/typing.md)** · **[Android 安装](docs/android.md)** · **[只听我](docs/voice.md)** · **桌面 0.4 预览版** · [下载安装包](https://github.com/Banezzz/LocalScribe/releases) · [ASR 最低配置与内存实测](docs/hardware.md) · [模型下载](models/README.md) · [各端构建](BUILD.md) · [自部署](server/README.md) · [隐私边界](PRIVACY.md) · [MITNC-1.0](LICENSE)
+
+### 手机输入法
+
+在「键盘」页启用输入法后，可以直接试打。点麦克风开始听写，原位再点一次结束。拼写时工具栏让位给候选词，按键留在原处。
+
+| 听写 | 键盘 | 模型 | 设置 |
+| --- | --- | --- | --- |
+| [![开始听写](docs/android-home.png)](docs/android-home.png) | [![启用与试写](docs/android-setup.png)](docs/android-setup.png) | [![本机模型](docs/android-models.png)](docs/android-models.png) | [![设置](docs/android-settings.png)](docs/android-settings.png) |
+
+| 待机 | 输入拼音 | 深色大字号 |
+| --- | --- | --- |
+| [![工具栏](docs/android-keyboard.png)](docs/android-keyboard.png) | [![拼音选词](docs/typing-pinyin.png)](docs/typing-pinyin.png) | [![深色键盘](docs/typing-dark.png)](docs/typing-dark.png) |
+
+以上为 Android 15 模拟器渲染。iOS 主应用也分四页，键盘听写需要在「键盘」页开启限时会话。[使用与设置](docs/typing.md) · [界面设计对照](docs/dictation.md)
+
+### 桌面听写
 
 | 首次打开 | 实时转录 | 校对差异 |
 | --- | --- | --- |
@@ -10,7 +26,7 @@
 
 [操作指南与竞品对照](docs/dictation.md) · [深色模式](docs/dark.png) · [中文和中英混合实测](docs/benchmarks.md)　图为 macOS 界面和模拟内容。
 
-Android 与 iOS 的[日常输入法](docs/typing.md)支持全拼、简拼、九键、五笔 86、中文单字手写、英文滑行、英文候选、数字、符号和表情。本机选词默认关闭，可在键盘中开启或清除。输入 `nihao` 或 `nh`，按空格选「你好」。打字无需语音模型或麦克风。想接着说话时，确认选词后点「开始听写」。iOS 仍需自行构建签名。
+Android 与 iOS 的[日常输入法](docs/typing.md)支持全拼、简拼、九键、五笔 86、中文单字手写、英文滑行、英文候选、数字、符号和表情。本机选词默认关闭，可在键盘中开启或清除。输入 `nihao` 或 `nh`，按空格选「你好」。打字无需语音模型或麦克风。想接着说话时，确认选词后点麦克风。iOS 仍需自行构建签名。
 
 Android 支持可选的[本机声纹筛选](docs/voice.md)。录入三段自己的声音后，主应用和语音键盘按段核对说话人。需要处理两人同时说话时，可另行导入约 91 MB 的分离模型，分离后的结果需要核对。默认关闭，模板不参与同步。
 
@@ -68,7 +84,7 @@ Git Hub=>GitHub
 | macOS 14+ | 菜单栏或 ⌃⌥Space 切换，⌃⌥D 按住说话，⌃⌥Esc 取消 | 写回默认关闭。开启后需授权辅助功能。⌃⌥E 只在本机 LLM 模式下按口述指令编辑可写选区 |
 | Windows x64 | Ctrl+Shift+F8 切换，F9 配合同样的修饰键按住说话，F7 配合同样的修饰键取消 | 显式开启后只向可确认的原编辑控件输入单行文字。多行和无法确认的目标留在窗口里 |
 | iOS 17+ | 添加键盘即可打字，跨应用听写先在主 App 开启会话 | 键盘语音需要完全访问和主 App 麦克风会话。会话为 3 分钟，届时会取消在途任务。密码框和禁用第三方键盘的 App 不可用 |
-| Android 8+ arm64 | 在主应用「试用输入法」里启用并选择键盘 | [唯一的 APK](docs/android.md) 内置 X-ASR 和声纹筛选模型，无联网权限。其他模型可离线导入 |
+| Android 8+ arm64 | 在主应用「键盘」页启用并选择键盘 | [唯一的 APK](docs/android.md) 内置 X-ASR 和声纹筛选模型，无联网权限。其他模型可离线导入 |
 
 ## 表达方式
 

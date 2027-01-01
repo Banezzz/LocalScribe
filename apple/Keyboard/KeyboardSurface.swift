@@ -30,6 +30,65 @@ private final class LetterKey: UIButton {
         if let touch = touches.first { trace?(touch, event) }
     }
 
+    // Visible gaps between keys belong to their nearest key, including when
+    // the fingers are wider than the keycaps on narrow screens.
+    var touchCell = CGRect.zero
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        touchCell.contains(point)
+    }
+
+    func style(_ key: TypingLayout.Key, state: TypingLayout) {
+        let symbol: String?
+        let fill: UIColor
+        let text: UIColor
+        var size: CGFloat = 15
+        var weight: UIFont.Weight = .medium
+        switch key.action {
+        case .backspace: symbol = "delete.left"
+        case .undoStroke: symbol = "arrow.uturn.backward"
+        case .shift:
+            symbol = state.shift == .locked ? "capslock.fill" : (state.shift == .once ? "shift.fill" : "shift")
+        case .enter where key.title == "换行": symbol = "return"
+        default: symbol = nil
+        }
+        switch key.action {
+        case .enter:
+            fill = MobilePalette.action
+            text = .white
+            weight = .semibold
+        case .space:
+            fill = MobilePalette.key
+            text = state.composing ? MobilePalette.accent : MobilePalette.muted
+        case .letter, .write:
+            fill = MobilePalette.key
+            text = MobilePalette.ink
+            if state.keypad && state.page == .letters && key.title.count > 1 {
+                size = 16
+            } else if key.title.count == 1 {
+                size = 23
+                weight = .regular
+            }
+        case .page(let page) where page == state.page:
+            fill = MobilePalette.selection
+            text = MobilePalette.accent
+        case .shift where state.shift != .lower:
+            fill = MobilePalette.key
+            text = MobilePalette.accent
+        default:
+            fill = MobilePalette.tool
+            text = MobilePalette.ink
+        }
+        let icon = symbol.flatMap { UIImage(systemName: $0, withConfiguration:
+            UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)) }
+        setImage(icon, for: .normal)
+        setTitle(icon == nil ? key.title : nil, for: .normal)
+        titleLabel?.font = .systemFont(ofSize: size, weight: weight)
+        backgroundColor = fill
+        tintColor = text
+        setTitleColor(text, for: .normal)
+        alpha = 1
+    }
+
     var accessiblePress: (() -> Void)?
     override func accessibilityActivate() -> Bool {
         guard isEnabled, let accessiblePress else { return false }
@@ -49,7 +108,7 @@ final class TypingBoard: UIView {
     private lazy var pad: WritingPad = {
         let pad = WritingPad(frame: .zero)
         pad.isExclusiveTouch = true
-        pad.backgroundColor = .secondarySystemGroupedBackground
+        pad.backgroundColor = MobilePalette.key
         pad.layer.cornerRadius = 8
         pad.clipsToBounds = true
         pad.onAction = { [weak self] in self?.onAction?($0) }
@@ -91,10 +150,10 @@ final class TypingBoard: UIView {
 
     private func makeKey() -> LetterKey {
         let button = LetterKey(frame: .zero)
-        button.layer.cornerRadius = 6
+        button.layer.cornerRadius = 8
         button.layer.cornerCurve = .continuous
         button.layer.shadowOffset = CGSize(width: 0, height: 1)
-        button.layer.shadowOpacity = 0.18
+        button.layer.shadowOpacity = 0.14
         button.layer.shadowRadius = 0
         button.titleLabel?.adjustsFontSizeToFitWidth = true
         button.titleLabel?.minimumScaleFactor = 0.5
@@ -142,20 +201,7 @@ final class TypingBoard: UIView {
                     if scrub.view !== button { button.addGestureRecognizer(scrub) }
                     if !state.composing { button.accessibilityHint = "左右滑动移动光标" }
                 }
-                button.setTitle(key.title, for: .normal)
-                let selected: Bool
-                let normal: Bool
-                switch key.action {
-                case .shift: selected = state.shift != .lower; normal = false
-                case .page(let page): selected = page == state.page; normal = false
-                case .letter, .write, .space: selected = false; normal = true
-                default: selected = false; normal = false
-                }
-                let font: CGFloat = key.title.count == 1 ? 22 : (state.keypad && normal ? 17 : 15)
-                button.titleLabel?.font = .systemFont(ofSize: font, weight: selected ? .semibold : .regular)
-                button.setTitleColor(selected ? .white : .label, for: .normal)
-                button.backgroundColor = selected ? .systemTeal : (normal ? .secondarySystemGroupedBackground : .systemGray4)
-                button.alpha = 1
+                button.style(key, state: state)
             }
         }
         setNeedsLayout()
@@ -178,9 +224,10 @@ final class TypingBoard: UIView {
             for c in row.indices {
                 let width = CGFloat(row[c].weight) * unit
                 let button = buttons[r][c]
-                button.frame = CGRect(x: x, y: CGFloat(r) * h, width: width, height: h)
-                    .insetBy(dx: bounds.width < 360 ? 1.5 : 2.5, dy: h < 42 ? 2 : 3).integral
-                button.layer.shadowPath = UIBezierPath(roundedRect: button.bounds, cornerRadius: 6).cgPath
+                let cell = CGRect(x: x, y: CGFloat(r) * h, width: width, height: h)
+                button.frame = cell.insetBy(dx: bounds.width < 360 ? 2 : 3, dy: h < 42 ? 2 : 3.5).integral
+                button.touchCell = cell.offsetBy(dx: -button.frame.minX, dy: -button.frame.minY)
+                button.layer.shadowPath = UIBezierPath(roundedRect: button.bounds, cornerRadius: 8).cgPath
                 x += width
             }
         }
@@ -244,7 +291,7 @@ final class TypingBoard: UIView {
             if let first = trailPoints.first { path.move(to: first) }
             for point in trailPoints.dropFirst() { path.addLine(to: point) }
             trail.fillColor = nil
-            trail.strokeColor = UIColor.systemTeal.withAlphaComponent(0.65).cgColor
+            trail.strokeColor = MobilePalette.accent.resolvedColor(with: traitCollection).withAlphaComponent(0.65).cgColor
             trail.lineWidth = 5
             trail.lineCap = .round
             trail.lineJoin = .round
@@ -269,7 +316,7 @@ final class TypingBoard: UIView {
         let touch = held[ObjectIdentifier(button)]
         cancel(button)
         guard let (stroke, title) = touch, stroke != .backspace, stroke == action(button),
-              button.currentTitle == title else { return }
+              (button.currentTitle ?? "") == title else { return }
         onAction?(stroke)
     }
 
@@ -305,14 +352,18 @@ final class CandidateFlow: UIScrollView {
             let button = UIButton(type: .system)
             let subtitle = reading && !item.reading.isEmpty ? item.reading : ""
             button.accessibilityLabel = item.text + " " + subtitle
-            button.tintColor = index == 0 ? .systemTeal : .label
+            button.tintColor = index == 0 ? MobilePalette.accent : MobilePalette.ink
             button.titleLabel?.textAlignment = .center
             button.titleLabel?.numberOfLines = wrap ? 0 : (subtitle.isEmpty ? 1 : 2)
-            button.titleLabel?.font = .systemFont(ofSize: subtitle.isEmpty ? 17 : 14, weight: index == 0 ? .semibold : .regular)
+            button.titleLabel?.font = .systemFont(ofSize: subtitle.isEmpty ? 18 : 15, weight: index == 0 ? .semibold : .regular)
             button.titleLabel?.lineBreakMode = wrap ? .byCharWrapping : .byTruncatingTail
             button.setTitle(item.text + (subtitle.isEmpty ? "" : "\n" + subtitle), for: .normal)
+            if wrap {
+                button.backgroundColor = index == 0 ? MobilePalette.selection : MobilePalette.key
+                button.layer.cornerRadius = 9
+            }
             button.addAction(UIAction { _ in choose(index) }, for: .touchUpInside)
-            let width = max(43, button.sizeThatFits(CGSize(width: 2048, height: 80)).width + 18)
+            let width = max(44, button.sizeThatFits(CGSize(width: 2048, height: 80)).width + 18)
             buttons.append(button)
             widths.append(width)
             addSubview(button)
@@ -333,8 +384,9 @@ final class CandidateFlow: UIScrollView {
                 y += line
                 line = 0
             }
-            let height = wrap ? max(44, buttons[i].sizeThatFits(CGSize(width: width, height: 400)).height + 8) : bounds.height
-            buttons[i].frame = CGRect(x: x, y: y, width: width, height: height)
+            let height = wrap ? max(44, buttons[i].sizeThatFits(CGSize(width: max(1, width - 4), height: 400)).height + 8) : bounds.height
+            let cell = CGRect(x: x, y: y, width: width, height: height)
+            buttons[i].frame = wrap ? cell.insetBy(dx: 2, dy: 2) : cell
             line = max(line, height)
             x += width
         }
@@ -415,8 +467,8 @@ private final class WritingPad: UIView {
             let size = label.size()
             label.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
         }
-        UIColor.label.setStroke()
-        UIColor.label.setFill()
+        MobilePalette.ink.setStroke()
+        MobilePalette.ink.setFill()
         for stroke in strokes + [pending] where !stroke.isEmpty {
             let path = UIBezierPath()
             path.lineWidth = 3.5

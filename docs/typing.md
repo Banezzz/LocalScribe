@@ -1,6 +1,6 @@
-# 手机输入法 0.8
+# 手机输入法 0.9
 
-[下载 Android APK](https://github.com/Banezzz/LocalScribe/releases/download/mobile-v0.8.0-preview.1/LocalScribe-Android-arm64.apk) · [Android 安装](android.md) · [iOS 构建](../BUILD.md) · [隐私边界](../PRIVACY.md)
+[下载 Android APK](https://github.com/Banezzz/LocalScribe/releases/download/mobile-v0.9.0-preview.1/LocalScribe-Android-arm64.apk) · [Android 安装](android.md) · [iOS 构建](../BUILD.md) · [隐私边界](../PRIVACY.md)
 
 在普通输入框里可以直接打字，选好词再点听写。没有录音权限、语音模型或网络也能使用随包词库。macOS 和 Windows 继续用原来的系统输入法和听写快捷键。
 
@@ -8,17 +8,17 @@
 | --- | --- | --- |
 | [![nihao](typing-pinyin.png)](typing-pinyin.png) | [![64426](typing-nine.png)](typing-nine.png) | [![helo](typing-english.png)](typing-english.png) |
 
-图为 0.7 在 Android 15 模拟器里的键盘，底部留给系统导航栏。另见[深色窄屏](typing-dark.png)。
+图为 0.9 的 Android 15 测试界面，底部为系统导航栏预留。输入编码后，[工具栏](android-keyboard.png)原位变为候选栏，首选词突出显示，字母键位置保持不变。另见[深色窄屏](typing-dark.png)和[布局菜单](typing-layouts.png)。
 
 ## 开启
 
-**Android** 安装「LocalScribe 输入法」。打开主应用，在「试用输入法」里点「启用键盘」，在系统中启用该名称，再返回点「切换键盘」。切换时注意区别 0.6 的「LocalScribe 声纹」。本版可重新录入个人声纹，见[只听我](voice.md)。普通打字不需要开启此功能。
+**Android** 安装「LocalScribe 输入法」。打开主应用，在「键盘」页点「启用键盘」，在系统中启用该名称，再返回点「切换键盘」。选中后点「开始试写」。本版可重新录入个人声纹，见[只听我](voice.md)。普通打字不需要开启此功能。
 
-**iOS** 自行签名安装含键盘扩展的 App。在「设置 → 通用 → 键盘 → 键盘 → 添加新键盘」中选择 LocalScribe。长按地球键切换。打字可以关闭完全访问。跨应用听写才需要完全访问、同一个 App Group、语音模型，以及主 App 的三分钟麦克风会话。会话结束可继续打字。密码、部分电话键盘和禁止第三方键盘的 App 受 [iOS 键盘限制](https://developer.apple.com/documentation/uikit/creating-a-custom-keyboard)影响。
+**iOS** 自行签名安装含键盘扩展的 App。在「设置 → 通用 → 键盘 → 键盘 → 添加新键盘」中选择 LocalScribe。长按地球键切换。打字可以关闭完全访问。跨应用听写才需要完全访问、同一个 App Group、语音模型，以及主 App「键盘」页的三分钟麦克风会话。会话结束可继续打字。密码、部分电话键盘和禁止第三方键盘的 App 受 [iOS 键盘限制](https://developer.apple.com/documentation/uikit/creating-a-custom-keyboard)影响。
 
 ## 切换输入方式
 
-在普通输入框点 Android 候选栏的「布局」或 iOS 键盘当前输入方式旁的下拉箭头。若还有待选文字，先选词或取消。手写与滑行都要点选候选才写入，换框会丢弃未确认的笔迹和滑行结果。
+在普通输入框点 Android 工具栏的四格布局图标或 iOS 键盘当前输入方式旁的下拉箭头。若还有待选文字，先选词或取消。手写与滑行都要点选候选才写入，换框会丢弃未确认的笔迹和滑行结果。
 
 | 输入方式 | 怎么试 |
 | --- | --- |
@@ -35,8 +35,8 @@
 | 九键 | Android 点「九键」，iOS 轻点左上当前布局名切换。依次按 `64426` 得到「你好」。切回全拼用同一位置 |
 | 保留拼写 | 中文拼写尚未确认时点「原文」或「原样」，不会同时触发发送。要修改就按退格。确认后可选择联想词 |
 | 英文 | 切到「英」，输入 `helo`，点 `hello` 才会改成建议拼写，空格保留原拼写。双击 Shift 锁定大写。iOS 可从输入方式菜单选择英文直输 |
-| 编辑 | 长按退格连续删除。确认选词后，在空格上左右滑动移光标，或用工具栏左右箭头。点 123 切数字和符号，点笑脸选表情 |
-| 换框与听写 | 手机切换输入目标会清空待选词。未确认中文时点听写会提示先选词。录音或核对期间先取消或完成听写，再继续打字 |
+| 编辑 | 长按退格连续删除。确认选词后，在空格上左右滑动移光标，或用 Android 布局菜单和 iOS 工具栏中的左右箭头。点 123 切数字和符号，点笑脸选表情 |
+| 换框与听写 | 手机切换输入目标会清空待选词。中文拼写期间先选词或取消，麦克风入口会重新出现。录音或核对期间先取消或完成听写，再继续打字 |
 
 键盘根据宿主声明的输入类型显示数字、电话、网址或邮箱常用键。Android 密码框仅直输，不显示候选、不启动听写。宿主负责选中、复制、粘贴等系统菜单。键盘不读取剪贴板或附近对话。联想只使用刚选的词，最多列出 96 个候选。中文和英文补全的待选拼写最多 64 个按键，约 45 秒未操作即清空，已交付给宿主的文字保留。
 
@@ -63,7 +63,7 @@ bash tests/keyboard.sh
 
 ## Android 模拟器回归
 
-使用专用 Android 15 arm64 模拟器，竖屏 720 × 1600、320 dpi、三键导航、默认字号。先安装 0.8 APK，选中它的全拼布局并保持本机选词关闭。设置 `ANDROID_SERIAL` 指向该模拟器。下面的测试只在模拟器上执行，并需要 Android SDK、Gradle 8.11.1 和 JDK 17。
+使用专用 Android 15 arm64 模拟器，竖屏 720 × 1600、320 dpi、三键导航、默认字号。先安装 0.9 APK，选中它的全拼布局并保持本机选词关闭。设置 `ANDROID_SERIAL` 指向该模拟器。下面的测试只在模拟器上执行，并需要 Android SDK、Gradle 8.11.1 和 JDK 17。
 
 ```bash
 gradle -p tests/ime assembleDebug
@@ -73,4 +73,4 @@ python3 -B tests/ime/check.py
 python3 -B tests/ime/check.py --extended
 ```
 
-独立的空白试写应用没有权限，测试会重启此应用并检查真实编辑框。覆盖重复点同一键 20 次、连续简拼与全拼、展开首选和中途换框。扩展测试还会检查本机选词、私人输入框、五笔、英文滑行和手写。测试工具不进入发布包。真人收音、不同手机的触控手感、目标应用兼容性及 iOS 真机仍需单独验证。
+独立的空白试写应用没有权限，测试会重启此应用并检查真实编辑框。覆盖重复点同一键 20 次、连续简拼与全拼、工具栏与候选栏切换、按键位置稳定、展开首选和中途换框。扩展测试还会检查本机选词、私人输入框、五笔、英文滑行和手写。测试工具不进入发布包。真人收音、不同手机的触控手感、目标应用兼容性及 iOS 真机仍需单独验证。

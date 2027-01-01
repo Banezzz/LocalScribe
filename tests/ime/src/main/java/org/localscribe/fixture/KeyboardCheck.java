@@ -178,6 +178,9 @@ public final class KeyboardCheck extends Instrumentation {
         await(fixture::hasWindowFocus, "Test fixture is not visible");
         fresh();
         Rect n = key("n");
+        Rect tools = key("键盘布局");
+        key("表情键盘");
+        key("模式与预设");
         for (int i = 0; i < 20; i++) touch(n);
         tap("原文");
         expect(0, "nnnnnnnnnnnnnnnnnnnn");
@@ -190,7 +193,13 @@ public final class KeyboardCheck extends Instrumentation {
             expect(0, text);
         }
         fresh();
-        tap("n", "i", "h", "a", "o", "展开候选");
+        tap("n", "i", "h", "a", "o");
+        Rect firstChoice = key("候选 你好");
+        require(Rect.intersects(new Rect(0, tools.top, firstChoice.right, tools.bottom), firstChoice)
+                && find("表情键盘") == null && find("模式与预设") == null,
+                "Candidates did not replace the toolbar");
+        require(n.equals(key("n")), "Typing shifted the alphabet");
+        tap("展开候选");
         key("收起候选");
         Rect first = new Rect();
         await(() -> {
@@ -218,7 +227,10 @@ public final class KeyboardCheck extends Instrumentation {
 
     private void privacy() {
         fresh();
-        tap("键盘布局", "开启本机选词", "返回键盘", "n", "i", "空格");
+        tap("键盘布局");
+        key("光标左移");
+        key("光标右移");
+        tap("开启本机选词", "返回键盘", "n", "i", "空格");
         expect(0, "你");
         tap("n", "i", "候选 泥");
         expect(0, "你泥");

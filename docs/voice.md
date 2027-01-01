@@ -1,25 +1,25 @@
 # Android「只听我」
 
-[Android 0.8 预览版](https://github.com/Banezzz/LocalScribe/releases/tag/mobile-v0.8.0-preview.1) · [Android 安装与键盘](android.md) · [隐私](../PRIVACY.md)
+[Android 0.9 预览版](https://github.com/Banezzz/LocalScribe/releases/tag/mobile-v0.9.0-preview.1) · [Android 安装与键盘](android.md) · [隐私](../PRIVACY.md)
 
 这是一项自愿开启的本机听写功能。适合身边有人说话时减少误输入。声纹匹配可能漏掉本人，也可能把他人或录音当作本人，请勿用于认证、支付或解锁。
 
 ## 绑定和试用
 
 1. 安装 **LocalScribe-Android-arm64.apk**，打开「LocalScribe 输入法」，等待内置模型就绪。声纹比对和重叠检测均可直接离线使用。
-2. 点「只听我 → 录入声纹」，允许使用麦克风。在安静的房间里，用平时听写的距离和音量朗读。每一段单独点按钮，约 4 秒后停下，共三段。声音太短、过载、混入其他人或与前一段明显不一致时会要求重录。
+2. 点「只听我 → 录入我的声音」，允许使用麦克风。在安静的房间里，用平时听写的距离和音量朗读。每一段单独点按钮，约 4 秒后停下，共三段。声音太短、过载、混入其他人或与前一段明显不一致时会要求重录。
 3. 三段合格后自动开启，主应用和同一个版本的语音键盘共用。先说一句普通话，再让另一位同意参与测试的人单独说一句。最后试两个人同时讲话，检查是否保留了你的句子。不要用真实密码、私钥或机密作为测试内容。
-4. 「偏好 → 只听我」可以暂停、恢复、重录或删除。暂停会保留模板，普通听写重新接收所有人声。录入中途退出或离开应用会取消，旧模板保留到新录入成功。删除不会移除公开模型文件。
+4. 「设置 → 只听我」可以暂停、恢复、重录或删除。暂停会保留模板，普通听写重新接收所有人声。录入中途退出或离开应用会取消，旧模板保留到新录入成功。删除不会移除公开模型文件。
 
 | 录入 | 已开启 | 混合语音核对 |
 | --- | --- | --- |
 | ![三段朗读向导](voice-enrollment.png) | ![只听我状态](voice-enabled.png) | ![双人语音候选](voice-review.png) |
 
-图片来自独立测试构建在 Android 15 模拟器内的渲染，所用声音为合成音色。
+以上为旧版流程示意，当前入口见[设置页](android-voice.png)。图片来自独立测试构建在 Android 15 模拟器内的渲染，所用声音为合成音色。
 
 ## 需要双人分离时
 
-新安装默认关闭双人分离。在「偏好 → 只听我」中点「浏览器下载」，浏览器会访问 Hugging Face。下载完成后点「校验导入」，选中 `model.int8.onnx`，再勾选「双人分离」。也可以从其他设备传入[同一文件](https://huggingface.co/ipsilondev/MossFormer2-SS-16K-ONNX/resolve/abd8b1268dfded6b0e972ddae4c2dd6a3faf4f8a/model.int8.onnx)，在手机上离线导入。应用会核对长度和 SHA-256。文件损坏或缺失时，已开启分离的声纹听写会停止，请重新导入或手动关闭分离。
+新安装默认关闭双人分离。在「设置 → 只听我」中点「浏览器下载」，浏览器会访问 Hugging Face。下载完成后点「校验导入」，选中 `model.int8.onnx`，再勾选「双人分离」。也可以从其他设备传入[同一文件](https://huggingface.co/ipsilondev/MossFormer2-SS-16K-ONNX/resolve/abd8b1268dfded6b0e972ddae4c2dd6a3faf4f8a/model.int8.onnx)，在手机上离线导入。应用会核对长度和 SHA-256。文件损坏或缺失时，已开启分离的声纹听写会停止，请重新导入或手动关闭分离。
 
 ## 说话时会发生什么
 
@@ -37,7 +37,7 @@
 | [pyannote segmentation 3.0](https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/models.html) | 检查单人、多人和重叠语音 | 6.0 MB |
 | [MossFormer2 SS 16K INT8](https://huggingface.co/ipsilondev/MossFormer2-SS-16K-ONNX) | 按需分离两路人声 | 90.9 MB |
 
-0.8 内置前两项，第三项按需导入。公开权重和个人声纹分开保存。建议至少预留 1.5 GB 可用存储，系统安装还可能需要临时空间。详见[固定来源和校验值](../models/voice.json)、[模型许可](../licenses/Voice-models.txt)和 [MIT 许可](../licenses/Pyannote.txt)。
+0.9 内置前两项，第三项按需导入。公开权重和个人声纹分开保存。建议至少预留 1.5 GB 可用存储，系统安装还可能需要临时空间。详见[固定来源和校验值](../models/voice.json)、[模型许可](../licenses/Voice-models.txt)和 [MIT 许可](../licenses/Pyannote.txt)。
 
 开启后，Android 在原有 ASR 和系统保留量之上，另留 0.32 GB 的筛选预算，开双人分离时改为 1.05 GB。经典模型按 0.5 GB 或文件大小的两倍取较高值。以极速模式为例，计入声纹后需约 1.12 GB 或 1.85 GB 可用内存，再加系统保留量。这里是预检值，未测出真机物理最低内存。低 RAM 设备会阻止双人分离。
 
