@@ -33,17 +33,21 @@ final class VoicePanel {
     private AlertDialog confirmation;
     private Wizard wizard;
 
-    VoicePanel(Studio studio, Session session, Design home, Design settings,
+    VoicePanel(Studio studio, Session session, Design home, LinearLayout controls, Design card,
                Runnable showSettings, Runnable begin) {
         this.studio = studio;
         this.session = session;
-        entry = home.button(home.row(), "", false, () -> {
+        entry = home.button(controls, "", false, () -> {
             if (!available()) return;
             if (session.voiceBound()) showSettings.run();
             else begin.run();
         });
-        Design card = settings.add(new Design(studio, 14, -1), 0);
-        card.title("只听我", 19);
+        entry.setTextSize(14);
+        entry.setPadding(home.px(10),0,home.px(10),0);
+        entry.setCompoundDrawablePadding(home.px(4));
+        entry.setCompoundDrawablesRelative(new StudioIcon(StudioIcon.Kind.VOICE, tone(studio, JADE), home.px(19)),
+                null, new StudioIcon(StudioIcon.Kind.NEXT, tone(studio, MUTE), home.px(16)), null);
+        StudioLayout.selectable(entry);
         subtitle = card.title("", 15);
         subtitle.setTextColor(tone(studio, JADE));
         card.title("主应用和键盘共用。先核对声纹，再转录，首段预览可能要等约 3 秒。请说完整短句。噪声和重叠讲话仍可能导致漏听或误收。", 14);
@@ -120,7 +124,8 @@ final class VoicePanel {
         boolean bound = session.voiceBound();
         boolean enabled = bound && session.voiceEnabled();
         String state = !bound ? "未录入" : enabled ? "已开启" : "已暂停";
-        entry.setText("只听我  ·  " + state + (bound ? "    管理  ›" : "    录入声纹  ›"));
+        entry.setText(enabled ? "只听我 · 开" : "只听我");
+        entry.setTextColor(tone(studio, enabled ? JADE : INK));
         entry.setEnabled(!locked);
         entry.setContentDescription("只听我，" + state + (bound ? "，管理声纹" : "，开始录入向导"));
         subtitle.setText(bound ? state + "  ·  本机声纹" : "默认关闭  ·  录入三段语音即可开启");
@@ -244,7 +249,7 @@ final class VoicePanel {
             boolean retry = !busy && step == attempt;
             title.setText("录入声纹    " + (step + 1) + " / " + steps.length);
             for (int i = 0; i < steps.length; ++i) {
-                int color = i < step ? JADE : i == step ? (busy ? RED : 0xff38ac93) : FOAM;
+                int color = i < step ? JADE : i == step ? (busy ? RED : ACCENT) : FOAM;
                 steps[i].setBackground(surface.shape(tone(studio, color), 4));
             }
             phrase.setText(PROMPTS[step]);
