@@ -70,9 +70,14 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     };
 
     private void arm(int duration) {
+        armUntil(SystemClock.elapsedRealtime() + duration * 1000L);
+    }
+
+    private void armUntil(long end) {
         timer.removeCallbacks(expire);
-        deadline = SystemClock.elapsedRealtime() + duration * 1000L;
-        timer.postDelayed(expire, duration * 1000L);
+        timer.removeCallbacks(countdown);
+        deadline = end;
+        timer.postDelayed(expire, Math.max(0L, end - SystemClock.elapsedRealtime()));
     }
 
     private void clearTarget() {
@@ -564,9 +569,24 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     }
 
     @Override public void result(String text) {
-        InputConnection original = unchanged() ? connection : null;
+        // Only an explicit host rejection is retryable. Never infer failure
+        // from surrounding text or keep a second copy after a successful write.
+        boolean retry = comparison.retrying();
+        boolean eligible = !privateInput && TypingPreferences.eligible(shown);
+        InputConnection original = unchanged() && (!retry || eligible) ? connection : null;
+        boolean attempted = original != null && !text.trim().isEmpty();
+        boolean ok = attempted && original.commitText(text, 1);
+        if (attempted && !ok && eligible && !retry && text.length() <= 32768
+                && original == connection && unchanged() && TypingPreferences.eligible(shown)) {
+            // Reuse the existing ephemeral choice UI and every focus/selection
+            // invalidation rule. Never extend an earlier review's expiry.
+            armUntil(Math.min(deadline, SystemClock.elapsedRealtime() + 15000L));
+            comparison.showRetry(text);
+            state("仅在此输入框保留，可手动重试一次", 0);
+            countdown.run();
+            return;
+        }
         clearTarget();
-        boolean ok = original != null && !text.trim().isEmpty() && original.commitText(text, 1);
         state(ok ? "已输入" : "目标已改变或无法输入，已丢弃", 0);
     }
 
