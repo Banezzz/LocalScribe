@@ -22,3 +22,9 @@ The source revisions and hashes are pinned in keyboard/sources.json.
 The local index uses normalized spelling, deduplication, language-specific
 ranking and additional pronunciations and terms. All original data remains
 subject to its respective license.
+
+Wubi 86 codes from sfyc23/python-wubi (MIT, see Python-Wubi.txt).
+https://github.com/sfyc23/python-wubi/blob/42c6ac6b4d2285acc7f39594274a4644cdd358ff/pywubi/data/wubi_86.json
+We retain the full and short codes for characters in the mobile word list
+and generate phrase codes from the full forms. Ranking uses the existing
+mobile entries. The upstream license applies to the character codes.

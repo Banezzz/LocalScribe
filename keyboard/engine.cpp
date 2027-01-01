@@ -113,6 +113,80 @@ void offer(Paths& paths, const Path& prior, Word next, double score, int consume
     if (paths.size() > beam) paths.pop_back();
 }
 
+// Match a word to ordered visits. Crossing a row of intermediate keys on a
+// straight segment is cheap. Skipping a turn or doubling back is expensive.
+struct Glide {
+    std::string visits;
+    float skip[64][64];
+
+    struct Point { float x, y; };
+    static Point center(char letter) {
+        constexpr Str keys = "qwertyuiopasdfghjklzxcvbnm";
+        size_t i = keys.find(letter);
+        if (i < 10) return {float(i), 0};
+        if (i < 19) return {float(i - 10) + .5f, 1};
+        return {float(i - 19) + 1.5f, 2};
+    }
+
+    bool parse(Str raw) {
+        for (char c : raw) {
+            if (c < 'a' || c > 'z') return false;
+            if (visits.empty() || c != visits.back()) visits += c;
+        }
+        if (visits.size() < 3) return false;
+        std::array<Point, 64> points;
+        std::transform(visits.begin(), visits.end(), points.begin(), center);
+        for (size_t i = 0; i + 1 < visits.size(); ++i) {
+            skip[i][i + 1] = 0;
+            for (size_t j = i + 2; j < visits.size(); ++j) {
+                float dx = points[j].x - points[i].x, dy = points[j].y - points[i].y;
+                float norm = std::max(.01f, dx * dx + dy * dy);
+                float error = 0, progress = 0;
+                for (size_t k = i + 1; k < j; ++k) {
+                    float x = points[k].x - points[i].x, y = points[k].y - points[i].y;
+                    float t = std::clamp((x * dx + y * dy) / norm, progress, 1.f);
+                    progress = t;
+                    x -= t * dx;
+                    y -= t * dy;
+                    error += x * x + y * y;
+                }
+                skip[i][j] = .32f * (j - i - 1) + 1.5f * error;
+            }
+        }
+        return true;
+    }
+
+    float cost(Str spelling) const {
+        constexpr float miss = 1e6f;
+        const size_t n = visits.size();
+        if (spelling.empty() || spelling.front() != visits.front() ||
+            spelling.back() != visits.back()) return miss;
+        // Descending positions keep each visit available to only one letter.
+        std::array<float, 64> costs;
+        costs.fill(miss);
+        costs[0] = 0;
+        size_t matched = 1;
+        char previous = spelling.front();
+        for (char c : spelling.substr(1)) {
+            if (c == '\'' || c == previous) continue;
+            previous = c;
+            bool found = false;
+            for (size_t j = n - 1; j >= matched; --j) {
+                float best = miss;
+                if (visits[j] == c) {
+                    for (size_t i = matched - 1; i < j; ++i)
+                        if (costs[i] < miss) best = std::min(best, costs[i] + skip[i][j]);
+                }
+                costs[j] = best;
+                found |= best < miss;
+            }
+            if (!found) return miss;
+            ++matched;
+        }
+        return matched >= 3 ? costs[n - 1] : miss;
+    }
+};
+
 struct Invalid {};
 
 class Lexicon {
@@ -120,6 +194,7 @@ class Lexicon {
     size_t mapped = 0;
     const uint8_t* bytes = nullptr;
     size_t size = 0, pool = 0, rows = 0;
+    size_t poolEnd = 0, wubiCount = 0;
     Index index[4]{};
 
     Id u32(size_t offset) const {
@@ -128,9 +203,9 @@ class Lexicon {
     }
 
     Str string(Id offset) const {
-        if (offset >= size - pool) throw Invalid{};
+        if (offset >= poolEnd - pool) throw Invalid{};
         const auto* begin = reinterpret_cast<const char*>(bytes + pool + offset);
-        auto* end = static_cast<const char*>(memchr(begin, 0, std::min<size_t>(257, size - pool - offset)));
+        auto* end = static_cast<const char*>(memchr(begin, 0, std::min<size_t>(257, poolEnd - pool - offset)));
         if (!end) throw Invalid{};
         return {begin, static_cast<size_t>(end - begin)};
     }
@@ -355,6 +430,72 @@ class Lexicon {
         for (Id id : candidates) emit(id);
     }
 
+    void wubi(Output& out, Str raw) const {
+        if (!wubiCount || raw.size() > 4 || raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != Str::npos)
+            return;
+        auto code = [&](size_t pos) {
+            const char* key = reinterpret_cast<const char*>(bytes + poolEnd + pos * 8);
+            return Str(key, strnlen(key, 4));
+        };
+        size_t left = 0, right = wubiCount;
+        while (left < right) {
+            size_t mid = (left + right) / 2;
+            if (code(mid) < raw) left = mid + 1;
+            else right = mid;
+        }
+        // Exact short codes come first. Rank completions by word frequency,
+        // keeping only the best few offsets even for a one-letter prefix.
+        // One character can occupy up to four slots before deduplication.
+        const size_t cap = 4 * out.limit;
+        std::priority_queue<std::pair<Id, size_t>> best;
+        const size_t stop = std::min(wubiCount, left + 32768);
+        for (; left < stop; ++left) {
+            Str key = code(left);
+            if (key.substr(0, raw.size()) != raw) break;
+            Id rank = u32(poolEnd + left * 8 + 4);
+            if (key == raw) {
+                out.add(static_cast<int>(raw.size()), word(rank).text, key);
+                if (out.full()) return;
+            } else if (best.size() < cap || rank < best.top().first) {
+                best.emplace(rank, left);
+                if (best.size() > cap) best.pop();
+            }
+        }
+        std::vector<size_t> positions(best.size());
+        while (!best.empty()) {
+            positions[best.size() - 1] = best.top().second;
+            best.pop();
+        }
+        for (size_t pos : positions) {
+            out.add(static_cast<int>(raw.size()), word(u32(poolEnd + pos * 8 + 4)).text, code(pos));
+            if (out.full()) break;
+        }
+    }
+
+    void glide(Output& out, Str raw) const {
+        Glide trace;
+        if (!trace.parse(raw)) return;
+        const Index ix = index[2];
+        Str initial = raw.substr(0, 1);
+        size_t start = lower(ix, initial);
+        size_t end = lower(ix, std::string(initial) + '\xff');
+        if (end - start > 16384) throw Invalid{};
+        std::vector<std::pair<float, Id>> matches;
+        for (size_t i = start; i < end; ++i) {
+            float cost = trace.cost(key(ix, i));
+            if (cost > 1.f + .85f * trace.visits.size()) continue;
+            Id id = entry(ix, i);
+            float score = .45f * std::log1p(float(word(id).frequency)) - cost;
+            matches.emplace_back(-score, id);
+        }
+        std::sort(matches.begin(), matches.end());
+        for (auto match : matches) {
+            Str text = word(match.second).text;
+            out.add(static_cast<int>(raw.size()), text, text);
+            if (out.full()) break;
+        }
+    }
+
     bool map(int fd, long long start, long long length, const struct stat& st) {
         if (!S_ISREG(st.st_mode) || start < 0 || length < static_cast<long long>(header) ||
             length > UINT32_MAX || start > st.st_size || length > st.st_size - start) return false;
@@ -367,10 +508,17 @@ class Lexicon {
         mapping = mmap(nullptr, mapped, PROT_READ, MAP_PRIVATE, fd, static_cast<off_t>(start - leading));
         if (mapping == MAP_FAILED) return false;
         bytes = static_cast<const uint8_t*>(mapping) + leading;
-        if (std::memcmp(bytes, "LSK1", 4) || u32(4) != size) return false;
+        if (u32(4) != size) return false;
+        poolEnd = size;
+        if (!std::memcmp(bytes, "LSK2", 4)) {
+            poolEnd = u32(size - 8);
+            size_t ink = u32(size - 4);
+            if (ink != size - 8 || poolEnd > ink || (ink - poolEnd) % 8) return false;
+            wubiCount = (ink - poolEnd) / 8;
+        } else if (std::memcmp(bytes, "LSK1", 4)) return false;
         rows = u32(8);
         pool = u32(12);
-        if (!rows || rows > mask || pool >= size) return false;
+        if (!rows || rows > mask || pool >= poolEnd || wubiCount > rows * 4) return false;
         size_t next = header + rows * 12;
         for (size_t i = 0; i < 4; ++i) {
             size_t pos = 16 + i * 16;
@@ -381,7 +529,7 @@ class Lexicon {
             next += ((ix.count + 31) / 32) * 4;
             index[i] = ix;
         }
-        return next == pool && !bytes[pool] && !bytes[size - 1];
+        return next == pool && !bytes[pool] && !bytes[poolEnd - 1];
     }
 
 public:
@@ -405,13 +553,15 @@ public:
 
     void lookup(const char* input, int mode, int limit) {
         result.clear();
-        if (!input || !*input || mode < 0 || mode > 3 || limit < 1 || limit > 96) return;
+        if (!input || !*input || mode < 0 || mode > 5 || limit < 1 || limit > 96) return;
         size_t maxBytes = mode == 3 ? 256 : 64;
         size_t n = strnlen(input, maxBytes + 1);
         if (n > maxBytes) return;
         Output out{limit, result, {}};
         Str raw(input, n);
-        if (mode == 3) continuation(out, raw);
+        if (mode == 5) glide(out, raw);
+        else if (mode == 4) wubi(out, raw);
+        else if (mode == 3) continuation(out, raw);
         else if (mode == 2) english(out, raw);
         else chinese(out, raw, mode == 1);
     }

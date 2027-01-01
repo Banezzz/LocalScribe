@@ -1,6 +1,7 @@
 #include "engine.h"
 #include <climits>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <iostream>
@@ -30,7 +31,9 @@ std::vector<Choice> query(void* db, std::string raw, int mode, int limit = 96) {
         require(!c.reading.empty() && !c.word.empty() && seen.insert(c.word).second, "duplicate or empty candidate");
         require(mode == 3 ? c.consumed == 0 : (c.consumed > 0 && static_cast<size_t>(c.consumed) <= raw.size()),
                 "incorrect consumption");
-        if (mode == 2) require(c.reading == c.word && c.consumed == static_cast<int>(raw.size()), "English contract");
+        if (mode == 2 || mode == 5) require(c.reading == c.word && c.consumed == static_cast<int>(raw.size()), "English contract");
+        if (mode >= 4) require(c.consumed == static_cast<int>(raw.size()), "partial gesture or code");
+        if (mode == 4) require(c.reading.size() <= 4 && c.reading.find(raw) == 0, "wrong Wubi code");
         choices.push_back(std::move(c));
     }
     require(static_cast<int>(choices.size()) <= limit, "limit exceeded");
@@ -60,10 +63,14 @@ void fixture() {
     for (int i = 1; i <= 105; ++i) std::cout << "shi\t示" << i << "\t" << i << '\n';
 }
 
-void region(const char* path) {
+void region(const char* path, bool real = false) {
     std::ifstream in(path, std::ios::binary);
     const std::string data{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    FILE* container = std::tmpfile();
+    const char* tmp = std::getenv("TMPDIR");
+    std::string name = (tmp ? std::string(tmp) : ".") + "/typing.asset.XXXXXX";
+    int asset = mkstemp(name.data());
+    require(asset >= 0 && !unlink(name.c_str()), "temporary asset");
+    FILE* container = fdopen(asset, "wb+");
     require(container && !data.empty(), "create asset fixture");
     const long long offset = sysconf(_SC_PAGESIZE) + 37;
     const auto length = static_cast<long long>(data.size());
@@ -78,7 +85,10 @@ void region(const char* path) {
             !ls_keys_open_region(fd, offset - 1, length), "reject invalid slice");
     auto* mapped = ls_keys_open_region(fd, offset, length);
     require(mapped && !std::fclose(container), "caller retains file descriptor");
+    if (real) first(mapped, "khlg", 4, "中国");
+    else require(query(mapped, "khlg", 4).empty(), "no Wubi section in legacy data");
     first(mapped, "nihao", 0, "你好");
+    first(mapped, "hgfedfgjklo", 5, "hello");
     ls_keys_close(mapped);
 }
 
@@ -92,7 +102,36 @@ void production(void* db) {
     first(db, "xian", 0, "先");
     first(db, "64426", 1, "你好");
     first(db, "962464", 1, "我爱你");
+    for (auto q : {"wq", "wqi", "wqiy"}) first(db, q, 4, "你");
+    first(db, "g", 4, "一");
+    first(db, "q", 4, "我");
+    first(db, "trnt", 4, "我");
+    first(db, "gggg", 4, "王");
+    first(db, "vbg", 4, "好");
+    first(db, "khk", 4, "中");
+    first(db, "wqvb", 4, "你好");
+    first(db, "khlg", 4, "中国");
+    first(db, "ltif", 4, "输入法");
+    first(db, "kwwl", 4, "中华人民共和国");
+    auto shortCode = query(db, "wq", 4, 2);
+    require(shortCode.size() == 2 && shortCode[1].word == "你好" &&
+            shortCode[1].reading == "wqvb", "Wubi prefix completion");
+    for (auto q : {"", "wqiyy", "WQ", "w q", "w1", "a'", "z", "你"})
+        require(query(db, q, 4).empty(), "invalid or unrelated Wubi code");
     first(db, "helo", 2, "hello");
+    for (auto q : {"helo", "heeelllo", "hgtfrertyhjklo", "hgfedfgjklo"})
+        first(db, q, 5, "hello");
+    first(db, "wertyuioiuytrtyhujklkjhgfd", 5, "world");
+    first(db, "swertyuiopoiuytre", 5, "swipe");
+    first(db, "tyuiopoijnbhg", 5, "typing");
+    first(db, "asdfgyuioplkjhytre", 5, "apple");
+    first(db, "cxsasdfcvbnbhgt", 5, "can't");
+    first(db, "github", 5, "GitHub");
+    first(db, "keyboard", 5, "keyboard");
+    for (auto q : {"", "he", "hhee", "Hello", "h e", "he/o", "h'l", "qzq"})
+        require(query(db, q, 5).empty(), "invalid or unrelated glide");
+    require(query(db, std::string(61, 'h') + "elo", 5, 1).size() == 1 &&
+            query(db, std::string(62, 'h') + "elo", 5).empty(), "glide bounds");
     first(db, "teh", 2, "the");
     first(db, "你", 3, "好");
 }
@@ -149,6 +188,7 @@ int main(int argc, char** argv) try {
     auto* db = ls_keys_open(argv[1]);
     require(db, "cannot open lexicon");
     if (argc == 3 && std::string(argv[2]) == "--real") {
+        region(argv[1], true);
         production(db);
         std::cout << "Bundled mobile dictionary checks passed\n";
     } else if (argc > 3) {
