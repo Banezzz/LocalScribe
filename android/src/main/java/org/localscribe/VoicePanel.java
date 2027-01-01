@@ -56,7 +56,7 @@ final class VoicePanel {
         });
         card.title("未开启分离时会跳过检测到的混音。开启后仅在多人同时说话时分离，可能多等十几秒，请核对结果。", 13);
         modelState = card.title("", 14);
-        card.title("可选。浏览器将访问 Hugging Face。下载 model.int8.onnx 后返回，选择本机文件校验导入。", 13);
+        card.title("可选。浏览器将访问 Hugging Face。下载 model.int8.onnx 后返回，选择本机文件校验导入，即可勾选分离。", 13);
         LinearLayout model = card.row();
         download = card.button(model, "浏览器下载", false, this::download);
         choose = card.button(model, "校验导入", false, studio::chooseSeparator);
@@ -91,7 +91,8 @@ final class VoicePanel {
         modelState.setText("双人分离模型 · " + status);
         download.setEnabled(!locked && weight != null);
         choose.setEnabled(!locked && weight != null);
-        separation.setEnabled(!locked && (enabled || installed));
+        separation.setVisibility(enabled || installed ? View.VISIBLE : View.GONE);
+        separation.setEnabled(!locked);
         separation.setChecked(enabled);
     }
 

@@ -78,9 +78,11 @@ final class VoiceWeight {
     void install(Source source, Object lock, ModelPack.Progress progress) throws IOException {
         File dir = target.getParentFile();
         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException();
+        File work = new File(dir, "pending");
+        // Reclaim an interrupted import before checking free space for a retry.
+        Files.deleteIfExists(work.toPath());
         if (dir.getUsableSpace() < bytes + (16L << 20))
             throw new VoiceGate.Problem("声纹模型空间不足，请释放空间后重试");
-        File work = new File(dir, "pending");
         try {
             byte[] buf = new byte[262144];
             long total = 0;
@@ -88,13 +90,15 @@ final class VoiceWeight {
                 if (input == null) throw new IOException();
                 for (int n; (n = input.read(buf)) != -1;) {
                     total += n;
-                    if (n == 0 || total > bytes) throw new IOException();
+                    if (n == 0) throw new IOException();
+                    if (total > bytes) throw new VoiceGate.Problem("模型文件过大，请重新选择对应文件");
                     output.write(buf, 0, n);
                     progress.update((int)(total * 99 / bytes));
                 }
+                if (total != bytes) throw new VoiceGate.Problem("模型文件不完整，请重新下载后导入");
                 output.getFD().sync();
             }
-            if (!valid(work)) throw new IOException();
+            if (!valid(work)) throw new VoiceGate.Problem("模型校验失败，请重新下载后导入");
             synchronized (lock) {
                 progress.update(100);
                 Files.move(work.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE,
