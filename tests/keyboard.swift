@@ -3,6 +3,15 @@ import Foundation
 @MainActor @main
 struct KeyboardCheck {
     static func main() throws {
+        let press = SpaceDictation(startY: 100)
+        precondition(press.outcome(y: 85, released: false, phase: .listening) == .wait)
+        precondition(press.outcome(y: 60, released: false, phase: .listening) == .cancel)
+        precondition(press.outcome(y: 59, released: true, phase: .finished) == .cancel)
+        precondition(press.outcome(y: 90, released: true, phase: .idle) == .cancel)
+        precondition(press.outcome(y: 110, released: true, phase: .listening) == .stop)
+        precondition(press.outcome(y: 100, released: false, phase: .finished) == .wait)
+        precondition(press.outcome(y: 100, released: true, phase: .processing) == .collect)
+        precondition(press.outcome(y: 100, released: true, phase: .finished) == .collect)
         let session = KeyboardBridge.Menu(deadline: 200)
         precondition(session.remaining(at: 20) == 180)
         precondition(session.remaining(at: 199.8) == 1)
@@ -13,7 +22,9 @@ struct KeyboardCheck {
         var events: [String] = []
         var presets: [Int] = []
         let host = KeyboardChannel(onStart: { presets.append($0); events.append("start"); return true },
-                                   onStop: { events.append("stop") }, onCancel: { events.append("cancel") })
+                                   onStop: { reason in
+                                       events.append(reason == .requested ? "stop" : "reserve")
+                                   }, onCancel: { events.append("cancel") })
         host.open(bridge)
         let ticket = bridge.readStatus()!.ticket
         let key = KeyboardBridge.PrivateKey()
@@ -99,6 +110,56 @@ struct KeyboardCheck {
         host.open(bridge, menu: .init(deadline: -1))
         try send(.start, ticket: bridge.readStatus()!.ticket)
         precondition(events == beforeExpiry && bridge.readStatus() == nil)
-        print("Keyboard message flow, stale request, cancellation and cleanup passed")
+        var clock: TimeInterval = 180
+        var timeline: [String] = []
+        let timed = KeyboardChannel(onStart: { _ in timeline.append("start"); return true },
+                                    onStop: { timeline.append($0 == .requested ? "stop" : "reserve") },
+                                    onCancel: { timeline.append("cancel") }, uptime: { clock })
+        func start(_ ticket: UUID) throws {
+            try bridge.send(.init(ticket: ticket, request: id, publicKey: key.publicKey.rawRepresentation,
+                                  action: .start, timestamp: Date()))
+            timed.poll()
+        }
+        timed.open(bridge, menu: session)
+        let late = bridge.readStatus()!.ticket
+        try start(late)
+        precondition(timeline.isEmpty && bridge.readStatus()?.phase == .idle, "Late keyboard start")
+        clock = 200
+        timed.poll()
+        precondition(bridge.readStatus() == nil && bridge.readCommand() == nil)
+
+        // Explicit re-open gets a new ticket. A request from the old
+        // keyboard may not be replayed even if its heartbeat is still fresh.
+        timed.open(bridge, menu: .init(deadline: 225))
+        try start(late)
+        precondition(timeline.isEmpty)
+        let reopened = bridge.readStatus()!.ticket
+        try start(reopened)
+        clock = 205
+        timed.poll()
+        precondition(timeline == ["start"] && bridge.readStatus()?.phase == .listening)
+        clock = 215
+        timed.poll()
+        timed.poll()
+        precondition(timeline == ["start", "reserve"] && bridge.readStatus()?.phase == .processing)
+        timed.finish(.review(source: sentence, candidate: nil, reason: "Check partial transcript"))
+        let limited = bridge.readStatus()!
+        precondition(limited.phase == .finished && limited.responseSeconds(uptime: clock) == 10)
+        clock = 225
+        timed.poll()
+        precondition(bridge.readStatus() == nil && bridge.readCommand() == nil)
+        precondition(limited.responseSeconds(uptime: clock) == 0)
+
+        // An interrupted job that overruns the reserve cannot publish later.
+        timed.open(bridge, menu: .init(deadline: 250))
+        try start(bridge.readStatus()!.ticket)
+        clock = 240
+        timed.poll()
+        clock = 250
+        timed.poll()
+        timed.finish(.insert("Too late"))
+        precondition(Array(timeline.suffix(3)) == ["start", "reserve", "cancel"])
+        precondition(bridge.readStatus() == nil && bridge.readCommand() == nil)
+        print("Keyboard message flow, late starts, early stop, stale request and cleanup passed")
     }
 }

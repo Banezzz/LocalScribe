@@ -88,8 +88,27 @@ final class Studio: ObservableObject {
     }
     @Published var speechCheck: SpeechCheck?
     @Published var chosenInstruction = ""
-    @Published var history: [String] = []
-    @Published var remember = false { didSet { if !remember { history.removeAll() } } }
+    @Published private var drafts = RecentDrafts()
+    var remember: Bool {
+        get { drafts.enabled }
+        set { drafts.enabled = newValue }
+    }
+    var history: [String] { drafts.entries }
+    var previousDraft: String? { drafts.previous(to: text) }
+
+    func restoreDraft(_ entry: String) {
+        guard !session, !busy, reviewReason.isEmpty,
+              let restored = drafts.restore(entry, replacing: text) else { return }
+        correctionBase = nil
+        original = ""
+        suggestion = ""
+        speechCheck = nil
+        chosenInstruction = ""
+        latency = nil
+        text = restored
+        message = "已恢复到本机草稿"
+    }
+
     @Published var message = ""
     @Published var level = 0.0
     @Published var elapsed = 0.0
@@ -155,7 +174,9 @@ final class Studio: ObservableObject {
             self.begin(.keyboard, preset: preset)
             return true
         },
-        onStop: { [weak self] in self?.stop() },
+        onStop: { [weak self] reason in
+            self?.stop(interruption: reason == .sessionEnding ? "会话即将结束" : nil)
+        },
         onCancel: { [weak self] in self?.cancel() })
 
     private func rejectKeyboard(_ reason: String) {
@@ -312,7 +333,7 @@ final class Studio: ObservableObject {
         speechCheck = nil
         chosenInstruction = ""
         text = ""; original = ""; suggestion = ""; reviewReason = ""
-        history.removeAll(); latency = nil; message = ""
+        drafts.clear(); latency = nil; message = ""
     }
 
     private func validate(_ settings: Recipe) throws {
@@ -337,6 +358,13 @@ final class Studio: ObservableObject {
             guard KeyboardBridge() != nil else { message = "App Group 未启用，请检查签名配置"; return }
             prepare(nil)
         }
+    }
+    func startNewKeyboardSession() {
+        guard session, !busy, remaining <= KeyboardBridge.Menu.minimumStart else { return }
+        // Explicit action in the foreground only. Invalidate the old ticket,
+        // release audio, and go through the regular permission path again.
+        shutDown()
+        toggleSession()
     }
     #else
     private func handle(_ action: Int) {
@@ -475,11 +503,14 @@ final class Studio: ObservableObject {
             if case .selection = target { indicator.update("口述编辑") }
             #endif
             if meter.saturated && !paused {
-                if session { stop(); return }
+                if session { stop(interruption: "录音缓冲已满"); return }
                 paused = true
                 message = "处理速度较慢，录音已暂停。可稍后继续。"
             }
-            if elapsed >= (session ? 120 : 1800) { stop(); return }
+            if elapsed >= (session ? 120 : 1800) {
+                stop(interruption: session ? "已达到两分钟听写上限" : nil)
+                return
+            }
             let minimum = recipe.speech == .classic ? 28_000 : 1
             if meter.buffered >= minimum && previewTask == nil { updatePreview() }
         }
@@ -552,7 +583,9 @@ final class Studio: ObservableObject {
         message = ""
     }
 
-    func stop() {
+    func stop() { stop(interruption: nil) }
+
+    private func stop(interruption: String?) {
         guard phase == .recording, let stream else { return }
         elapsed = mic.meter().elapsed
         let lastPreview = previewTask
@@ -587,6 +620,16 @@ final class Studio: ObservableObject {
                 }
                 let raw = result.text
                 guard !raw.isEmpty else { throw Failure("没有可用转录") }
+                #if os(iOS)
+                if let interruption, case .keyboard = target {
+                    // The speaker did not tap Stop. Never rewrite, send or
+                    // auto-insert a sentence that may have been cut short.
+                    channel.finish(.review(source: raw, candidate: nil,
+                                            reason: interruption + "，已停录。请确认原文"))
+                    finish()
+                    return
+                }
+                #endif
                 var instructions = config
                 var source = raw
                 var expand = false
@@ -631,6 +674,7 @@ final class Studio: ObservableObject {
         }
         latency = now - stopped
         if !command {
+            drafts.note(text)
             original = primary
             text = primary
             suggestion = ""
@@ -657,6 +701,7 @@ final class Studio: ObservableObject {
                          expand: Bool = false) async throws {
         try Task.checkCancellation()
         if !session {
+            drafts.note(text)
             speechCheck = nil
             chosenInstruction = ""
             original = source
@@ -711,9 +756,10 @@ final class Studio: ObservableObject {
         }
         if !session {
             text = output
-            if remember { history = Array(([output] + history).prefix(10)) }
+            drafts.note(output)
         }
         message = "完成"
+        var completion = Completion.local
         switch target {
         #if os(iOS)
         case .keyboard: channel.finish(.insert(output))
@@ -722,15 +768,19 @@ final class Studio: ObservableObject {
             guard let field, autoInsert, field.insert(output) else {
                 message = "未写入，结果保留在窗口中"; break
             }
+            completion = .written
             message = "已写入原输入框"
         case .selection(let field, let selection):
             if !autoInsert || field.selection() != selection || !field.insert(output) {
                 message = "选区已变化或不可写，结果保留在窗口中"
-            } else { message = "已替换选区" }
+            } else {
+                completion = .written
+                message = "已替换选区"
+            }
         #endif
         default: break
         }
-        finish()
+        finish(completion)
     }
 
     private func fail(_ error: Error, _ id: UUID) {
@@ -739,15 +789,20 @@ final class Studio: ObservableObject {
         #if os(iOS)
         if case .keyboard = target { channel.finish(.rejected(message)) }
         #endif
-        finish()
+        finish(.failed)
     }
 
-    private func finish() {
+    enum Completion { case local, written, failed }
+
+    private func finish(_ result: Completion = .local) {
         stream = nil
         preview = ""
         paused = false
         #if os(macOS)
-        indicator.hide()
+        switch target {
+        case .external, .selection: indicator.complete(result, review: !reviewReason.isEmpty)
+        default: indicator.hide()
+        }
         #endif
         phase = .idle
         pending = nil

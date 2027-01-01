@@ -98,7 +98,7 @@ private final class LetterKey: UIButton {
 }
 
 @MainActor
-final class TypingBoard: UIView {
+final class TypingBoard: UIView, UIGestureRecognizerDelegate {
     typealias Action = TypingLayout.Action
     private var grid: [[TypingLayout.Key]] = []
     private var buttons: [[LetterKey]] = []
@@ -120,6 +120,16 @@ final class TypingBoard: UIView {
     var onAction: ((Action) -> Void)?
     var stopDeleting: (() -> Void)?
     var moveCaret: ((Int) -> Void)?
+    var armSpaceDictation: (() -> Bool)?
+
+    // The hold is recognized on the keyboard root. Once the voice panel
+    // covers the keys, release/cancellation still belongs to that root.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let button = touch.view as? UIButton, action(button) == .space,
+              layout?.composing == false else { return false }
+        return armSpaceDictation?() == true
+    }
+
     private lazy var scrub = UIPanGestureRecognizer(target: self, action: #selector(scrubSpace(_:)))
 
     @objc private func scrubSpace(_ pan: UIPanGestureRecognizer) {
