@@ -9,8 +9,9 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -34,8 +35,8 @@ final class KeyboardLexicon {
 
     private final AssetManager assets;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService worker = Executors.newSingleThreadExecutor(
-            task -> new Thread(task, "local-keyboard"));
+    private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
+            new LinkedBlockingQueue<>(), task -> new Thread(task, "local-keyboard"));
     private volatile long generation;
     private boolean closed;
     private long handle; // Read and written only by worker.
@@ -92,12 +93,19 @@ final class KeyboardLexicon {
         return rows;
     }
 
-    void cancel() { ++generation; }
+    void cancel() {
+        if (closed) return;
+        ++generation;
+        // Drop pending input and result references immediately. The generation
+        // checks still cover an in-flight native call or a racing post.
+        worker.getQueue().clear();
+        main.removeCallbacksAndMessages(null);
+    }
 
     void close() {
         if (closed) return;
-        closed = true;
         cancel();
+        closed = true;
         worker.execute(() -> {
             if (handle != 0) release(handle);
             handle = 0;
