@@ -194,6 +194,7 @@ class Lexicon {
     size_t mapped = 0;
     const uint8_t* bytes = nullptr;
     size_t size = 0, pool = 0, rows = 0;
+    size_t poolEnd = 0, wubiCount = 0;
     Index index[4]{};
 
     Id u32(size_t offset) const {
@@ -202,9 +203,9 @@ class Lexicon {
     }
 
     Str string(Id offset) const {
-        if (offset >= size - pool) throw Invalid{};
+        if (offset >= poolEnd - pool) throw Invalid{};
         const auto* begin = reinterpret_cast<const char*>(bytes + pool + offset);
-        auto* end = static_cast<const char*>(memchr(begin, 0, std::min<size_t>(257, size - pool - offset)));
+        auto* end = static_cast<const char*>(memchr(begin, 0, std::min<size_t>(257, poolEnd - pool - offset)));
         if (!end) throw Invalid{};
         return {begin, static_cast<size_t>(end - begin)};
     }
@@ -429,6 +430,48 @@ class Lexicon {
         for (Id id : candidates) emit(id);
     }
 
+    void wubi(Output& out, Str raw) const {
+        if (!wubiCount || raw.size() > 4 || raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != Str::npos)
+            return;
+        auto code = [&](size_t pos) {
+            const char* key = reinterpret_cast<const char*>(bytes + poolEnd + pos * 8);
+            return Str(key, strnlen(key, 4));
+        };
+        size_t left = 0, right = wubiCount;
+        while (left < right) {
+            size_t mid = (left + right) / 2;
+            if (code(mid) < raw) left = mid + 1;
+            else right = mid;
+        }
+        // Exact short codes come first. Rank completions by word frequency,
+        // keeping only the best few offsets even for a one-letter prefix.
+        // One character can occupy up to four slots before deduplication.
+        const size_t cap = 4 * out.limit;
+        std::priority_queue<std::pair<Id, size_t>> best;
+        const size_t stop = std::min(wubiCount, left + 32768);
+        for (; left < stop; ++left) {
+            Str key = code(left);
+            if (key.substr(0, raw.size()) != raw) break;
+            Id rank = u32(poolEnd + left * 8 + 4);
+            if (key == raw) {
+                out.add(static_cast<int>(raw.size()), word(rank).text, key);
+                if (out.full()) return;
+            } else if (best.size() < cap || rank < best.top().first) {
+                best.emplace(rank, left);
+                if (best.size() > cap) best.pop();
+            }
+        }
+        std::vector<size_t> positions(best.size());
+        while (!best.empty()) {
+            positions[best.size() - 1] = best.top().second;
+            best.pop();
+        }
+        for (size_t pos : positions) {
+            out.add(static_cast<int>(raw.size()), word(u32(poolEnd + pos * 8 + 4)).text, code(pos));
+            if (out.full()) break;
+        }
+    }
+
     void glide(Output& out, Str raw) const {
         Glide trace;
         if (!trace.parse(raw)) return;
@@ -465,10 +508,17 @@ class Lexicon {
         mapping = mmap(nullptr, mapped, PROT_READ, MAP_PRIVATE, fd, static_cast<off_t>(start - leading));
         if (mapping == MAP_FAILED) return false;
         bytes = static_cast<const uint8_t*>(mapping) + leading;
-        if (std::memcmp(bytes, "LSK1", 4) || u32(4) != size) return false;
+        if (u32(4) != size) return false;
+        poolEnd = size;
+        if (!std::memcmp(bytes, "LSK2", 4)) {
+            poolEnd = u32(size - 8);
+            size_t ink = u32(size - 4);
+            if (ink != size - 8 || poolEnd > ink || (ink - poolEnd) % 8) return false;
+            wubiCount = (ink - poolEnd) / 8;
+        } else if (std::memcmp(bytes, "LSK1", 4)) return false;
         rows = u32(8);
         pool = u32(12);
-        if (!rows || rows > mask || pool >= size) return false;
+        if (!rows || rows > mask || pool >= poolEnd || wubiCount > rows * 4) return false;
         size_t next = header + rows * 12;
         for (size_t i = 0; i < 4; ++i) {
             size_t pos = 16 + i * 16;
@@ -479,7 +529,7 @@ class Lexicon {
             next += ((ix.count + 31) / 32) * 4;
             index[i] = ix;
         }
-        return next == pool && !bytes[pool] && !bytes[size - 1];
+        return next == pool && !bytes[pool] && !bytes[poolEnd - 1];
     }
 
 public:
@@ -503,13 +553,14 @@ public:
 
     void lookup(const char* input, int mode, int limit) {
         result.clear();
-        if (!input || !*input || mode < 0 || mode > 5 || mode == 4 || limit < 1 || limit > 96) return;
+        if (!input || !*input || mode < 0 || mode > 5 || limit < 1 || limit > 96) return;
         size_t maxBytes = mode == 3 ? 256 : 64;
         size_t n = strnlen(input, maxBytes + 1);
         if (n > maxBytes) return;
         Output out{limit, result, {}};
         Str raw(input, n);
         if (mode == 5) glide(out, raw);
+        else if (mode == 4) wubi(out, raw);
         else if (mode == 3) continuation(out, raw);
         else if (mode == 2) english(out, raw);
         else chinese(out, raw, mode == 1);

@@ -33,5 +33,10 @@
     "file": "phrase-pinyin-data-pinyin.txt",
     "source": "https://raw.githubusercontent.com/mozillazg/phrase-pinyin-data/99b9fa87503f6598c94dd7c083c170b71675410b/pinyin.txt",
     "sha256": "8dc18f4d07772759d8a96ca3a0882d5aa8b5db012fe654c71ed5e48a6a457aa8"
+  },
+  {
+    "file": "wubi_86.json",
+    "source": "https://raw.githubusercontent.com/sfyc23/python-wubi/42c6ac6b4d2285acc7f39594274a4644cdd358ff/pywubi/data/wubi_86.json",
+    "sha256": "c0179f40392629a11fda59cf7c1293d22ff821e5f513cbcf972c075d564c1783"
   }
 ]

@@ -159,7 +159,7 @@ def main():
             import pack
             with tempfile.NamedTemporaryFile(dir=args.output.parent, delete=False) as target:
                 try:
-                    print(pack.pack(source, target))
+                    print(pack.pack(source, target, args.cache))
                     target.close()
                     os.replace(target.name, args.output)
                     args.output.chmod(0o644)
