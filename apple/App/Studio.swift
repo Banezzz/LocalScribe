@@ -155,7 +155,7 @@ final class Studio: ObservableObject {
             self.begin(.keyboard, preset: preset)
             return true
         },
-        onStop: { [weak self] in self?.stop() },
+        onStop: { [weak self] reason in self?.stop(endingSession: reason == .sessionEnding) },
         onCancel: { [weak self] in self?.cancel() })
 
     private func rejectKeyboard(_ reason: String) {
@@ -337,6 +337,13 @@ final class Studio: ObservableObject {
             guard KeyboardBridge() != nil else { message = "App Group 未启用，请检查签名配置"; return }
             prepare(nil)
         }
+    }
+    func startNewKeyboardSession() {
+        guard session, !busy, remaining <= KeyboardBridge.Menu.minimumStart else { return }
+        // Explicit action in the foreground only. Invalidate the old ticket,
+        // release audio, and go through the regular permission path again.
+        shutDown()
+        toggleSession()
     }
     #else
     private func handle(_ action: Int) {
@@ -552,7 +559,9 @@ final class Studio: ObservableObject {
         message = ""
     }
 
-    func stop() {
+    func stop() { stop(endingSession: false) }
+
+    private func stop(endingSession: Bool) {
         guard phase == .recording, let stream else { return }
         elapsed = mic.meter().elapsed
         let lastPreview = previewTask
@@ -587,6 +596,16 @@ final class Studio: ObservableObject {
                 }
                 let raw = result.text
                 guard !raw.isEmpty else { throw Failure("没有可用转录") }
+                #if os(iOS)
+                if endingSession, case .keyboard = target {
+                    // The speaker did not tap Stop. Never rewrite, send or
+                    // auto-insert a sentence that may have been cut short.
+                    channel.finish(.review(source: raw, candidate: nil,
+                                             reason: "会话即将结束，已停录。请确认原文"))
+                    finish()
+                    return
+                }
+                #endif
                 var instructions = config
                 var source = raw
                 var expand = false

@@ -271,9 +271,11 @@ final class KeyboardViewController: UIInputViewController {
         timer?.invalidate()
         bridge = hasFullAccess ? KeyboardBridge() : nil
         if bridge != nil { pulse = BridgePulse(.status) { [weak self] in self?.poll() } }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+        let clock = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
         }
+        timer = clock
+        RunLoop.main.add(clock, forMode: .common)
         bindDocument()
         poll()
     }
@@ -782,6 +784,8 @@ final class KeyboardViewController: UIInputViewController {
             && textDocumentProxy.isSecureTextEntry != true
     }
 
+    private let renewPrompt = "会话即将结束，已暂停新听写。请回到 LocalScribe 的「键盘」页开启新会话。"
+
     @objc private func toggle() {
         guard sameField, !secure, !layout.numeric else { return }
         guard composition.raw.isEmpty else {
@@ -806,6 +810,7 @@ final class KeyboardViewController: UIInputViewController {
                 notice("主 App 仍在处理，请稍后再试")
                 return
             }
+            guard status.menu.canStart() else { notice(renewPrompt, guidance: true); return }
             board.cancelScrubbing()
             preferences.unload()
             discardComposition()
@@ -894,6 +899,10 @@ final class KeyboardViewController: UIInputViewController {
             endJob("输入目标已变或会话已结束，本次内容已丢弃")
             return
         }
+        if status.phase == .idle && !status.menu.canStart() {
+            endJob(renewPrompt)
+            return
+        }
         if status.phase == .finished && compare.isHidden {
             guard let reply = delivery(active) else { endJob("结果已失效，请重新听写"); return }
             switch reply {
@@ -968,15 +977,27 @@ final class KeyboardViewController: UIInputViewController {
         let listening = job?.action == .start && status?.phase == .listening
         record.setTitleColor(.white, for: .disabled)
         guard let active = job else {
-            let ready = status?.phase == .idle
+            let left = status?.phase == .idle ? (status?.menu.remaining() ?? 0) : 0
+            let ready = left > KeyboardBridge.Menu.minimumStart
+            let expiring = left > 0 && !ready
+            let symbol = expiring ? "clock" : ready ? "mic.fill" : "mic"
+            let color: UIColor = ready ? .white : expiring ? MobilePalette.warning : accent
             record.isEnabled = true
             record.backgroundColor = ready ? MobilePalette.action : MobilePalette.selection
-            record.tintColor = ready ? .white : accent
-            record.setImage(UIImage(systemName: ready ? "mic.fill" : "mic"), for: .normal)
-            record.setTitle(nil, for: .normal)
-            record.accessibilityLabel = ready ? "开始听写，主 App 会话剩余 \(status?.menu.remaining() ?? 0) 秒" : "如何开启听写"
+            record.tintColor = color
+            record.setTitleColor(color, for: .normal)
+            record.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(
+                pointSize: left > 0 ? 13 : 18, weight: .semibold), forImageIn: .normal)
+            record.titleLabel?.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            record.setImage(UIImage(systemName: symbol), for: .normal)
+            record.setTitle(left > 0 ? String(format: " %d:%02d", left / 60, left % 60) : nil, for: .normal)
+            record.accessibilityLabel = ready ? "开始听写，会话剩余 \(left) 秒" :
+                expiring ? "会话剩余 \(left) 秒，查看重开方式" : "如何开启听写"
             return
         }
+        record.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold), forImageIn: .normal)
+        record.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+        record.setTitleColor(.white, for: .normal)
         record.accessibilityLabel = nil
         record.isEnabled = listening
         record.backgroundColor = listening ? MobilePalette.recording : MobilePalette.action
@@ -985,13 +1006,18 @@ final class KeyboardViewController: UIInputViewController {
         record.setTitle(listening ? "  停止并转录" : "  处理中", for: .normal)
         let left = status?.menu.remaining() ?? 0
         let clock = String(format: "%02d:%02d", left / 60, left % 60)
-        voiceClock.textColor = left <= 20 ? MobilePalette.warning : MobilePalette.muted
+        voiceClock.textColor = left <= KeyboardBridge.Menu.minimumStart ? MobilePalette.warning : MobilePalette.muted
         voiceMark.tintColor = listening ? MobilePalette.recording : accent
         voiceMark.image = UIImage(systemName: listening ? "waveform" : "text.alignleft")
         titleLabel.textColor = MobilePalette.ink
         if listening {
             let seconds = Int(Date().timeIntervalSince(active.started))
-            voiceClock.text = "已录 \(seconds) 秒  ·  会话剩余 " + clock
+            if left <= KeyboardBridge.Menu.minimumStart {
+                let untilStop = max(0, left - KeyboardBridge.Menu.finishReserve)
+                voiceClock.text = "距停录 \(untilStop) 秒  ·  会话剩余 " + clock
+            } else {
+                voiceClock.text = "已录 \(seconds) 秒  ·  会话剩余 " + clock
+            }
             if let envelope = status?.response,
                case let .preview(text)? = try? KeyboardBridge.decrypt(envelope, key: active.key,
                     request: active.request, ticket: active.ticket) {
@@ -1002,7 +1028,8 @@ final class KeyboardViewController: UIInputViewController {
         } else {
             let processing = status?.menu.verifies == true ? "正在本机校对" : "正在本机转录"
             voiceClock.text = "会话剩余 " + clock
-            titleLabel.text = job?.action == .stop ? processing : "正在连接主 App"
+            titleLabel.text = status?.phase == .processing && active.action == .start
+                ? "已停录，正在本机转录" : active.action == .stop ? processing : "正在连接主 App"
         }
     }
 }

@@ -275,12 +275,24 @@ struct MobileKeyboard: View {
                 if studio.session {
                     Text(String(format: "%02d:%02d", studio.remaining / 60, studio.remaining % 60))
                         .font(.title3.monospacedDigit().bold())
-                        .foregroundStyle(Color(uiColor: studio.remaining <= 20 ? MobilePalette.warning : MobilePalette.accent))
+                        .foregroundStyle(Color(uiColor: studio.remaining <= KeyboardBridge.Menu.minimumStart ? MobilePalette.warning : MobilePalette.accent))
                 }
             }
             if studio.session {
                 ProgressView(value: Double(studio.remaining), total: 180)
-                Text(studio.busy ? studio.phase.rawValue : "在输入框切换到 LocalScribe。点麦克风开始，再点停止。")
+                if studio.busy {
+                    Text(studio.phase.rawValue)
+                } else if studio.remaining <= KeyboardBridge.Menu.minimumStart {
+                    Text("本次会话即将结束，已暂停新听写。请先在原输入框核对待选文字。")
+                        .font(.callout).foregroundStyle(Color(uiColor: MobilePalette.warning))
+                    Button { testing = false; studio.startNewKeyboardSession() } label: {
+                        Label("结束并新开 3 分钟", systemImage: "arrow.clockwise").mobileAction()
+                    }.buttonStyle(.plain)
+                } else {
+                    Text("切到 LocalScribe 键盘。点麦克风开始，再点停止。")
+                }
+                Text("剩余 \(KeyboardBridge.Menu.minimumStart) 秒时不再开始新录音。最后 \(KeyboardBridge.Menu.finishReserve) 秒留给转录和核对，过期后结果清除。")
+                    .font(.caption).foregroundStyle(.secondary)
                 Text("正在占用麦克风，空闲音频已丢弃。结束会话也会取消当前任务。")
                     .font(.caption).foregroundStyle(.secondary)
                 Button { studio.toggleSession() } label: {
