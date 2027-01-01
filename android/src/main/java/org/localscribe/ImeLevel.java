@@ -8,7 +8,7 @@ import java.util.Arrays;
 
 // One bar per microphone meter callback. No PCM or fabricated idle animation.
 final class ImeLevel extends View {
-    private final int[] levels = new int[24];
+    private final int[] levels = new int[56];
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     ImeLevel(Context context) {
@@ -32,10 +32,11 @@ final class ImeLevel extends View {
     @Override protected void onDraw(Canvas canvas) {
         float step = getWidth() / (float) levels.length;
         float center = getHeight() / 2f;
-        paint.setStrokeWidth(step * .57f);
+        paint.setStrokeWidth(Math.min(step * .54f, 3.5f * getResources().getDisplayMetrics().density));
         for (int i = 0; i < levels.length; i++) {
+            paint.setAlpha(80 + 175 * i / (levels.length - 1));
             float x = step * (i + .5f);
-            float h = Math.max(.5f, levels[i] * center / 115f);
+            float h = levels[i] * center / 115f;
             canvas.drawLine(x, center - h, x, center + h, paint);
         }
     }
