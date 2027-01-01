@@ -46,12 +46,13 @@ final class KeyboardLexicon {
 
     // Only the latest request may update the active field. Cancel also invalidates
     // callbacks that were already posted to the main queue.
-    void lookup(String input, int mode, Consumer<List<Candidate>> completion) {
+    void lookup(String input, int mode, TypingFrequency frequency, Consumer<List<Candidate>> completion) {
         if (closed) return;
         long id = ++generation;
         worker.execute(() -> {
             if (id != generation) return;
             List<Candidate> rows = query(input, mode);
+            if (id == generation && frequency != null) frequency.rank(mode, rows);
             if (id == generation) main.post(() -> {
                 if (id == generation && !closed) completion.accept(rows);
             });

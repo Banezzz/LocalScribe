@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import org.localscribe.KeyboardLexicon.Candidate;
 
-// One controller per input view. The only persisted choice is the Chinese layout.
+// One controller per input view. Learning is opt-in and limited to explicit candidate picks.
 // No text is ever requested from the editor, including for correction or deletion.
 final class TypingSession {
     enum Layout {
@@ -34,6 +34,7 @@ final class TypingSession {
 
     private final Host host;
     private final KeyboardLexicon lexicon;
+    private final TypingPreferences preferences;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayDeque<Integer> pendingSelections = new ArrayDeque<>();
     private final ArrayDeque<Runnable> afterLookup = new ArrayDeque<>();
@@ -44,16 +45,18 @@ final class TypingSession {
     private String raw = "";
     final TypingInk ink = new TypingInk();
     private int gestureLength;
-    private int caret, revision, boundInputType;
+    private int caret, revision, boundInputType, queryMode;
+    private boolean eligible;
     private boolean selected, awaiting, composing;
     private List<Candidate> choices = Collections.emptyList();
     Layout layout = Layout.PINYIN;
     boolean english, direct, numeric, phone, address, email, password;
     int shift;
 
-    TypingSession(Host host, KeyboardLexicon lexicon) {
+    TypingSession(Host host, KeyboardLexicon lexicon, TypingPreferences preferences) {
         this.host = host;
         this.lexicon = lexicon;
+        this.preferences = preferences;
     }
 
     void bind(EditorInfo e, InputConnection connection, boolean t9) {
@@ -61,6 +64,7 @@ final class TypingSession {
         if (e == null) return;
         editor = e;
         boundInputType = e.inputType;
+        eligible = TypingPreferences.eligible(e);
         field = connection;
         caret = Math.min(e.initialSelStart, e.initialSelEnd);
         selected = e.initialSelStart != e.initialSelEnd;
@@ -82,7 +86,18 @@ final class TypingSession {
 
     boolean active() {
         return editor != null && editor.inputType == boundInputType
+                && eligible == TypingPreferences.eligible(editor)
                 && field != null && host.accepts(editor, field);
+    }
+
+    boolean canLearn() { return eligible && !direct && active(); }
+    boolean learning() { return canLearn() && preferences.current() != null; }
+
+    void resetLearning(boolean enabled) {
+        if (!canLearn()) return;
+        abort();
+        preferences.reset(enabled);
+        host.drawKeys();
     }
 
     String buffer() { return raw; }
@@ -99,6 +114,7 @@ final class TypingSession {
         pendingSelections.clear();
         field = null;
         editor = null;
+        eligible = false;
         shift = 0;
     }
 
@@ -136,7 +152,8 @@ final class TypingSession {
         if (!awaiting) return;
         int request = revision;
         main.postDelayed(expire, 45000);
-        lexicon.lookup(input, mode, found -> {
+        queryMode = mode;
+        lexicon.lookup(input, mode, canLearn() ? preferences.current() : null, found -> {
             if (request != revision || !active()) return;
             choices = found;
             awaiting = false;
@@ -273,22 +290,27 @@ final class TypingSession {
     }
 
     void choose(int request, Candidate candidate) {
+        accept(request, candidate, true);
+    }
+
+    private void accept(int request, Candidate candidate, boolean tapped) {
         if (request != revision || !active() || direct || !choices.contains(candidate)) return;
+        int used = candidate.consumed;
         if (gesture()) {
-            if (candidate.consumed == gestureLength && gestureLength > 0
-                    && !candidate.text.isEmpty() && write(display(candidate), false)) {
-                reset(true);
-                if (shift == 1) {
-                    shift = 0;
-                    host.drawKeys();
-                }
+            if (!tapped || gestureLength == 0 || used != gestureLength) return;
+        } else if (used < 0 || used > raw.length() || (used == 0) != raw.isEmpty()) return;
+        String chosen = display(candidate);
+        if (chosen.isEmpty() || !write(chosen, false)) return;
+        if (request != revision || !active()) return;
+        if (tapped && canLearn()) preferences.record(queryMode, candidate);
+        if (gesture()) {
+            reset(true);
+            if (shift == 1) {
+                shift = 0;
+                host.drawKeys();
             }
             return;
         }
-        int used = candidate.consumed;
-        if (used < 0 || used > raw.length() || (used == 0) != raw.isEmpty()) return;
-        String chosen = display(candidate);
-        if (chosen.isEmpty() || !write(chosen, false)) return;
         raw = raw.substring(used);
         while (raw.startsWith("'")) raw = raw.substring(1);
         if (english) query("", 2);
@@ -347,7 +369,7 @@ final class TypingSession {
                 host.explainPreedit();
                 return;
             }
-            choose(revision, candidate);
+            accept(revision, candidate, false);
             if (space || !raw.isEmpty()) return;
         }
         if (keepRaw()) write(value, false);

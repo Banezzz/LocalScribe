@@ -68,7 +68,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         trailPen.setStrokeWidth(dp(4));
         trailPen.setStrokeCap(Paint.Cap.ROUND);
         trailPen.setStrokeJoin(Paint.Join.ROUND);
-        typing = new TypingSession(this, lexicon);
+        typing = new TypingSession(this, lexicon, new TypingPreferences(ime));
         setOrientation(VERTICAL);
         setSaveFromParentEnabled(false);
         setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -170,6 +170,24 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
                     !typing.english && typing.layout == layout ? JADE : FOAM, () -> select(layout));
         }
         utility(row(), "英文 · 点按或滑行", "选择英文滑行", 1, () -> select(null));
+        if (typing.canLearn()) {
+            boolean enabled = typing.learning();
+            LinearLayout controls = row();
+            key(controls, enabled ? "本机选词 · 已开" : "本机选词 · 关",
+                    enabled ? "停用并清除本机选词" : "开启本机选词", 1, enabled ? JADE : FOAM,
+                    () -> typing.resetLearning(!enabled));
+            if (enabled) utility(controls, "清除记录", "清除本机选词", 1, () -> {
+                typing.resetLearning(true);
+                Toast.makeText(ime, "已清除本机选词", Toast.LENGTH_SHORT).show();
+            });
+            TextView note = new TextView(ime);
+            note.setText("仅存点选词项标识和次数，最多 256 项，关闭即清除");
+            note.setGravity(Gravity.CENTER);
+            note.setSingleLine(true);
+            note.setTextColor(tone(ime, MUTE));
+            note.setAutoSizeTextTypeUniformWithConfiguration(9, 13, 1, TypedValue.COMPLEX_UNIT_DIP);
+            keys.addView(note, new LayoutParams(-1, 0, .75f));
+        }
         utility(row(), "返回", "返回键盘", 1, () -> open(Page.LETTERS));
     }
 
