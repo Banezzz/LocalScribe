@@ -24,7 +24,7 @@ public final class KeyboardCheck extends Instrumentation {
     private Fixture fixture;
     private String phase = "launch";
     private int touches;
-    private boolean hold;
+    private boolean hold, preparing;
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
@@ -59,7 +59,7 @@ public final class KeyboardCheck extends Instrumentation {
             finish(Activity.RESULT_OK, result);
         } catch (Throwable failure) {
             String reason = failure instanceof AssertionError ? failure.getMessage() : failure.getClass().getSimpleName();
-            result.putString("failure", phase + ", touch " + touches + ": " + reason);
+            result.putString("failure", phase + ", touch " + touches + ", preparing=" + preparing + ": " + reason);
             finish(Activity.RESULT_CANCELED, result);
         }
     }
@@ -103,14 +103,31 @@ public final class KeyboardCheck extends Instrumentation {
         return null;
     }
 
+    private boolean waitingForWorker(AccessibilityNodeInfo node) {
+        if (node == null) return false;
+        String status = String.valueOf(node.getText());
+        if (status.contains("上一个任务仍在结束")) return true;
+        if (status.contains("语音仍在准备")) throw new AssertionError("Hold reached readiness deadline");
+        if (status.contains("正在准备，松手取消")) preparing = true;
+        for (int i = 0; i < node.getChildCount(); i++)
+            if (waitingForWorker(node.getChild(i))) return true;
+        return false;
+    }
+
     private Rect key(String name) {
         Rect rect = new Rect();
         await(() -> {
             AccessibilityNodeInfo hit = find(name);
+            if (hit == null && RELEASE.equals(name)) {
+                for (AccessibilityWindowInfo window : ui.getWindows())
+                    if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD)
+                        require(!waitingForWorker(window.getRoot()), "Previous task still draining on hold");
+            }
             if (hit != null) hit.getBoundsInScreen(rect);
             return !rect.isEmpty();
         }, "Missing " + (name.startsWith("保留原文") ? "preedit" :
-                name.startsWith("候选 ") ? "candidate" : "key"));
+                name.startsWith("候选 ") ? "candidate" : RELEASE.equals(name) ? "hold state" :
+                "空格".equals(name) ? "space" : "key"));
         return rect;
     }
 

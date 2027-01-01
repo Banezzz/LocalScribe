@@ -414,11 +414,14 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
         if (session.prefs.getBoolean("holdToTalk", true)) press.arm();
     }
 
+    boolean mayHold() {
+        return session != null && !locked() && !expanded && currentField() && typing.readyForHold()
+                && TypingPreferences.eligible(shown) && session.prefs.getBoolean("holdToTalk", true);
+    }
+
     // A long press must never open another app or a permission prompt.
     boolean startSpaceHold() {
-        if (locked() || expanded || !currentField() || !typing.readyForHold()
-                || !TypingPreferences.eligible(shown) || !session.prefs.getBoolean("holdToTalk", true))
-            return false;
+        if (!mayHold()) return false;
         String missing = setupIssue();
         if (missing != null) {
             state(missing, 0);
@@ -620,6 +623,7 @@ public final class DictationKeyboard extends InputMethodService implements Sessi
     }
     @Override public void onUpdateSelection(int a, int b, int c, int d, int s, int t) {
         super.onUpdateSelection(a, b, c, d, s, t);
+        if (target == null && press != null && (a != c || b != d)) press.cancelPending();
         if (target == null && typing != null && !locked()) typing.selection(c, d, s, t);
         if (target != null && (a != c || b != d)) {
             discard();

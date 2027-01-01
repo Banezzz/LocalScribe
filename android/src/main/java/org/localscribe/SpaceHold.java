@@ -8,7 +8,7 @@ import android.widget.FrameLayout;
 // The typing surface is hidden while dictating. The parent owns a claimed
 // stream so UP and CANCEL still arrive even when the space key disappears.
 final class SpaceHold extends FrameLayout {
-    private enum Mode { IDLE, WAITING, RECORDING, DRAIN }
+    private enum Mode { IDLE, WAITING, PREPARING, RECORDING, DRAIN }
     private final DictationKeyboard ime;
     private final int cancelDistance, slop;
     private Mode mode = Mode.IDLE;
@@ -16,6 +16,8 @@ final class SpaceHold extends FrameLayout {
     private long downTime;
     private boolean dispatchingDown;
     private final Runnable claim = this::claimIfCurrent;
+    private final Runnable ready = this::startIfReady;
+    private long deadline;
 
     SpaceHold(DictationKeyboard ime) {
         super(ime);
@@ -35,25 +37,52 @@ final class SpaceHold extends FrameLayout {
 
     boolean recording() { return mode == Mode.RECORDING; }
 
+    void cancelPending() {
+        if (mode == Mode.PREPARING) {
+            abandon();
+            ime.state("", 0);
+        }
+    }
+
     void abandon() {
         removeCallbacks(claim);
+        removeCallbacks(ready);
         if (mode != Mode.IDLE) mode = Mode.DRAIN;
     }
 
     private void claimIfCurrent() {
         if (mode != Mode.WAITING || !isAttachedToWindow()) return;
         // Cancel the original space press before it could be released as a tap.
-        mode = Mode.RECORDING;
+        mode = Mode.PREPARING;
         MotionEvent cancel = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(),
                 MotionEvent.ACTION_CANCEL, x, y, 0);
         try { super.dispatchTouchEvent(cancel); }
         finally { cancel.recycle(); }
-        if (!ime.startSpaceHold()) mode = Mode.DRAIN;
+        deadline = SystemClock.uptimeMillis() + 2500;
+        if (ime.mayHold() && Session.workerOccupied()) ime.state("正在准备，松手取消", 0);
+        startIfReady();
+    }
+
+    // A cancelled inference may still be releasing its native stream. Only
+    // the original held gesture can start a new one. Never enqueue recording.
+    private void startIfReady() {
+        if (mode != Mode.PREPARING) return;
+        if (!isAttachedToWindow() || !ime.mayHold()) {
+            abandon();
+        } else if (SystemClock.uptimeMillis() >= deadline) {
+            abandon();
+            ime.state("语音仍在准备，请松手重试", 0);
+        } else if (Session.workerOccupied()) {
+            postDelayed(ready, 40);
+        } else {
+            mode = Mode.RECORDING;
+            if (!ime.startSpaceHold()) mode = Mode.DRAIN;
+        }
     }
 
     @Override protected void onDetachedFromWindow() {
         if (recording()) ime.finishSpaceHold(true);
-        removeCallbacks(claim);
+        abandon();
         mode = Mode.IDLE;
         super.onDetachedFromWindow();
     }
@@ -62,7 +91,7 @@ final class SpaceHold extends FrameLayout {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             if (recording()) ime.finishSpaceHold(true);
-            removeCallbacks(claim);
+            abandon();
             mode = Mode.IDLE;
             x = event.getX();
             y = event.getY();
@@ -79,13 +108,15 @@ final class SpaceHold extends FrameLayout {
             mode = Mode.IDLE;
         }
         if (mode == Mode.IDLE) return super.dispatchTouchEvent(event);
-        if (recording()) {
+        if (mode == Mode.PREPARING || recording()) {
             cancel |= y - event.getY() >= cancelDistance;
             for (int i = 0; i < event.getHistorySize(); i++)
                 cancel |= y - event.getHistoricalY(i) >= cancelDistance;
             if (cancel || up) {
-                mode = Mode.DRAIN;
-                ime.finishSpaceHold(cancel);
+                if (recording()) {
+                    mode = Mode.DRAIN;
+                    ime.finishSpaceHold(cancel);
+                } else cancelPending();
             }
         }
         if (up || action == MotionEvent.ACTION_CANCEL) mode = Mode.IDLE;
