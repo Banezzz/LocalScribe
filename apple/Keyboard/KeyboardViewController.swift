@@ -1085,8 +1085,13 @@ final class KeyboardViewController: UIInputViewController {
         } else {
             let processing = status?.menu.verifies == true ? "正在本机校对" : "正在本机转录"
             voiceClock.text = "会话剩余 " + clock
-            titleLabel.text = status?.phase == .processing && active.action == .start
-                ? "已停录，正在本机转录" : active.action == .stop ? processing : "正在连接主 App"
+            if status?.phase == .finished && active.hold != nil {
+                titleLabel.text = "已停录，松手查看结果"
+            } else if status?.phase == .processing || active.action == .stop {
+                titleLabel.text = processing
+            } else {
+                titleLabel.text = "正在连接主 App"
+            }
         }
     }
 }
