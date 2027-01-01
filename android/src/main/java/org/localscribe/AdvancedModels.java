@@ -68,9 +68,13 @@ final class AdvancedModels {
             case 1: mode = "经典 · 中英粤日韩，替换当前经典模型"; break;
             default: mode = "经典 · 普通话轻量听写，替换当前经典模型";
         }
+        boolean bundled = pack.isStarter() && session.hasStarter();
+        download.setText(bundled ? "从安装包恢复" : "下载源文件");
+        long required = bundled ? pack.starterSpace() : pack.requiredSpace();
         String available = String.format(Locale.ROOT, "模型 %.1f MB · 安装预留 %.2f GB",
-                pack.bytes / 1e6, Math.ceil(pack.requiredSpace() / 1e7) / 100);
-        String action = "用浏览器下载 " + pack.urls().length + " 个文件，回来一次选中全部。压缩包不必解压。";
+                pack.bytes / 1e6, Math.ceil(required / 1e7) / 100);
+        String action = bundled ? "安装包已包含此模型，可直接离线恢复。"
+                : "用浏览器下载 " + pack.urls().length + " 个文件，回来一次选中全部。压缩包不必解压。";
         information.setText(mode + "\n" + available + "\n" + action);
     }
 
@@ -97,6 +101,13 @@ final class AdvancedModels {
         int i = selection.getSelectedItemPosition();
         if (session.busy() || i < 0) return;
         ModelPack pack = packs[i];
+        if (pack.isStarter() && session.hasStarter()) {
+            new AlertDialog.Builder(owner).setTitle("恢复内置 X-ASR 160 ms？")
+                    .setMessage("校验成功后将替换当前实时模型，保留经典和校对模型。")
+                    .setPositiveButton("恢复", (dialog, n) -> session.restoreStarter(pack))
+                    .setNegativeButton("取消", null).show();
+            return;
+        }
         String[] names = pack.filenames();
         if (names.length == 1) { browse(pack.urls()[0]); return; }
         new AlertDialog.Builder(owner).setTitle("在浏览器中逐个下载")
