@@ -1,6 +1,8 @@
 package org.localscribe;
 
 import android.content.ComponentName;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.provider.Settings;
 import android.view.*;
@@ -17,10 +19,13 @@ final class KeyboardSetup {
     private final TextView state;
     private final Button action, shortcut;
     private final EditText test;
+    private final Button[] sizes = new Button[3];
+    private final SharedPreferences prefs;
     private boolean locked;
 
     KeyboardSetup(Studio studio, StudioLayout shell, Runnable openSettings, Runnable showPage) {
         this.studio = studio;
+        prefs = studio.getSharedPreferences("preferences", Context.MODE_PRIVATE);
         page = shell.pages[StudioLayout.KEYBOARD];
         Design home = shell.pages[StudioLayout.HOME];
         shortcut = home.button(home.row(), "", false, showPage);
@@ -53,9 +58,29 @@ final class KeyboardSetup {
         pad.title("试用输入法",17);
         test = pad.field("输入 nihao，按空格选「你好」",3);
         test.setMaxLines(6);
+        // Match the regular editor used by the cross-application trial.
+        test.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         test.setImeOptions(EditorInfo.IME_ACTION_NONE);
         pad.title("仅供试写，请勿输入敏感内容。",13);
         pad.button(pad.row(),"清空试写",false,() -> test.setText(""));
+        StudioSection gestures = new StudioSection(page, Kind.SETTINGS, "按键与手势", "键盘高度、按键触感和长按听写");
+        gestures.whenOpened(shell::reveal);
+        gestures.body.title("键盘高度", 15);
+        LinearLayout choices = gestures.body.row();
+        String[] heights = {"紧凑", "标准", "宽松"};
+        for (int i = 0; i < heights.length; ++i) {
+            int level = i - 1;
+            sizes[i] = gestures.body.button(choices, heights[i], false, () -> {
+                prefs.edit().putInt("keyHeight", level).apply();
+                showHeight();
+            });
+        }
+        showHeight();
+        gestures.body.title("重新唤起键盘后生效。横屏时会限制高度。", 13);
+        option(gestures.body, "按键触感（跟随系统限制）", "tapFeedback", false);
+        option(gestures.body, "长按空格听写", "holdToTalk", true);
+        gestures.body.title("在普通输入框按住空格，看到录音提示后说话。松手输入，上滑取消。首次使用请先点麦克风授权。", 14);
         StudioSection tips = new StudioSection(page, Kind.KEYS, "键盘手势与布局","九键、五笔、手写和英文滑行");
         tips.whenOpened(shell::reveal);
         tips.body.title("轻点工具栏的布局图标，选择输入方式。英文下从一个字母滑向下一个，再点候选词确认。",14);
@@ -63,6 +88,23 @@ final class KeyboardSetup {
         tips.body.title("点麦克风开始听写，再点一次停止。换到其他输入框会取消本次听写。",14);
         tips.body.button(tips.body.row(),"切换键盘",false,this::switchToKeyboard);
         refresh();
+    }
+
+    private void option(Design parent, String label, String key, boolean initial) {
+        CheckBox box = parent.add(new CheckBox(studio), 2);
+        box.setText(label);
+        box.setMinHeight(page.px(48));
+        box.setChecked(prefs.getBoolean(key, initial));
+        box.setOnCheckedChangeListener((v, checked) -> prefs.edit().putBoolean(key, checked).apply());
+    }
+
+    private void showHeight() {
+        int level = prefs.getInt("keyHeight", 0);
+        for (int i = 0; i < sizes.length; i++) {
+            boolean selected = level == i - 1;
+            sizes[i].setSelected(selected);
+            Design.paint(sizes[i], selected, false);
+        }
     }
 
     boolean enabled() {

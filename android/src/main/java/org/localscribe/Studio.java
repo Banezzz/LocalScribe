@@ -59,6 +59,7 @@ public final class Studio extends Activity implements Session.Display {
     private CheckBox learning;
     private Comparison comparison;
     private Connections connections;
+    private PersonalTransfer transfer;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -383,6 +384,7 @@ public final class Studio extends Activity implements Session.Display {
             Toast.makeText(this, "已应用到听写和键盘", Toast.LENGTH_SHORT).show();
         });
 
+        transfer = new PersonalTransfer(this, config, session.prefs, terms, preference, this::locked);
         config.button(config.row(), "清除本机词典和短语", false, () ->
                 new android.app.AlertDialog.Builder(this).setTitle("清除所有已保存的词典和短语？")
                         .setNegativeButton("取消", null)
@@ -448,8 +450,7 @@ public final class Studio extends Activity implements Session.Display {
     }
 
     static boolean validPersonal(String dictionary, String style) {
-        return dictionary.indexOf(0) < 0 && style.indexOf(0) < 0
-                && dictionary.getBytes(UTF_8).length <= 32768 && style.getBytes(UTF_8).length <= 512;
+        return PersonalFile.valid(dictionary, style);
     }
 
     void applyPersonal(String dictionary, String style) {
@@ -647,6 +648,7 @@ public final class Studio extends Activity implements Session.Display {
     }
     @Override protected void onActivityResult(int request, int code, Intent intent) {
         super.onActivityResult(request, code, intent);
+        if (transfer.onResult(request, code, intent)) return;
         if (locked()) return;
         if (advanced.onResult(request, code, intent)) return;
         if (code != RESULT_OK || intent == null || intent.getData() == null) return;

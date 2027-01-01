@@ -16,6 +16,7 @@ final class Comparison {
     private final Design panel;
     private final Choice first, second;
     private final boolean keyboard;
+    private boolean retry;
 
     Comparison(Design owner, boolean keyboard, Consumer<String> apply) {
         this.keyboard = keyboard;
@@ -75,6 +76,7 @@ final class Comparison {
     }
 
     void show(String source, String candidate, boolean speech) {
+        retry = false;
         boolean compare = !candidate.trim().isEmpty();
         CharSequence[] marked = compare && !source.trim().isEmpty()
                 ? differences(panel.getContext(), source, candidate)
@@ -87,9 +89,19 @@ final class Comparison {
         panel.setVisibility(View.VISIBLE);
     }
 
+    void showRetry(String text) {
+        retry = true;
+        first.show("这段文字未能插入", "重试插入", text, text);
+        second.clear();
+        second.column.setVisibility(View.GONE);
+        panel.setVisibility(View.VISIBLE);
+    }
+
     boolean pending() { return panel.getVisibility() == View.VISIBLE; }
+    boolean retrying() { return retry && pending(); }
 
     void clear() {
+        retry = false;
         first.clear();
         second.clear();
         panel.setVisibility(View.GONE);
