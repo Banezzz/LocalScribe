@@ -94,12 +94,21 @@ def streaming = file('../models/dual.json')
 def weights = ['speaker.onnx', 'segment.onnx', 'x160.tar.bz2'].collect {
     file('.gradle/offline-models/' + it)
 }
-def modelDir = layout.buildDirectory.dir('generated/offlineModels')
-def stageWeights = tasks.register('stageWeights', Sync) {
-    inputs.files(voiceCatalog, streaming)
+// Keep mandatory weights in the same Sync as the catalog. Even an empty
+// download directory must go through validation instead of skipping as NO-SOURCE.
+def catalogDir = layout.buildDirectory.dir('generated/modelCatalog')
+def stageCatalog = tasks.register('stageModelCatalog', Sync) {
     weights.each { inputs.file(it) }
     from(weights)
-    into(modelDir)
+    from file('../keyboard/mobile.lex')
+    from file('../models/catalog.json')
+    from file('../models/onnx.json')
+    from streaming
+    from voiceCatalog
+    from file('../models/professional.txt')
+    from file('../LICENSE')
+    from('../licenses') { into 'licenses' }
+    into catalogDir
     doFirst {
         def voice = new JsonSlurper().parse(voiceCatalog)
         def fast = new JsonSlurper().parse(streaming).find { it.id == 'x-asr-160' }
@@ -117,21 +126,6 @@ def stageWeights = tasks.register('stageWeights', Sync) {
                 throw new GradleException("Checksum mismatch for ${weight.name}")
         }
     }
-}
-android.sourceSets.main.assets.srcDir(modelDir)
-
-// Common assets contain the offline keyboard dictionary, manifests and licenses.
-def catalogDir = layout.buildDirectory.dir('generated/modelCatalog')
-def stageCatalog = tasks.register('stageModelCatalog', Sync) {
-    from file('../keyboard/mobile.lex')
-    from file('../models/catalog.json')
-    from file('../models/onnx.json')
-    from file('../models/dual.json')
-    from file('../models/voice.json')
-    from file('../models/professional.txt')
-    from file('../LICENSE')
-    from('../licenses') { into 'licenses' }
-    into catalogDir
     doLast {
         // Hash the exact bytes staged for APK compression.
         def sha = MessageDigest.getInstance('SHA-256')
@@ -145,5 +139,5 @@ def stageCatalog = tasks.register('stageModelCatalog', Sync) {
 }
 android.sourceSets.main.assets.srcDir(catalogDir)
 tasks.configureEach {
-    if (name == 'preBuild') dependsOn stageCatalog, stageWeights
+    if (name == 'preBuild') dependsOn stageCatalog
 }
