@@ -754,6 +754,7 @@ final class Studio: ObservableObject {
             drafts.note(output)
         }
         message = "完成"
+        var completion = Completion.local
         switch target {
         #if os(iOS)
         case .keyboard: channel.finish(.insert(output))
@@ -762,15 +763,19 @@ final class Studio: ObservableObject {
             guard let field, autoInsert, field.insert(output) else {
                 message = "未写入，结果保留在窗口中"; break
             }
+            completion = .written
             message = "已写入原输入框"
         case .selection(let field, let selection):
             if !autoInsert || field.selection() != selection || !field.insert(output) {
                 message = "选区已变化或不可写，结果保留在窗口中"
-            } else { message = "已替换选区" }
+            } else {
+                completion = .written
+                message = "已替换选区"
+            }
         #endif
         default: break
         }
-        finish()
+        finish(completion)
     }
 
     private func fail(_ error: Error, _ id: UUID) {
@@ -779,15 +784,20 @@ final class Studio: ObservableObject {
         #if os(iOS)
         if case .keyboard = target { channel.finish(.rejected(message)) }
         #endif
-        finish()
+        finish(.failed)
     }
 
-    private func finish() {
+    enum Completion { case local, written, failed }
+
+    private func finish(_ result: Completion = .local) {
         stream = nil
         preview = ""
         paused = false
         #if os(macOS)
-        indicator.hide()
+        switch target {
+        case .external, .selection: indicator.complete(result, review: !reviewReason.isEmpty)
+        default: indicator.hide()
+        }
         #endif
         phase = .idle
         pending = nil

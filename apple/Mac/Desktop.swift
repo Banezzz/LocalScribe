@@ -185,6 +185,8 @@ final class Indicator: NSObject {
     private let meter = NSProgressIndicator()
     private let pause = NSButton()
     private let stop = NSButton()
+    private let cancel = NSButton()
+    private var receipt: Task<Void, Never>?
     weak var owner: Studio?
 
     override init() {
@@ -198,7 +200,9 @@ final class Indicator: NSObject {
         let box = NSView(frame: panel.contentView!.bounds)
         box.wantsLayer = true
         box.layer?.cornerRadius = 20
-        box.layer?.backgroundColor = NSColor(srgbRed: 0.06, green: 0.17, blue: 0.16, alpha: 0.97).cgColor
+        box.layer?.backgroundColor = NSColor(srgbRed: 0.105, green: 0.11, blue: 0.185, alpha: 0.98).cgColor
+        box.layer?.borderWidth = 1
+        box.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
         box.appearance = NSAppearance(named: .darkAqua)
         for (view, y) in [(label, 47), (preview, 12)] {
             view.textColor = .white
@@ -213,7 +217,7 @@ final class Indicator: NSObject {
         meter.maxValue = 1
         meter.frame = NSRect(x: 16, y: 34, width: 140, height: 10)
         box.addSubview(meter)
-        let cancel = NSButton()
+        preview.textColor = NSColor(srgbRed: 0.79, green: 0.8, blue: 0.95, alpha: 1)
         for (i, button) in [pause, stop, cancel].enumerated() {
             button.title = ["暂停", "停止", "取消"][i]
             button.bezelStyle = .rounded
@@ -227,6 +231,7 @@ final class Indicator: NSObject {
     }
 
     @objc private func tapped(_ button: NSButton) {
+        guard receipt == nil else { return }
         switch button.tag {
         case 0: owner?.togglePause()
         case 1: owner?.stop()
@@ -235,6 +240,9 @@ final class Indicator: NSObject {
     }
 
     func display(_ title: String) {
+        receipt?.cancel()
+        receipt = nil
+        for view in [meter, pause, stop, cancel] as [NSView] { view.isHidden = false }
         let frame = (NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
             ?? NSScreen.main)?.visibleFrame ?? .zero
         panel.setFrameOrigin(NSPoint(x: frame.midX - 188, y: frame.minY + 36))
@@ -243,20 +251,52 @@ final class Indicator: NSObject {
     }
 
     func update(_ text: String) {
-        guard let owner else { return }
+        guard let owner, receipt == nil else { return }
         let active = owner.phase == .recording
         let time = Int(owner.elapsed)
         let title = active && owner.paused ? "暂停" : text
+        label.textColor = active ? (owner.paused ? .systemOrange : .systemPink) : .white
         label.stringValue = String(format: "●  %@   %02d:%02d", title, time / 60, time % 60)
         meter.doubleValue = owner.level
         pause.isEnabled = active
         pause.title = owner.paused ? "继续" : "暂停"
         stop.isEnabled = active
         preview.stringValue = owner.showFloatingPreview && !owner.preview.isEmpty
-            ? String(owner.preview.suffix(100)) : "LocalScribe   ·   点击取消可丢弃本次内容"
+            ? String(owner.preview.suffix(100)) : "LocalScribe   ·   按 " + owner.chords[2].name + " 取消本次听写"
+    }
+
+    // Never place a transcript or backend error in this cross-app receipt.
+    // The panel remains non-activating, and a new recording cancels dismissal.
+    func complete(_ result: Studio.Completion, review: Bool) {
+        guard panel.isVisible else { return }
+        receipt?.cancel()
+        for view in [meter, pause, stop, cancel] as [NSView] { view.isHidden = true }
+        label.textColor = .white
+        if review {
+            label.stringValue = "等待核对"
+            preview.stringValue = "在 LocalScribe 核对后使用，本次没有自动写入"
+        } else {
+            switch result {
+            case .written:
+                label.stringValue = "已写入"
+                preview.stringValue = "文字已送到原输入框"
+            case .local:
+                label.stringValue = "已保留草稿"
+                preview.stringValue = "打开 LocalScribe 复制到目标位置"
+            case .failed:
+                label.stringValue = "听写未完成"
+                preview.stringValue = "打开 LocalScribe 查看原因"
+            }
+        }
+        receipt = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { self?.hide() }
+        }
     }
 
     func hide() {
+        receipt?.cancel()
+        receipt = nil
         panel.orderOut(nil)
         preview.stringValue = ""
     }
