@@ -52,3 +52,53 @@ public static class CheckSpeech
 Add-Type -TypeDefinition ($source + $checks)
 [LocalScribe.CheckSpeech]::Run()
 Write-Output 'Speech profile and review checks passed.'
+
+$drafts = Get-Content -Raw (Join-Path $PSScriptRoot 'DraftShelf.cs')
+$draftChecks = @'
+
+public static class CheckDrafts
+{
+    private static void Expect(bool condition, string label)
+    {
+        if (!condition) throw new System.Exception(label);
+    }
+    private static void Reject(string terms, string input)
+    {
+        try { QuickTerm.Add(terms, input); }
+        catch (InvalidDataException) { return; }
+        throw new System.Exception("Quick term should have been rejected");
+    }
+    public static void Run()
+    {
+        var shelf = new DraftShelf();
+        Expect(!shelf.Add(DraftSource.Result, "private", false), "Default retention");
+        shelf.Enable(true);
+        Expect(!shelf.Add(DraftSource.Interrupted, "discard", true), "Cancelled preview retained");
+        Expect(!shelf.Add(DraftSource.Result, "discard", true), "Cancelled result retained");
+        Expect(!shelf.Add(DraftSource.Interrupted, "  ", false), "Empty preview retained");
+        Expect(shelf.Items.Count == 0, "Unexpected history");
+        Expect(shelf.Add(DraftSource.Interrupted, "part", false), "Missing interrupted preview");
+        var first = shelf.Items[0];
+        Expect(!shelf.CanRestore(first, true), "Unresolved review replaced");
+        Expect(shelf.CanRestore(first, false), "Interrupted preview not recoverable");
+        for (int i = 0; i < 10; i++) shelf.Add(DraftSource.Manual, i.ToString(), false);
+        Expect(shelf.Items.Count == 10 && shelf.Items[0].Text == "9" && !shelf.CanRestore(first, false),
+            "Bounded recent history");
+        shelf.Enable(false);
+        Expect(shelf.Items.Count == 0, "History not cleared");
+        shelf.Enable(true);
+        shelf.Add(DraftSource.Interrupted, "part", false);
+        Expect(!shelf.CanRestore(first, false), "A stale selection survived revocation");
+        Expect(QuickTerm.Add("BTC", " GitHub ") == "GitHub" + Environment.NewLine + "BTC", "New glossary entry");
+        Reject("BTC", "BTC");
+        Reject("", "::reply");
+        Reject("", "a=>b");
+        Reject("", "two\nlines");
+        Reject("", new string('汉', 86));
+        Reject(new string('a', 32768), "a");
+    }
+}
+'@
+Add-Type -TypeDefinition ($drafts + $draftChecks)
+[LocalScribe.CheckDrafts]::Run()
+Write-Output 'Draft recovery, cancellation, clearing and glossary limits passed.'

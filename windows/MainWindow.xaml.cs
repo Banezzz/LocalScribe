@@ -20,7 +20,7 @@ public partial class MainWindow : Window
     private CancellationTokenSource? activeRequest;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(60) };
     private readonly Stopwatch time = new();
-    private readonly List<string> recent = new();
+    private readonly Stopwatch completion = new();
     private string writer = "";
     private Target? target;
     private nint handle;
@@ -32,6 +32,13 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        DraftList.ItemsSource = shelf.Items;
+        DraftList.SelectionChanged += (_, _) => PreviewSelection();
+        Keep.Checked += KeepChanged;
+        Keep.Unchecked += KeepChanged;
+        Editor.SelectionChanged += (_, _) => UpdateActions();
+        Editor.TextChanged += DraftChanged;
+        UpdateActions();
         UpdateLabel.Text = $"当前版本 {Installed}";
         try
         {
@@ -47,6 +54,8 @@ public partial class MainWindow : Window
         }
         StarterButton.IsEnabled = starter != null;
         LoadSettings();
+        App.Palette(Appearance.SelectedIndex);
+        Appearance.SelectionChanged += (_, _) => App.Palette(Appearance.SelectedIndex);
         PreviewKeyDown += OnLocalKey;
         SpeechPicker.SelectionChanged += (_, e) =>
         {
@@ -78,11 +87,13 @@ public partial class MainWindow : Window
         {
             handle = new WindowInteropHelper(this).Handle;
             HwndSource.FromHwnd(handle)?.AddHook(HotKey);
+            HwndSource.FromHwnd(handle)?.AddHook(ThemeSetting);
             if (!Bind(shortcuts, true)) Bind(Defaults, true);
         };
         Closed += (_, _) =>
         {
             closed = cancelled = true;
+            shelf.Enable(false);
             releaseCheck?.Cancel();
             activeRequest?.Cancel();
             Bearer.Clear();
@@ -101,7 +112,7 @@ public partial class MainWindow : Window
                     speech.Classic,
                     Native.IsLocal(writer, ".gguf") ? writer : "",
                     EngineChoice == Editing.Gguf, Warm.IsChecked == true, Gpu.IsChecked == true, shortcuts,
-                    AutoCheck.IsChecked == true, speech.Preview, speech.PreviewKind, speech.Small, speech.Large, Profile));
+                    AutoCheck.IsChecked == true, speech.Preview, speech.PreviewKind, speech.Small, speech.Large, Profile, Appearance.SelectedIndex));
             }
             catch { MessageBox.Show("本次偏好未能保存，请检查本机应用数据目录。", "LocalScribe"); }
         };
@@ -119,6 +130,7 @@ public partial class MainWindow : Window
                 if (prefs.Preset is >= 1 and <= 7) Preset.SelectedIndex = prefs.Preset - 1;
                 if (prefs.Preset == 7) Instruction.Clear();
                 RestoreSpeech(prefs);
+                if (prefs.Appearance is >= 0 and <= 2) Appearance.SelectedIndex = prefs.Appearance;
                 if (Native.IsLocal(prefs.EditorModel, ".gguf"))
                 {
                     writer = prefs.EditorModel;
@@ -228,6 +240,7 @@ public partial class MainWindow : Window
         if (next != Stage.Listening) Meter.Value = 0;
         if (next == Stage.Ready)
         {
+            completion.Reset();
             overlay?.Close();
             overlay = null;
             timer.Stop();
@@ -237,6 +250,7 @@ public partial class MainWindow : Window
             target = null;
             cancelled = false;
         }
+        UpdateActions();
         StatusControls();
     }
 
@@ -325,7 +339,13 @@ public partial class MainWindow : Window
 
     private async void Retry(object sender, RoutedEventArgs e)
     {
-        if (stage != Stage.Ready || original.Length == 0) return;
+        if (!CanEdit || original.Length == 0) return;
+        if (EngineChoice == Editing.Hosted)
+        {
+            if (!ConfirmReplace("未匹配短语时，将把原文、指令和风格发往当前自托管服务。重试成功会替换编辑内容，继续吗？")) return;
+        }
+        else if (draftChanged && !ConfirmReplace("用原文重试？成功后会替换当前编辑内容。")) return;
+        target = null;
         LearnCorrection();
         effectivePreset = Preset.SelectedIndex + 1;
         await ProcessTranscript(original, retry: true);
@@ -333,9 +353,9 @@ public partial class MainWindow : Window
 
     private void Restore(object sender, RoutedEventArgs e)
     {
-        ReviewNotice.Visibility = Visibility.Collapsed;
-        Editor.Text = original;
-        ResetBaseline();
+        if (!CanEdit || original.Length == 0) return;
+        if (draftChanged && !ConfirmReplace("恢复原文会替换当前编辑内容，继续吗？")) return;
+        Display(original, original);
         SetStage(Stage.Ready, "已恢复原文", "原文仅显示在此页。");
     }
 
@@ -386,6 +406,7 @@ public partial class MainWindow : Window
         nint foreground = route || deliver ? Target.GetForegroundWindow() : 0;
         if (route) effectivePreset = Target.ChoosePreset(foreground, Rules.Text, effectivePreset);
         holding = hold;
+        LatencyLabel.Text = "";
         SetStage(Stage.Listening, "正在录音", "只在本机转录。");
         target = deliver ? Target.Capture(foreground) : null;
         Message.Text = (route ? $"本次预设 {effectivePreset}。" : "")
@@ -408,7 +429,7 @@ public partial class MainWindow : Window
             if (ShowBar.IsChecked == true)
             {
                 overlay = new RecordingBar(Stop, Discard);
-                overlay.Refresh("00:00", 0, $"录音中 · {profileName} · {Badge.Text}", true);
+                overlay.Refresh("00:00", 0, $"录音中 · {profileName}", BarRoute, true);
                 overlay.Show();
             }
         }
@@ -421,6 +442,8 @@ public partial class MainWindow : Window
             SetStage(Stage.Ready, "无法录音", "请检查默认麦克风和 Windows 隐私设置。");
         }
     }
+
+    private string BarRoute => Badge.Text + (target == null ? "  ·  仅留在听写页" : "  ·  焦点保留时尝试写入原输入框");
 
     private void Tick(object? sender, EventArgs e)
     {
@@ -436,20 +459,21 @@ public partial class MainWindow : Window
         }
         if (stage != Stage.Listening || recording == null)
         {
-            overlay?.Refresh(Clock.Text, 0, cancelled ? "取消中…" : StateLabel.Text, false, cancelled);
+            overlay?.Refresh(Clock.Text, 0, cancelled ? "取消中…" : StateLabel.Text, BarRoute, false, cancelled);
             return;
         }
         Meter.Value = Math.Min(1, recording.Level * 3);
         var preview = recording.Preview;
         Clock.Text = time.Elapsed.ToString(@"mm\:ss");
         overlay?.Refresh(Clock.Text, Meter.Value,
-            Reveal.IsChecked == true && preview.Length > 0 ? preview : $"录音中 · {profileName} · {Badge.Text}", true);
+            Reveal.IsChecked == true && preview.Length > 0 ? preview : $"录音中 · {profileName}", BarRoute, true);
         if (recording.ShouldStop || time.Elapsed.TotalMinutes >= 30 || (holding && Target.GetAsyncKeyState(holdVirtualKey) >= 0)) Stop();
     }
 
     private void Stop()
     {
         if (stage != Stage.Listening) return;
+        if (!cancelled) completion.Restart();
         SetStage(Stage.Stopping, "正在结束录音", "");
         recorder?.StopRecording();
     }
@@ -493,11 +517,14 @@ public partial class MainWindow : Window
             if (cancelled || interrupted)
                 SetStage(Stage.Ready, cancelled ? "已取消" : "录音中断", "录音已丢弃。");
             else Fail(ex);
+            if (!cancelled && Remember(DraftSource.Interrupted, session.Preview))
+                Message.Text += " 可在「本次记录」找回中断前的文字预览。";
             return;
         }
         finally { if (recording == session) recording = null; }
         if (result.NeedsReview)
         {
+            ReportLatency();
             ShowSpeechReview(result);
             return;
         }
@@ -537,24 +564,22 @@ public partial class MainWindow : Window
             string? expansion = Native.Snippet(Terms.Text, transcript);
             // Handle pending Cancel before any external request and before delivery.
             await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
+            if (closed) return;
             if (cancelled) { SetStage(Stage.Ready, "已取消", ""); return; }
             string result = expansion ?? await Edit(transcript);
             await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
+            if (closed) return;
             if (cancelled) { SetStage(Stage.Ready, "已取消", ""); return; }
             string? review = expansion == null ? Native.Review(transcript, result) : null;
+            if (!retry) ReportLatency();
             Display(transcript, result);
-            if (Keep.IsChecked == true)
-            {
-                recent.Insert(0, result);
-                if (recent.Count > 10) recent.RemoveAt(10);
-                History.Text = string.Join("\n\n─────────\n\n", recent);
-            }
             if (review != null)
             {
                 ShowConcern($"请对照原文检查{review}。本次未自动写入。");
                 SetStage(Stage.Ready, "需要核对", "可修改右侧结果，或恢复原文。");
                 return;
             }
+            Remember(DraftSource.Result, result);
             bool sent = !retry && target?.Insert(result) == true;
             SetStage(Stage.Ready, expansion != null ? "已在本机展开短语" : "处理完成",
                 sent ? "已发送输入，请检查目标应用。"
@@ -563,6 +588,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            if (closed) return;
             if (cancelled) { SetStage(Stage.Ready, "已取消", ""); return; }
             Fail(ex);
             if (!retry) Display(transcript, transcript);
@@ -575,15 +601,22 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ReportLatency()
+    {
+        if (completion.IsRunning)
+            LatencyLabel.Text = $"停止后 {completion.Elapsed.TotalSeconds:F2} 秒出稿";
+    }
+
     private void Display(string source, string result)
     {
         ResetSpeechReview();
         original = OriginalText.Text = source;
         RestoreButton.IsEnabled = RetryButton.IsEnabled = source.Length != 0;
-        bool compare = source != result;
+        bool compare = source.Length != 0 && source != result;
         OriginalColumn.Width = compare ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         OriginalView.Visibility = compare ? Visibility.Visible : Visibility.Collapsed;
         Editor.Text = result;
+        draftChanged = false;
         ResetBaseline();
         Tabs.SelectedIndex = 0;
     }
@@ -612,15 +645,14 @@ public partial class MainWindow : Window
     private void Fail(Exception ex) => SetStage(Stage.Ready, "无法完成",
         ex is InvalidDataException ? ex.Message : "请检查本地引擎 localscribe.dll、运行库及模型文件。");
 
-    private void Forget(object sender, RoutedEventArgs e)
-    {
-        recent.Clear();
-        History?.Clear();
-    }
-
     private void Clear(object sender, RoutedEventArgs e)
     {
-        Forget(sender, e);
+        if (closed || stage != Stage.Ready) return;
+        if (!ConfirmReplace("清除本次草稿、记录、未保存的词典、指令和连接信息？已另存的词典不受影响。")) return;
+        Keep.IsChecked = false;
+        target = null;
+        Direct.IsChecked = false;
+        Reveal.IsChecked = false;
         ClearSync();
         Display("", "");
         Bearer.Clear();
@@ -635,6 +667,7 @@ public partial class MainWindow : Window
         Rules.Clear();
         Draft.Clear();
         Instruction.Clear();
+        LatencyLabel.Text = "";
         Clock.Text = "00:00";
         SetStage(Stage.Ready, "本次内容已清空", "已另存的词典和规则可在「偏好」中删除。");
         RefreshSpeech();

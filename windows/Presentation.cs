@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 
 namespace LocalScribe;
 
@@ -15,12 +14,18 @@ public partial class MainWindow
         _ => "经典"
     };
 
+    private nint ThemeSetting(nint hwnd, int message, nint id, nint data, ref bool handled)
+    {
+        if (message == 0x001A && !closed) App.Palette(Appearance.SelectedIndex); // WM_SETTINGCHANGE
+        return 0;
+    }
+
     private void DescribeRoute()
     {
         static string Choice(ComboBox picker) => (picker.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "";
         bool hosted = EngineChoice == Editing.Hosted;
-        LocationBadge.Background = hosted ? (Brush)FindResource("Risk") : Brushes.Honeydew;
-        Badge.Foreground = hosted ? Brushes.SaddleBrown : (Brush)FindResource("Teal");
+        LocationBadge.SetResourceReference(Border.BackgroundProperty, hosted ? "Risk" : "Paper");
+        Badge.SetResourceReference(TextBlock.ForegroundProperty, hosted ? "Warning" : "Local");
         Badge.Text = hosted ? "本机听写 → 自托管编辑" :
             EngineChoice == Editing.Gguf ? "本机听写 + GGUF" : "仅本机听写";
         string preset = recording != null && effectivePreset >= 1 && effectivePreset <= Preset.Items.Count
@@ -35,18 +40,17 @@ public partial class MainWindow
         bool ready = stage == Stage.Ready;
         bool review = ready && pendingSpeech != null;
         bool needsSetup = ready && !review && !speechReady;
-        RecordButton.Background = listening ? (Brush)FindResource("Recording")
-            : review ? (Brush)FindResource("Risk") : Brushes.Aquamarine;
-        RecordButton.Foreground = listening ? Brushes.White : (Brush)FindResource("Ink");
+        RecordButton.SetResourceReference(BackgroundProperty, listening ? "Recording" : review ? "Risk" : "Primary");
+        RecordButton.SetResourceReference(ForegroundProperty, review ? "Warning" : "OnPrimary");
         RecordButton.Content = listening ? "■  停止录音" : !ready ? "处理中…"
-            : review ? "查看校对" : needsSetup ? "设置听写" : "●  开始录音";
-        StateLabel.Foreground = review || (ready && ReviewNotice.Visibility == Visibility.Visible)
-            ? (Brush)FindResource("Risk") : Brushes.White;
+            : review ? "查看校对" : needsSetup ? "设置听写" : "开始录音";
+        StateLabel.SetResourceReference(TextBlock.ForegroundProperty, listening ? "Live" :
+            review || (ready && ReviewNotice.Visibility == Visibility.Visible) ? "Warning" : "Ink");
         // Preserve the record button's hit target when Cancel becomes available.
         CancelButton.Visibility = ready ? Visibility.Hidden : Visibility.Visible;
         Setup.Visibility = listening || LiveText.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         Meter.IsIndeterminate = stage is Stage.Thinking or Stage.Checking or Stage.Stopping;
-        Meter.Foreground = listening ? Brushes.LightCoral : Brushes.Aquamarine;
+        Meter.SetResourceReference(ForegroundProperty, listening ? "Live" : "Accent");
         DescribeRoute();
     }
 
