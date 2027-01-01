@@ -16,7 +16,8 @@ import org.localscribe.KeyboardLexicon.Candidate;
 // No text is ever requested from the editor, including for correction or deletion.
 final class TypingSession {
     enum Layout {
-        PINYIN("全拼", 0), NINE("九键", 1), WUBI("五笔", KeyboardLexicon.WUBI);
+        PINYIN("全拼", 0), NINE("九键", 1), WUBI("五笔", KeyboardLexicon.WUBI),
+        HAND("手写", KeyboardLexicon.INK);
 
         final String label;
         final int mode;
@@ -25,6 +26,7 @@ final class TypingSession {
 
     interface Host {
         boolean accepts(EditorInfo editor, InputConnection connection);
+        void clearTouches();
         void drawChoices();
         void drawKeys();
         void explainPreedit();
@@ -38,7 +40,10 @@ final class TypingSession {
     private final Runnable expire = this::abort;
     private EditorInfo editor;
     private InputConnection field;
+    // Only typed spelling belongs in raw. Gesture data can never become literal input.
     private String raw = "";
+    final TypingInk ink = new TypingInk();
+    private int gestureLength;
     private int caret, revision, boundInputType;
     private boolean selected, awaiting, composing;
     private List<Candidate> choices = Collections.emptyList();
@@ -87,6 +92,8 @@ final class TypingSession {
     boolean waiting() { return awaiting; }
     boolean hasCode() { return !english && !raw.isEmpty(); }
 
+    boolean gesture() { return gestureLength > 0 || ink.size() != 0; }
+
     void detach() {
         reset(false);
         pendingSelections.clear();
@@ -105,6 +112,9 @@ final class TypingSession {
         boolean finish = composing && active();
         composing = false;
         raw = "";
+        gestureLength = 0;
+        ink.clear();
+        host.clearTouches();
         afterLookup.clear();
         invalidate();
         if (finish) field.finishComposingText();
@@ -184,8 +194,33 @@ final class TypingSession {
         return true;
     }
 
+    TypingInk.Stroke beginStroke(float x, float y) {
+        if (!active() || direct || english || layout != Layout.HAND) return null;
+        TypingInk.Stroke stroke = ink.begin(x, y);
+        if (stroke == null) { host.explainPreedit(); return null; }
+        invalidate();
+        gestureLength = 0;
+        main.postDelayed(expire, 45000);
+        host.drawChoices();
+        return stroke;
+    }
+
+    void readInk() {
+        if (!active() || direct || english || layout != Layout.HAND) return;
+        String input = ink.input();
+        gestureLength = input.length();
+        query(input, KeyboardLexicon.INK);
+    }
+
+    void undoStroke() {
+        if (!active() || ink.size() == 0) return;
+        host.clearTouches();
+        ink.undo();
+        readInk();
+    }
+
     void letter(String key) {
-        if (!active()) return;
+        if (!active() || (!english && layout == Layout.HAND)) return;
         if (!afterLookup.isEmpty()) {
             if (afterLookup.size() < 64) afterLookup.addLast(() -> letter(key));
             return;
@@ -214,7 +249,7 @@ final class TypingSession {
 
     // Chinese preedit may be inserted literally only by an explicit raw-text choice.
     boolean keepRaw() {
-        if (!active()) return false;
+        if (!active() || gesture()) return false;
         if (!english && !raw.isEmpty() && !write(raw, false)) return false;
         reset(true);
         return true;
@@ -230,7 +265,14 @@ final class TypingSession {
     }
 
     void choose(int request, Candidate candidate) {
-        if (request != revision || !active() || direct) return;
+        if (request != revision || !active() || direct || !choices.contains(candidate)) return;
+        if (gesture()) {
+            if (candidate.consumed == gestureLength && gestureLength > 0
+                    && !candidate.text.isEmpty() && write(display(candidate), false)) {
+                reset(true);
+            }
+            return;
+        }
         int used = candidate.consumed;
         if (used < 0 || used > raw.length() || (used == 0) != raw.isEmpty()) return;
         String chosen = display(candidate);
@@ -244,6 +286,11 @@ final class TypingSession {
 
     void backspace() {
         if (!active()) return;
+        if (gesture()) {
+            if (ink.size() != 0) undoStroke();
+            else reset(true);
+            return;
+        }
         if (!afterLookup.isEmpty()) {
             afterLookup.removeLast();
             return;
@@ -268,6 +315,7 @@ final class TypingSession {
 
     void literal(String value) {
         if (!active()) return;
+        if (gesture()) { host.explainPreedit(); return; }
         if (direct) {
             write(value, false);
             return;
@@ -299,7 +347,7 @@ final class TypingSession {
     }
 
     void move(boolean right) {
-        if (hasCode()) { host.explainPreedit(); return; }
+        if (hasCode() || gesture()) { host.explainPreedit(); return; }
         if (keepRaw()) keyEvent(right ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT);
     }
 
@@ -310,7 +358,8 @@ final class TypingSession {
     }
 
     String enterLabel() {
-        if (!english && !raw.isEmpty()) return "原文";
+        if (gesture()) return "取消";
+        if (hasCode()) return "原文";
         switch (action()) {
             case EditorInfo.IME_ACTION_GO: return "前往";
             case EditorInfo.IME_ACTION_SEARCH: return "搜索";
@@ -325,8 +374,9 @@ final class TypingSession {
     // This is the only editor action path. A Chinese preedit tap only accepts raw input.
     void enter() {
         if (!active()) return;
-        boolean pinyin = !english && !raw.isEmpty();
-        if (!keepRaw() || pinyin) return;
+        if (gesture()) { abort(); return; }
+        boolean code = hasCode();
+        if (!keepRaw() || code) return;
         int action = action();
         if (action > EditorInfo.IME_ACTION_NONE) field.performEditorAction(action);
         else if (multiline()) write("\n", false);

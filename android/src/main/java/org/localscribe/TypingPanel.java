@@ -39,6 +39,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     private final LinearLayout strip, keys;
     private final boolean compact;
     private Button enter, repeat;
+    private TypingPad pad;
     private Page page = Page.LETTERS;
     private int group, keyGeneration;
     private long lastShift, lastTip;
@@ -100,11 +101,15 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         return editor == e && ime.acceptsTyping(e, field);
     }
 
+    @Override public void clearTouches() {
+        if (pad != null) pad.resetTouch();
+    }
+
     @Override public void explainPreedit() {
         long now = SystemClock.elapsedRealtime();
         if (now - lastTip < 1600) return;
         lastTip = now;
-        String note = "请先选词、点「原文」确认编码，或退格清除";
+        String note = typing.gesture() ? "请点选候选或取消" : "请先选词、点「原文」确认编码，或退格清除";
         Toast.makeText(ime, note, Toast.LENGTH_SHORT).show();
         strip.announceForAccessibility(note);
     }
@@ -269,7 +274,8 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         b.setOnClickListener(v -> {
             if (generation == keyGeneration && b.isAttachedToWindow() && typing.active()) tap.run();
         });
-        LayoutParams params = new LayoutParams(0, -1, weight);
+        LayoutParams params = row.getOrientation() == VERTICAL
+                ? new LayoutParams(-1, 0, weight) : new LayoutParams(0, -1, weight);
         int gap = dp(compact ? 1 : 2);
         params.setMargins(gap, gap, gap, gap);
         row.addView(b, params);
@@ -313,6 +319,10 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         Button b = utility(row, "⌫", "退格", weight, typing::backspace);
         b.setOnLongClickListener(v -> {
             if (!typing.active()) return false;
+            if (typing.gesture()) {
+                typing.abort();
+                return true;
+            }
             stopRepeat();
             repeat = b;
             repeatDelete.run();
@@ -357,7 +367,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
                         if (dropped || !typing.active()) return true;
                         if (Math.abs(event.getX() - x) < step) break;
                         sliding = true;
-                        if (typing.hasCode()) {
+                        if (typing.hasCode() || typing.gesture()) {
                             explainPreedit();
                             dropped = true;
                             break;
@@ -425,6 +435,27 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
     private void separator() {
         if (typing.buffer().isEmpty()) typing.literal("'");
         else if (!typing.buffer().endsWith("'")) typing.letter("'");
+    }
+
+    private void handwriting() {
+        LinearLayout area = row();
+        ((LayoutParams) area.getLayoutParams()).weight = 3;
+        LinearLayout left = column(area);
+        utility(left, "撤笔", "撤销上一笔", 1, typing::undoStroke);
+        utility(left, "清空", "清空手写", 1, this::abort);
+        pad = new TypingPad(ime, typing);
+        area.addView(pad, new LayoutParams(0, -1, 3));
+        LinearLayout right = column(area);
+        erase(right, 1);
+        utility(right, "布局", "选择输入布局", 1, () -> open(Page.LAYOUTS));
+        bottom(false);
+    }
+
+    private LinearLayout column(LinearLayout area) {
+        LinearLayout column = new LinearLayout(ime);
+        column.setOrientation(VERTICAL);
+        area.addView(column, new LayoutParams(0, -1, 1));
+        return column;
     }
 
     private void t9() {
@@ -506,12 +537,14 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         stopRepeat();
         keys.removeAllViews();
         enter = null;
+        pad = null;
         if (editor == null) return;
         if (expanded) expandedChoices();
         else if (typing.numeric) numberPad();
         else if (page == Page.LAYOUTS) layouts();
         else if (page == Page.LETTERS) {
-            if (!typing.english && nine()) t9();
+            if (!typing.english && typing.layout == Layout.HAND) handwriting();
+            else if (!typing.english && nine()) t9();
             else alphabet();
         } else if (page == Page.EMOJI) emojiBoard();
         else symbols();
@@ -590,11 +623,12 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
             enter.setText(typing.enterLabel());
             enter.setContentDescription(typing.enterLabel());
         }
-        if (raw.isEmpty() && words.isEmpty()) {
+        if (!typing.gesture() && raw.isEmpty() && words.isEmpty()) {
             TextView note = new TextView(ime);
             if (canSwitch() && page != Page.LAYOUTS)
                 utility(strip, "布局", "键盘布局", 1.4f, () -> open(Page.LAYOUTS));
             note.setText(page == Page.LAYOUTS ? "选择键盘布局" :
+                    !typing.english && typing.layout == Layout.HAND ? "按笔顺写单字，点选上屏" :
                     !typing.english && typing.layout == Layout.WUBI ? "五笔 86 · 最多四码" : hint);
             note.setSingleLine(true);
             note.setTextSize(13);
@@ -606,7 +640,10 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
             utility(strip, "▶", "光标右移", 1, () -> typing.move(true));
             return;
         }
-        if (!raw.isEmpty()) {
+        if (typing.gesture()) {
+            Button cancel = utility(strip, "取消", "取消轨迹输入", 0, this::abort);
+            cancel.setLayoutParams(new LayoutParams(dp(52), -1));
+        } else if (!raw.isEmpty()) {
             int request = typing.revision();
             Button source = utility(strip, raw, "保留原文 " + raw, 1.3f, () -> {
                 if (typing.revision() == request) typing.keepRaw();
@@ -627,9 +664,9 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
         LinearLayout list = new LinearLayout(ime);
         bar.addView(list, new FrameLayout.LayoutParams(-2, -1));
         fillStrip(bar, list, words);
-        if (!raw.isEmpty() && words.isEmpty()) {
+        if (words.isEmpty()) {
             TextView note = new TextView(ime);
-            note.setText(typing.waiting() ? "查询中…" : "点原文保留输入");
+            note.setText(typing.waiting() ? "查询中…" : typing.gesture() ? "请继续书写或重试" : "点原文保留输入");
             note.setTextColor(tone(ime, MUTE));
             note.setGravity(Gravity.CENTER);
             note.setPadding(dp(8), 0, 0, 0);
