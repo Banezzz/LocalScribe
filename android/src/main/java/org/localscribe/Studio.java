@@ -32,6 +32,7 @@ public final class Studio extends Activity implements Session.Display {
     private EditText testField;
     private boolean starterTried, hadPermissionRequest, interrupted;
     private boolean triedVoice;
+    private static final int SEPARATOR_REQUEST = 3;
     private static final int CATALOG_REQUEST = 100;
     private CatalogItem[] catalog;
     private AdvancedModels advanced;
@@ -531,13 +532,18 @@ public final class Studio extends Activity implements Session.Display {
         return spinner;
     }
 
+    void chooseSeparator() { choose(SEPARATOR_REQUEST); }
+
     private void choose(int request) {
         if (locked()) return;
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
                 .setType("*/*");
-        startActivityForResult(picker, request);
+        try { startActivityForResult(picker, request); }
+        catch (ActivityNotFoundException | SecurityException e) {
+            state("无法打开系统文件选择器，请检查权限后重试", 0);
+        }
     }
     @Override protected void onActivityResult(int request, int code, Intent intent) {
         super.onActivityResult(request, code, intent);
@@ -545,7 +551,9 @@ public final class Studio extends Activity implements Session.Display {
         if (advanced.onResult(request, code, intent)) return;
         if (code != RESULT_OK || intent == null || intent.getData() == null) return;
         int index = request - CATALOG_REQUEST;
-        if (request == 1 || request == 2) {
+        if (request == SEPARATOR_REQUEST) {
+            session.importSeparator(intent.getData());
+        } else if (request == 1 || request == 2) {
             starterTried = true;
             session.install(intent.getData(), request == 1 ? ASR : LLM, null);
         } else if (catalog != null && index >= 0 && index < catalog.length) {
@@ -769,8 +777,8 @@ public final class Studio extends Activity implements Session.Display {
         boolean need = session.recognition().missing(session) != null;
         boolean home = shell.index == HOME;
         boolean mic = micReady();
-        // Keep visible downloads from being discarded by automatic screen-off.
-        shell.window.setKeepScreenOn(session.busy() && shell.index == MODELS);
+        // Keep foreground installs awake, including first launch and voice settings.
+        shell.window.setKeepScreenOn(session.busy() && !session.recording());
         shell.lock(locked());
         advanced.setEnabled(!locked());
         shell.dock.setVisibility(home || session.busy() || !label.equals(initialStatus())

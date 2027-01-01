@@ -122,6 +122,10 @@ final class Session {
         prefs = app.getSharedPreferences("preferences", Context.MODE_PRIVATE);
         ui = display;
         profile = new VoiceProfile(app);
+        VoiceWeight model;
+        try { model = VoiceWeight.load(app, "separate.onnx"); }
+        catch (IOException e) { model = null; }
+        separator = model;
         boolean present = false;
         if (!keyboard) {
             try {
@@ -141,6 +145,46 @@ final class Session {
     }
 
     private final VoiceProfile profile;
+    final VoiceWeight separator;
+
+    // Older enrollments implicitly opted into separation unless explicitly disabled.
+    boolean separationEnabled() {
+        return prefs.getBoolean(VoiceEngine.SEPARATION, voiceBound());
+    }
+
+    void importSeparator(Uri uri) {
+        if (keyboard || busy || enrolling()) return;
+        if (separator == null || uri == null || !"content".equals(uri.getScheme())) {
+            ui.state("请选择本机的双人分离模型文件", 0);
+            return;
+        }
+        long task = ++generation;
+        busy = true;
+        ui.state("正在导入双人分离模型…", 0);
+        run(() -> {
+            try {
+                separator.install(() -> app.getContentResolver().openInputStream(uri), this, new ModelPack.Progress() {
+                    private int last = -1;
+                    @Override public void update(int value) throws IOException {
+                        if (task != generation) throw new InterruptedIOException();
+                        if (last == value) return;
+                        last = value;
+                        MAIN.post(() -> {
+                            if (task == generation && busy)
+                                ui.state(value == 99 ? "正在校验双人分离模型…" : "导入双人分离 · " + value + "%", value);
+                        });
+                    }
+                });
+                finish(task, separationEnabled() ? "双人分离模型已就绪" : "已校验导入，可勾选双人分离", null);
+            } catch (SecurityException e) {
+                finish(task, "无权读取文件，请重新选择本机文件", null);
+            } catch (IOException | RuntimeException e) {
+                finish(task, e instanceof VoiceGate.Problem ? e.getMessage()
+                        : "双人分离导入失败，请检查文件、权限及剩余空间后重试", null);
+            }
+        });
+    }
+
     private VoiceEnrollment enrollment;
 
     boolean voiceBound() { return profile.exists() || profile.enabled(); }
@@ -151,9 +195,11 @@ final class Session {
     void beginVoice() {
         if (busy || keyboard || enrolling()) return;
         if (!VoiceEngine.available(app)) {
-            ui.state("请安装包含声纹模型的版本", 0);
+            ui.state("声纹模型缺失，请检查安装包", 0);
             return;
         }
+        if (!voiceBound() && !prefs.contains(VoiceEngine.SEPARATION))
+            prefs.edit().putBoolean(VoiceEngine.SEPARATION, false).apply();
         enrollment = new VoiceEnrollment();
         ui.state("准备好后，点下方按钮开始朗读", 0);
     }
@@ -334,7 +380,7 @@ final class Session {
         String input = LANG[prefs.getInt("language", 0)];
         final boolean localOnly = privateInput;
         final boolean filterVoice = voiceEnabled();
-        final boolean separate = filterVoice && prefs.getBoolean(VoiceEngine.SEPARATION, true);
+        final boolean separate = filterVoice && separationEnabled();
         int mode = localOnly ? 0 : prefs.getInt("mode", 1);
         String problem = profile.unsupported(input, mode);
         if (problem == null) problem = profile.missing(this);
@@ -386,7 +432,7 @@ final class Session {
                 });
                 VoiceSession filter = filterVoice ? new VoiceSession(app, this.profile, separate, separating) : null;
                 if (filter != null) {
-                    String unavailable = filter.unavailable(profile);
+                    String unavailable = filter.unavailable(profile, separator);
                     if (unavailable != null) {
                         finish(task, unavailable, null);
                         return;

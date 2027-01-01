@@ -77,7 +77,7 @@ final class VoiceEnrollment {
             capture(audio, active, meter);
             speech = VoiceGate.speech(audio, true);
             if (cancelled || !active.getAsBoolean()) throw new InterruptedIOException();
-            try (VoiceEngine engine = new VoiceEngine(context, false)) {
+            try (VoiceEngine engine = new VoiceEngine(context, new byte[0])) {
                 VoiceGate.Activity activity = VoiceGate.activity(engine.activity(speech));
                 if (activity == VoiceGate.Activity.MULTIPLE)
                     throw new VoiceGate.Problem("检测到多人声音，请独自朗读这一段");
