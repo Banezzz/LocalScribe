@@ -687,6 +687,7 @@ final class TypingPanel extends LinearLayout implements TypingSession.Host {
 
     private void expandedChoices() {
         GridView grid = new GridView(ime);
+        grid.setContentDescription("展开候选列表");
         grid.setNumColumns(3);
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         List<Candidate> words = typing.choices();
