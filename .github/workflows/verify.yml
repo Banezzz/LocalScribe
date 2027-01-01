@@ -114,7 +114,7 @@ jobs:
           grep -Fq android.permission.RECORD_AUDIO "$RUNNER_TEMP/permissions"
           if grep -Fq android.permission.INTERNET "$RUNNER_TEMP/permissions"; then exit 1; fi
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badge"
-          grep -Fq "package: name='org.localscribe.keyboard' versionCode='9' versionName='0.9.0-preview.1'" "$RUNNER_TEMP/badge"
+          grep -Fq "package: name='org.localscribe.keyboard' versionCode='10' versionName='0.10.0-preview.1'" "$RUNNER_TEMP/badge"
           grep -Fq "sdkVersion:'26'" "$RUNNER_TEMP/badge"
           grep -Eq "^application(-label:|: label=)'LocalScribe 输入法'" "$RUNNER_TEMP/badge"
           if grep -Fq application-debuggable "$RUNNER_TEMP/badge"; then exit 1; fi
